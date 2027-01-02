@@ -92,17 +92,11 @@ function normalizeCandidateRef(ref, kind) {
   return clean;
 }
 
-/**
- * Load one reusable book-allowance checker for a book or manuscript:
- * - `mayGo(ref, kind?)`: true when `ref` is not left out for this book
- * - `leftOut(ref, kind?)`: true when `ref` (or its containing chapter/book/kind) is left out
- * - `leftOutInfo(ref, kind?, label?)`: structured `{ workId, ref, kind, label }` for Put-back UI
- */
-export async function bookAllowance(archiveDir, workId) {
-  const doc = await readBookLeftOut(archiveDir, workId).catch(() => ({ workId: workId || '', leftOut: [] }));
-  const cleanWorkId = doc.workId || (typeof workId === 'string' ? workId.trim() : '');
-  const refs = new Set(doc.leftOut.map((x) => x.ref));
-  const byRef = new Map(doc.leftOut.map((x) => [x.ref, x]));
+function buildAllowanceFromDoc(doc, workId) {
+  const cleanWorkId = doc?.workId || (typeof workId === 'string' ? workId.trim() : '');
+  const leftOutList = Array.isArray(doc?.leftOut) ? doc.leftOut : [];
+  const refs = new Set(leftOutList.map((x) => x.ref));
+  const byRef = new Map(leftOutList.map((x) => [x.ref, x]));
 
   const matchRef = (rawRef, kind = '') => {
     const ref = normalizeCandidateRef(rawRef, kind);
@@ -150,10 +144,42 @@ export async function bookAllowance(archiveDir, workId) {
 
   return {
     workId: cleanWorkId,
-    leftOutList: doc.leftOut,
+    leftOutList,
     refs,
     leftOut: isLeftOut,
     mayGo,
     leftOutInfo,
   };
+}
+
+/**
+ * Load one reusable book-allowance checker for a book or manuscript:
+ * - `mayGo(ref, kind?)`: true when `ref` is not left out for this book
+ * - `leftOut(ref, kind?)`: true when `ref` (or its containing chapter/book/kind) is left out
+ * - `leftOutInfo(ref, kind?, label?)`: structured `{ workId, ref, kind, label }` for Put-back UI
+ */
+export async function bookAllowance(archiveDir, workId) {
+  const doc = await readBookLeftOut(archiveDir, workId).catch(() => ({ workId: workId || '', leftOut: [] }));
+  return buildAllowanceFromDoc(doc, workId);
+}
+
+/**
+ * Load every book and manuscript in the archive that currently has at least one left-out item.
+ * Returns a Map<workId, allowance>.
+ */
+export async function loadAllBookAllowances(archiveDir) {
+  const map = new Map();
+  const resolved = path.resolve(archiveDir);
+  const scanFolder = async (folder) => {
+    const entries = await fs.readdir(safeResolve(resolved, folder), { withFileTypes: true }).catch(() => []);
+    await Promise.all(entries.map(async (ent) => {
+      if (!ent.isDirectory() || !isValidWorkOrMsId(ent.name)) return;
+      const doc = await readBookLeftOut(resolved, ent.name).catch(() => null);
+      if (doc && doc.leftOut.length > 0) {
+        map.set(doc.workId, buildAllowanceFromDoc(doc, doc.workId));
+      }
+    }));
+  };
+  await Promise.all([scanFolder('books'), scanFolder('manuscripts')]);
+  return map;
 }

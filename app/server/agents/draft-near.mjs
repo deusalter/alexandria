@@ -1,6 +1,6 @@
 // What stands in a draft, for agents that are asked about it and have no way to look for themselves.
 import { loadArchive } from '../archive.mjs';
-import { blank, closed, given } from '../../ui/desk/withheld.js';
+import { blank, closed, given, placeOfWords } from '../../ui/desk/withheld.js';
 
 const LONG = 3_000; // of a longer paragraph only what stands around the words
 
@@ -30,12 +30,19 @@ function placeOf(paragraphs, quote) {
   return [first, last < 0 ? first : last];
 }
 
+/** Blanks link targets in place so character offsets stay intact when matching plain words. */
+const unmarkLinks = (s) => s
+  .replace(/\[([^\]\n]+)\]\([^)\n]+\)/g, (m, label) => ' ' + label + ' '.repeat(m.length - label.length - 1))
+  .replace(/\[\[[^\]|\n]+\|([^\]\n]+)\]\]/g, (m, label) => ' '.repeat(m.length - label.length - 2) + label + '  ');
+
 /** Of a long paragraph, where the words stand in it: { from, to }. */
 function part(words, quote) {
   if (words.length <= LONG) return { from: 0, to: words.length };
   if (!quote.trim()) return { from: words.indexOf(' ', words.length - LONG) + 1, to: words.length }; // you write on after it
-  // Told by the beginning of the words, letter by letter: marks may stand between them here.
-  const letters = flat(quote.trim().split('\n')[0]).replace(/[^\p{L}\p{N}]/gu, '').slice(0, 24), at = letters ? words.search(new RegExp([...letters].join('[^\\p{L}\\p{N}]*'), 'u')) : -1;
+  // Told by the beginning of the words, letter by letter: footnotes and marks may stand between them here.
+  const first = unmarkLinks(quote.trim().split('\n')[0]), bare = unmarkLinks(words);
+  const hit = placeOfWords(bare, first) || placeOfWords(bare, first.slice(0, 60));
+  const at = hit ? hit.start : -1;
   let from = Math.max(0, at - LONG / 4), to = Math.min(words.length, from + LONG);
   if (from > 0) from = words.indexOf(' ', from) + 1;
   if (to < words.length) to = Math.max(from + 1, words.lastIndexOf(' ', to));

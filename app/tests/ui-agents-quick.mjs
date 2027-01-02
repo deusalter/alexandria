@@ -149,6 +149,25 @@ try {
     await page.unroute('**/api/summon');
   });
 
+  await runner.check('An answer that broke off and is kept says what went out for it', async () => {
+    await page.route('**/api/summon', (r) => r.fulfill({ status: 200, contentType: 'text/event-stream', body: `event: started\ndata: ${JSON.stringify({ threadId: null, turnId: 'quick-1', agent: 'claude', outboundId: 'out-0042' })}\n\nevent: delta\ndata: ${JSON.stringify({ text: 'A wall built out into' })}\n\n` }));
+    await open(`reader/${chapterId}`);
+    await page.waitForSelector('[data-block]');
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+    await page.fill('.qk-leaf .qk-line', 'What is a breakwater?');
+    await page.press('.qk-leaf .qk-line', 'Enter');
+    await page.waitForSelector('.qk-leaf .qk-keep:not([disabled])');
+    const sent = page.waitForRequest('**/api/conversations/keep');
+    await page.locator('.qk-leaf .qk-keep').click();
+    const body = (await sent).postDataJSON();
+    assert.deepEqual([body.response, body.outboundId], ['A wall built out into', 'out-0042']);
+    await page.waitForFunction(() => document.querySelector('.qk-leaf .qk-keep')?.textContent === 'Kept');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.qk-leaf', { state: 'detached' });
+    await page.unroute('**/api/summon');
+  });
+
   await runner.check('Facing pages (narrow margin < 300px) opens full Ask in the shared leaf with inline model picker', async () => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await open(`reader/${chapterId}`, 'proof', 'night');
@@ -166,20 +185,22 @@ try {
     await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
 
     // Opened from the bar / shortcut with nothing chosen in facing pages:
-    // at 1920x1080 (outer margin >= 190px), stands in the outer margin covering ZERO words on either page;
-    // at 1280x800 (outer margin < 190px), stands on the facing page away from the page being read.
+    // at 1920x1080 (outer margin < 340px), stands at 340-420px in free space or on the facing page away from the left page being read;
+    // at 2560x1440 (outer margin >= 340px), stands in the outer margin covering ZERO words on either page.
     const barAskInfo = await page.evaluate(() => {
       const el = document.querySelector('.dl-leaf');
       const lr = el.getBoundingClientRect();
       const col = document.querySelector('.book .column').getBoundingClientRect();
-      const allText = [...document.querySelectorAll('.book .column [data-block]')]
+      const mid = col.left + col.width / 2;
+      const leftText = [...document.querySelectorAll('.book .column [data-block]')]
         .flatMap((b) => [...b.getClientRects()])
-        .filter((r) => r.width > 12 && r.height > 8 && r.right > col.left + 1 && r.left < col.right - 1 && r.top >= col.top && r.bottom <= col.bottom);
-      const coversAny = allText.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
-      return { side: el.dataset.side, narrow: el.classList.contains('is-narrow'), coversAny, width: Math.round(lr.width), left: Math.round(lr.left), right: Math.round(lr.right) };
+        .filter((r) => r.width > 12 && r.height > 8 && r.right > col.left + 1 && r.left < mid - 1 && r.top >= col.top && r.bottom <= col.bottom);
+      const coversLeft = leftText.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      return { side: el.dataset.side, narrow: el.classList.contains('is-narrow'), coversLeft, width: Math.round(lr.width), left: Math.round(lr.left), right: Math.round(lr.right) };
     });
-    assert.equal(barAskInfo.side, 'margin', '1920x1080 unchosen Ask must stand in the empty outer margin: ' + JSON.stringify(barAskInfo));
-    assert.equal(barAskInfo.coversAny, false, '1920x1080 unchosen Ask must cover zero words on either page: ' + JSON.stringify(barAskInfo));
+    assert.ok(['clear', 'facing'].includes(barAskInfo.side), '1920x1080 unchosen Ask must stand in clear space or on facing page (never squeezed < 340px): ' + JSON.stringify(barAskInfo));
+    assert.ok(barAskInfo.width >= 340 && barAskInfo.width <= 424, '1920x1080 unchosen Ask must be 340-420px wide: ' + JSON.stringify(barAskInfo));
+    assert.equal(barAskInfo.coversLeft, false, '1920x1080 unchosen Ask must never cover the left page being read: ' + JSON.stringify(barAskInfo));
 
     // Opening the model list inside the leaf renders INLINE inside the leaf (never floating over book text)
     await page.locator('.dl-leaf .dl-who [data-agent="claude"]').click();
@@ -256,7 +277,16 @@ try {
     await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
     is = await covers('.dl-leaf');
     assert.ok(is.pieces >= 3 && !is.over, JSON.stringify(is));
-    const beside = await page.evaluate(() => { const l = document.querySelector('.dl-leaf').getBoundingClientRect(); return { x: l.left > innerWidth / 2 ? 300 : innerWidth - 300, y: 300 }; });
+    const beside = await page.evaluate(() => {
+      const l = document.querySelector('.dl-leaf').getBoundingClientRect();
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const mid = col.left + col.width / 2;
+      const blks = [...document.querySelectorAll('.book .column [data-block]')].map((b) => b.getBoundingClientRect()).filter((r) => r.width > 10 && r.height > 10);
+      const last = blks.at(-1);
+      const x = Math.round(l.left > mid ? col.left + 40 : col.right - 40);
+      const y = last ? Math.round(Math.min(col.bottom - 20, last.bottom + 24)) : Math.round(col.bottom - 40);
+      return { x, y };
+    });
     await page.mouse.click(beside.x, beside.y);
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
     assert.ok(await page.locator('.reading-host.turning').count(), 'the page stays');
@@ -317,11 +347,11 @@ try {
     await page.keyboard.press('Enter');
     await page.waitForSelector('.qk-leaf .qk-keep');
     is = await covers('.qk-leaf');
-    const room = await page.evaluate(() => { const b = document.querySelector('.qk-leaf').getBoundingClientRect(); return { high: b.height, side: b.left > innerWidth / 2 }; });
-    assert.ok(!is.over && room.side && room.high > 200, JSON.stringify({ is, room }));
-    // It goes with its words when you turn the page, and closes when they are gone.
+    const room = await page.evaluate(() => { const b = document.querySelector('.qk-leaf').getBoundingClientRect(); return { high: b.height, width: Math.round(b.width), onFacing: b.right < innerWidth / 2 }; });
+    assert.ok(!is.over && room.onFacing && room.high > 200 && room.width >= 340 && room.width <= 424, JSON.stringify({ is, room }));
+    // It goes with its words when you turn the page (moving to the right facing page as words move to the left page), and closes when they are gone.
     await page.keyboard.press('ArrowRight');
-    await page.waitForFunction(() => { const b = document.querySelector('.qk-leaf').getBoundingClientRect(); return b.right < innerWidth / 2; });
+    await page.waitForFunction(() => { const b = document.querySelector('.qk-leaf').getBoundingClientRect(); return b.left > innerWidth / 2; });
     is = await covers('.qk-leaf');
     assert.ok(!is.over, 'on the next page ' + JSON.stringify(is));
     await page.keyboard.press('ArrowRight');
@@ -360,7 +390,7 @@ try {
       return { pts: leftPts.length, top: Math.round(Math.min(...rs.map(x => x.top))), bottom: Math.round(Math.max(...rs.map(x => x.bottom))) };
     });
     assert.ok(tallChosen && tallChosen.bottom - tallChosen.top > 400, 'tall selection covering most of left page: ' + JSON.stringify(tallChosen));
-    const longAnswer = Array.from({ length: 10 }, (_, i) => `Paragraph ${i + 1}: The watch keeps its lamp trimmed along the breakwater while the tide turns in the dark.`).join('\n\n');
+    const longAnswer = Array.from({ length: 24 }, (_, i) => `Paragraph ${i + 1}: The watch keeps its lamp trimmed along the breakwater while the tide turns in the dark.`).join('\n\n');
     await page.unroute('**/api/summon');
     await page.route('**/api/summon', (r) => r.fulfill({
       contentType: 'text/event-stream',

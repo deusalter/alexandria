@@ -3,7 +3,7 @@
 // the word itself: pronunciation, kind, the sense that fits, and at most one more line; "More" opens the whole entry with
 // "Elsewhere" in the same leaf. Everything in it comes from a dictionary or from your archive, so it is all set as text.
 import { h } from './set.js';
-import { altKey } from '../js/commands.js';
+import { altKey, isMac, keyed } from '../js/commands.js';
 import { openLeaf } from '../js/leaf.js';
 import { announce } from '../js/pieces.js';
 
@@ -124,11 +124,16 @@ function headOf(entry, fallbackWord = '') {
   const said = ipaOf(entry);
   const plain = entry.plain || '';
   const word = entry.contraction ? capWord(entry.word) : entry.word;
+  const pron = (said || plain)
+    ? h('span', { class: 'lw-pron' },
+        said ? h('span', { class: 'lw-ipa' }, '/' + said + '/') : null,
+        plain ? h('span', { class: 'lw-plain' }, h('span', { class: 'lw-dot' }, ' · '), plain) : null)
+    : null;
   return h('h3', { class: 'lw-head' },
     entry.form && !entry.contraction && entry.form.toLowerCase() !== entry.word.toLowerCase() ? h('span', { class: 'lw-of' }, entry.form + ' → ') : null,
-    word,
-    said ? h('span', { class: 'lw-ipa' }, ' /' + said + '/') : null,
-    plain ? h('span', { class: 'lw-plain' }, ' · ' + plain) : null);
+    h('span', { class: 'lw-term' }, word),
+    pron ? ' ' : null,
+    pron);
 }
 
 /** First entry for each distinct headword (case- and diacritic-insensitive), keeping the dictionary's order. */
@@ -435,6 +440,19 @@ export function makeWord(o) {
     return `${first.word}, ${short}${meanings.length > 1 ? ` ${meanings.length} meanings.` : ''}`;
   }
 
+  function syncPronWrap() {
+    if (!leaf) return;
+    for (const pron of leaf.el.querySelectorAll('.lw-pron')) {
+      const ipa = pron.querySelector('.lw-ipa');
+      const plain = pron.querySelector('.lw-plain');
+      if (!ipa || !plain) { pron.classList.remove('is-stacked'); continue; }
+      pron.classList.remove('is-stacked');
+      const ir = ipa.getBoundingClientRect();
+      const pr = plain.getBoundingClientRect();
+      pron.classList.toggle('is-stacked', pr.top > ir.top + 2);
+    }
+  }
+
   function renderHead(answer) {
     if (!leaf) return;
     const langText = !answer || answer.language.name === 'English' || (name && !answer.entries.length) ? '' : answer.language.name;
@@ -465,7 +483,7 @@ export function makeWord(o) {
     const places = placesData || [];
     const skipped = (answer.skipped || []).map((s) => line('lw-how', `${s.file}: ${s.reason}`));
     const yours = o.yours() ? h('a', { class: 'word lw-yours', href: '#human-memory/words' }, 'Your words') : null;
-    const backBtn = history.length ? h('button', { type: 'button', class: 'word lw-back', onclick: stepBack }, `← ${history.at(-1).word}`) : null;
+    const backBtn = history.length ? h('button', { type: 'button', class: 'word lw-back', ...keyed(isMac ? 'Ctrl [' : 'Alt ←', 'Back'), onclick: stepBack }, `← ${history.at(-1).word}`) : null;
     const askBtn = typeof o.ask === 'function' && (chosen || current) ? h('button', {
       type: 'button',
       class: 'word lw-ask',
@@ -545,6 +563,7 @@ export function makeWord(o) {
 
     list.scrollTop = held;
     leaf.place();
+    syncPronWrap();
     if (pendingRestore) {
       const restore = pendingRestore;
       pendingRestore = null;
@@ -703,6 +722,7 @@ export function makeWord(o) {
       bounds,
       preferMargin: Boolean(o.preferMargin),
       preferFacing: Boolean(o.preferFacing),
+      nearAnchor: true,
       marginRects: o.marginRects || null,
       label: 'Look up',
       className: 'word-panel word-leaf',
@@ -715,7 +735,10 @@ export function makeWord(o) {
       onKey: (e) => {
         const alt = altKey(e);
         if (alt === 'w') { e.preventDefault(); e.stopPropagation(); close(); return true; }
-        if (history.length && ((e.altKey && e.key === 'ArrowLeft') || (e.key === 'Backspace' && e.target !== field && !e.target?.matches?.('input, textarea, [contenteditable]')))) {
+        const inInput = e.target === field || e.target?.matches?.('input, textarea, [contenteditable]');
+        const backPress = (isMac && e.metaKey && !e.ctrlKey && !e.altKey && e.key === '[')
+          || (!inInput && ((e.altKey && e.key === 'ArrowLeft') || e.key === 'Backspace'));
+        if (history.length && backPress) {
           e.preventDefault(); e.stopPropagation(); stepBack({ fromKeys: true }); return true;
         }
         if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'w' && e.target !== field) {
@@ -789,7 +812,7 @@ export function makeWord(o) {
     close,
     get open() { return Boolean(leaf?.open); },
     get word() { return current; },
-    resize() { leaf?.place(); },
+    resize() { leaf?.place({ refit: true }); syncPronWrap(); },
     destroy() { leaf?.destroy(); leaf = null; },
   };
 }

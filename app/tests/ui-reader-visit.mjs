@@ -48,9 +48,14 @@ await check('you go to your notes and come back by the bar, or close the window:
   await go(p, '#human-memory'); await p.waitForFunction(() => document.body.dataset.place !== 'reader' && !document.querySelector('.page.reader')); await p.evaluate(() => document.querySelector('a[href^="#reader"]').click()); await there('by the bar'); await p.reload(); await there('after closing');
   await p.click('.way-back'); await active(p, C + '42'); await p.waitForFunction(() => !document.querySelector('.way-back')); equal(await p.evaluate(() => AX.state.page.flow.place().block), spot, 'the very words'); equal(await kept(p), HERE, 'back'); await p.close();
 });
-await check('once you have read on for a few pages this is your place; so it is when you go on from it yourself', async () => {
+await check('once you have read on for a few pages this is your place; choosing a chapter in Contents stays a visit until you read on from it', async () => {
   const { p } = await begun(); await come(p); for (let i = 0; i < 14 && (await kept(p)).place !== C + '100' && (await kept(p)).visit; i++) await roll(p, 700); const now = await kept(p); equal([now.visit, now.place === now.last && now.last === now.all, now.place !== C + '42'], [null, true, true], JSON.stringify(now)); await p.close();
-  const q = (await begun()).p; await come(q); await q.keyboard.press('c'); await q.click('.pp-row.chapter >> text=The Dart'); await active(q, C + '62'); await q.waitForFunction((id) => AX.store.get('last.reader') === id, C + '62'); equal(await kept(q), { place: C + '62', last: C + '62', all: C + '62', visit: null }, 'a chapter you chose'); await q.close();
+  const q = (await begun()).p; await come(q); await q.keyboard.press('c'); await q.click('.pp-row.chapter >> text=The Dart'); await active(q, C + '62');
+  equal(await kept(q), { ...HERE, visit: C + '62' }, 'Contents jump keeps your reading place until you move on');
+  for (let i = 0; i < 14 && (await kept(q)).visit; i++) await roll(q, 700);
+  const moved = await kept(q);
+  equal([moved.visit, moved.place === moved.last && moved.last === moved.all, moved.place !== C + '42'], [null, true, true], 'reading on from the chosen chapter makes it yours: ' + JSON.stringify(moved));
+  await q.close();
 });
 await check('from one passage to a second and back to the first, step by step: your place is still yours, and the last step leads to it', async () => {
   const { p, spot } = await begun(); await come(p); await go(p, `#reader/${C}20?at=${C}20:5`); await active(p, C + '20'); const first = { ...HERE, visit: C + '100' };

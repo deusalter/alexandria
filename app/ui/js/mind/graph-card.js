@@ -2,6 +2,7 @@
    The drawing itself is a page of its own; ui/graphs/hosted.js says what they tell each other. */
 import { A, agentName, api, chapterOf, isChapter, provLabel } from '../archive.js';
 import { h } from '../dom.js';
+import { inlineMarkdownHtml, plainLine } from '../plain-markdown.js';
 import { announce } from '../pieces.js';
 import { timelineOf } from '../places/graph.js';
 import { hrefFor, openTarget } from '../router.js';
@@ -57,20 +58,35 @@ const cloth = id => (id.startsWith('note:') ? 'var(--p-you)' : within(id).find(x
 const yearOf = n => within(n.id).find(x => x.yearLabel && x.year === n.year)?.yearLabel || (n.year < 0 ? `${-n.year} BC` : n.year);
 /* A chapter goes by "Its book · Its name": the book is said small, above. */
 const split = n => {
-  const at = n.title.indexOf(' · ');
-  return at > 0 && A.typeOf(n.id) !== 'work' ? [n.title.slice(0, at), n.title.slice(at + 3)] : [null, n.title];
+  const raw = plainLine(n.title, { ellipsis: false });
+  const at = raw.indexOf(' · ');
+  return at > 0 && A.typeOf(n.id) !== 'work' ? [raw.slice(0, at), raw.slice(at + 3)] : [null, raw];
+};
+const folderOf = n => {
+  if (n.kind !== 'note') return null;
+  if (n.folder) return String(n.folder).replaceAll('/', ' › ');
+  if (typeof n.id === 'string' && n.id.startsWith('note:')) {
+    const parts = n.id.slice(5).split('/');
+    if (parts.length > 1) return parts.slice(0, -1).join(' › ');
+  }
+  return null;
 };
 const kindOf = n =>
   [isChapter(n.id) ? 'chapter' : THING[n.kind] || n.kind, n.by === 'book' ? null : provLabel(n.by), yearOf(n)].filter(Boolean).join(' · ');
-const above = n => (split(n)[0] ? [split(n)[0], yearOf(n)].filter(Boolean).join(' · ') : kindOf(n));
+const above = n => {
+  if (split(n)[0]) return [split(n)[0], yearOf(n)].filter(Boolean).join(' · ');
+  const folder = folderOf(n);
+  if (folder) return [folder, n.by === 'book' ? null : provLabel(n.by), yearOf(n)].filter(Boolean).join(' · ');
+  return kindOf(n);
+};
 /* Why two things are tied. An agent's words look like that agent's and carry its name. */
 const said = (why, by, kind) =>
   AGENTS.includes(by)
     ? [
-        h('div', { class: 'th-say mk-agent' + (GUESSED.includes(kind) ? ' mk-inferred' : ''), 'data-agent': by }, h('p', null, why)),
+        h('div', { class: 'th-say mk-agent' + (GUESSED.includes(kind) ? ' mk-inferred' : ''), 'data-agent': by }, h('p', { html: inlineMarkdownHtml(why, { ellipsis: false }) })),
         h('div', { class: 'th-by' }, h('span', { class: 'mk-name', 'data-agent': by }, agentName(by))),
       ]
-    : h('p', null, why);
+    : h('p', { html: inlineMarkdownHtml(why, { ellipsis: false }) });
 
 /** stage: where to stand. tell(message): speaks to the drawing. */
 export function graphCard(stage, tell, opts = {}) {
@@ -90,10 +106,41 @@ export function graphCard(stage, tell, opts = {}) {
   new ResizeObserver(fit).observe(card);
   let over = null,
     from = null, // the thing you came to a link from: it stands on top
-    cur = null,  // { type: 'node', id, node } | { type: 'link', link, from } | null
+    cur = null,  // { type: 'node', id, node } | { type: 'link', link, from } | { type: 'strait', strait } | { type: 'orphans', nodes, total } | null
     trail = [],  // node ids walked through, for ArrowLeft back-stepping
     walking = false, // whether the next selection came from a keyboard walk
-    seq = 0; // guards async card opens so an older note fetch never overwrites a newer selection
+    seq = 0, // guards async card opens so an older note fetch never overwrites a newer selection
+    localTarget = null, // { id, depth: 1|2 } when Atlas local graph is active
+    side = 'right'; // 'right' by default, flips to 'left' so the card never opens over a pressed spot
+
+  const setSide = next => {
+    if (next === side) return;
+    side = next;
+    card.classList.toggle('gc-left', side === 'left');
+    opts.onSide?.(side);
+  };
+  const placeBeside = at => {
+    if (!at || !Number.isFinite(at.x) || !Number.isFinite(at.y)) {
+      setSide('right');
+      return;
+    }
+    card.classList.remove('gc-left');
+    const sr = stage.getBoundingClientRect();
+    const cr = card.getBoundingClientRect();
+    const pad = 18;
+    const coversRight =
+      cr.width > 0 &&
+      at.x >= cr.left - sr.left - pad &&
+      at.x <= cr.right - sr.left + pad &&
+      at.y >= cr.top - sr.top - pad &&
+      at.y <= cr.bottom - sr.top + pad;
+    const nextSide = coversRight ? 'left' : 'right';
+    card.classList.toggle('gc-left', nextSide === 'left');
+    if (nextSide !== side) {
+      side = nextSide;
+      opts.onSide?.(side);
+    }
+  };
 
   const listIndex = () => (typeof opts.index === 'function' ? opts.index() : []) || [];
   const pushTrail = id => { if (id && trail.at(-1) !== id) trail.push(id); if (trail.length > 40) trail.shift(); };
@@ -130,18 +177,107 @@ export function graphCard(stage, tell, opts = {}) {
   /* parts, what Enter does next if you are not somewhere else, as in the drawing or in Ask, and what this is in words.
      The words name the group the focus goes into, so they are said once and before the button; if the focus stays
      where it is, they are announced. first: a moment to wait, when something else is about to stand here instead. */
-  const show = (parts, next, words, whole = words, first = null) => {
+  const show = (parts, next, words, whole = words, first = null, { refresh = false, at = null } = {}) => {
     const ae = document.activeElement;
-    const here = walking || !ae || ae === document.body || ae.id === 'main' || ae === stage || card.contains(ae) || (over && over.contains(ae)) || atFoot(ae);
+    const here = refresh
+      ? card.contains(ae) || (over && over.contains(ae))
+      : walking || !ae || ae === document.body || ae.id === 'main' || ae === stage || card.contains(ae) || (over && over.contains(ae)) || atFoot(ae);
+    // On a live refresh, remember scroll inside .gc-ties, expanded groups, and the exact focused control.
+    let saved = null;
+    if (refresh && !card.hidden) {
+      const tiesEl = card.querySelector('.gc-ties');
+      const expandedWords = new Set();
+      const expandedGroups = new Set();
+      if (tiesEl) {
+        const hadWordAll = new Set([...tiesEl.querySelectorAll('li[hidden][data-word]')].map(x => x.dataset.word));
+        for (const li of tiesEl.querySelectorAll('li[data-word]:not([hidden])')) {
+          if (!hadWordAll.has(li.dataset.word)) expandedWords.add(li.dataset.word);
+        }
+        const hadGroupAll = new Set([...tiesEl.querySelectorAll('li[hidden][data-group]')].map(x => x.dataset.group));
+        for (const li of tiesEl.querySelectorAll('li[data-group]:not([hidden])')) {
+          if (!hadGroupAll.has(li.dataset.group)) expandedGroups.add(li.dataset.group);
+        }
+      }
+      let focusKey = null;
+      if (card.contains(ae)) {
+        if (ae.matches('.main')) focusKey = { kind: 'main' };
+        else if (ae.matches('.gc-end')) focusKey = { kind: 'end', id: ae.dataset.id || '', idx: [...card.querySelectorAll('.gc-end')].indexOf(ae) };
+        else if (ae.closest?.('.gc-ties')) {
+          const allTies = [...card.querySelectorAll('.gc-ties button')];
+          focusKey = {
+            kind: 'tie',
+            tieId: ae.dataset.tieId || '',
+            toId: ae.dataset.toId || '',
+            text: ae.textContent.trim(),
+            idx: allTies.indexOf(ae),
+          };
+        } else {
+          focusKey = { kind: 'idx', idx: focusables().indexOf(ae) };
+        }
+      }
+      saved = {
+        cardScroll: card.scrollTop,
+        tiesScroll: tiesEl ? tiesEl.scrollTop : 0,
+        expandedWords,
+        expandedGroups,
+        focusKey,
+      };
+    }
     walking = false;
     if (over) over.remove();
     over = null;
     card.replaceChildren(h('div', { class: 'gc-in', role: 'group', 'aria-label': words }, parts));
     card.hidden = false;
-    card.scrollTop = 0;
-    fit();
-    if (!here) return void announce(whole);
-    const el = card.querySelector(next) || focusables()[0];
+    if (saved) {
+      const nextTies = card.querySelector('.gc-ties');
+      if (nextTies) {
+        for (const w of saved.expandedWords) {
+          const hidden = [...nextTies.querySelectorAll('li[hidden][data-word]')].filter(x => x.dataset.word === w);
+          if (hidden.length) {
+            for (const x of hidden) x.hidden = false;
+            const last = hidden[hidden.length - 1];
+            if (last?.nextElementSibling?.classList.contains('gc-all')) last.nextElementSibling.remove();
+          }
+        }
+        for (const g of saved.expandedGroups) {
+          const hidden = [...nextTies.querySelectorAll('li[hidden][data-group]')].filter(x => x.dataset.group === g);
+          if (hidden.length) {
+            for (const x of hidden) x.hidden = false;
+            const last = hidden[hidden.length - 1];
+            if (last?.nextElementSibling?.classList.contains('gc-all')) last.nextElementSibling.remove();
+          }
+        }
+      }
+      fit();
+      card.scrollTop = saved.cardScroll;
+      if (nextTies) nextTies.scrollTop = saved.tiesScroll;
+    } else {
+      card.scrollTop = 0;
+      fit();
+      placeBeside(at);
+    }
+    if (!here) return void (refresh || announce(whole));
+    let el = null;
+    if (saved?.focusKey) {
+      const fk = saved.focusKey;
+      if (fk.kind === 'main') el = card.querySelector('.main');
+      else if (fk.kind === 'end') {
+        const ends = [...card.querySelectorAll('.gc-end')];
+        el = ends.find(b => fk.id && b.dataset.id === fk.id) || ends[Math.min(Math.max(0, fk.idx), ends.length - 1)] || null;
+      } else if (fk.kind === 'tie') {
+        const btns = [...card.querySelectorAll('.gc-ties button')];
+        el =
+          (fk.tieId && btns.find(b => b.dataset.tieId === fk.tieId)) ||
+          (fk.toId && btns.find(b => b.dataset.toId === fk.toId)) ||
+          (fk.text && btns.find(b => b.textContent.trim() === fk.text)) ||
+          btns[Math.min(Math.max(0, fk.idx), btns.length - 1)] ||
+          null;
+      } else if (fk.kind === 'idx') {
+        const items = focusables();
+        el = items[Math.min(Math.max(0, fk.idx), items.length - 1)] || null;
+      }
+    }
+    el ||= card.querySelector(next) || focusables()[0];
     if (!first) return void el?.focus({ preventScroll: true });
     Promise.race([first, new Promise(r => setTimeout(r, 300))]).then(() => el.isConnected && !card.hidden && (lost() || atFoot(document.activeElement)) && el.focus({ preventScroll: true }));
   };
@@ -170,8 +306,11 @@ export function graphCard(stage, tell, opts = {}) {
       ...n.ties.filter(t => t.marked).sort((a, b) => at.get(a).localeCompare(at.get(b), 'en', { numeric: true })),
       ...n.ties.filter(inside).sort((a, b) => at.get(a).localeCompare(at.get(b), 'en', { numeric: true })),
     ];
-    const book = (split(n)[0] || n.title) + ' · ';
-    const short = title => (title.startsWith(book) ? title.slice(book.length) : title);
+    const book = (split(n)[0] || plainLine(n.title, { ellipsis: false })) + ' · ';
+    const short = title => {
+      const clean = plainLine(title, { ellipsis: false });
+      return clean.startsWith(book) ? clean.slice(book.length) : clean;
+    };
     const word = t => (t.marked ? 'marked' : t.named ? 'named in' : !inside(t) ? TIE[t.kind] || t.kind : n.kind === 'work' || n.kind === 'author' ? 'holds' : 'in');
     let last = '';
     const many = new Map(); // how many of each word: of a long list only the first are shown until you ask
@@ -234,7 +373,7 @@ export function graphCard(stage, tell, opts = {}) {
         import('../morning.js'),
       ]);
       const words = got?.note?.content && passageIn(got.note.content);
-      return words ? words.replace(/\*{1,3}/g, '') : null;
+      return words ? plainLine(words, { maxWords: 36, maxChars: 240 }) : null;
     } catch {
       return null;
     }
@@ -279,6 +418,20 @@ export function graphCard(stage, tell, opts = {}) {
         }
         return stepHub(1);
       }
+      if (cur.type === 'strait' || cur.type === 'orphans') {
+        const btn = ae && ae.closest?.('.gc-ties button');
+        if (btn) {
+          btn.click();
+          return true;
+        }
+        const first = card.querySelector('.gc-ties button');
+        if (first) {
+          first.focus();
+          first.scrollIntoView({ block: 'nearest' });
+          return true;
+        }
+        return false;
+      }
       if (cur.type === 'link') {
         const endBtn = ae && ae.closest?.('.gc-end');
         if (endBtn) {
@@ -290,6 +443,20 @@ export function graphCard(stage, tell, opts = {}) {
       return false;
     }
     if (key === 'ArrowLeft') {
+      if (cur.type === 'strait' || cur.type === 'orphans') {
+        const btn = ae && ae.closest?.('.gc-ties button');
+        if (btn) {
+          btn.click();
+          return true;
+        }
+        const first = card.querySelector('.gc-ties button');
+        if (first) {
+          first.focus();
+          first.scrollIntoView({ block: 'nearest' });
+          return true;
+        }
+        return false;
+      }
       if (cur.type === 'link') {
         const prev = trail.pop() || cur.from || from;
         if (prev) return visitNode(prev, { record: false, key: true });
@@ -312,11 +479,13 @@ export function graphCard(stage, tell, opts = {}) {
 
   return {
     stepKey,
-    /** How much of the drawing it covers, from the right, in pixels. */
+    /** How much of the drawing it covers, from its side, in pixels. */
     room() {
       const s = getComputedStyle(card);
-      return Math.round(parseFloat(s.width) + 2 * parseFloat(s.right)) || 0;
+      const inset = card.classList.contains('gc-left') ? parseFloat(s.left) : parseFloat(s.right);
+      return Math.round(parseFloat(s.width) + 2 * (Number.isFinite(inset) ? inset : 24)) || 0;
     },
+    side: () => side,
     close() {
       seq++;
       const was = !card.hidden || !!over;
@@ -326,28 +495,54 @@ export function graphCard(stage, tell, opts = {}) {
       cur = null;
       trail = [];
       walking = false;
+      localTarget = null;
       card.hidden = true;
+      setSide('right');
       if (was && hadFocus && typeof opts.onCloseFocus === 'function') opts.onCloseFocus();
       return was;
     },
-    node(n) {
+    node(n, { refresh = false, at = null, localDepth = 0 } = {}) {
       const token = ++seq;
       from = n.id;
       cur = { type: 'node', id: n.id, node: n };
+      if (!refresh) localTarget = localDepth > 0 ? { id: n.id, depth: localDepth } : (localTarget?.id === n.id ? localTarget : null);
       const tied = n.tied || (n.ties || []).length;
       const words = [split(n)[1], above(n), tied ? `${tied} ${tied === 1 ? 'tie' : 'ties'}` : 'no ties'].join(', ');
+      const localActs = () => {
+        if (!opts.canLocal?.() || !tied || n.kind === 'discovery') return [];
+        const activeDepth = localTarget?.id === n.id ? localTarget.depth : 0;
+        if (!activeDepth) {
+          return [h('button', {
+            type: 'button',
+            class: 'mbt gc-around',
+            onclick: () => tell({ op: 'local', id: n.id, depth: 1 }),
+          }, 'Around')];
+        }
+        return [1, 2].map(d =>
+          h('button', {
+            type: 'button',
+            class: 'mbt gc-step' + (activeDepth === d ? ' on' : ''),
+            'data-depth': String(d),
+            'aria-pressed': String(activeDepth === d),
+            onclick: () => tell({ op: 'local', id: n.id, depth: activeDepth === d ? 0 : d }),
+          }, d === 1 ? '1 step' : '2 steps'),
+        );
+      };
       const openNow = (firstWords, slot = null) => {
         if (token !== seq) return;
+        const openBtn = open(n);
+        const aroundBtns = localActs();
+        const acts = openBtn || aroundBtns.length ? h('div', { class: 'gc-acts' }, openBtn, ...aroundBtns) : null;
         const head = h(
           'header',
           { class: 'gc-head' },
           h('span', { class: 'gc-kind' }, above(n)),
           h('h2', capitals(split(n)[1]), split(n)[1]),
           slot || (firstWords ? h('p', { class: 'gc-words' }, firstWords) : null),
-          open(n),
+          acts,
         );
         card.style.setProperty('--cloth', n.id.startsWith('note:') ? 'transparent' : cloth(n.id) || 'transparent');
-        show([head, tiesOf(n)], '.main', words);
+        show([head, tiesOf(n)], '.main', words, words, null, { refresh, at });
       };
       if (!n.id.startsWith('note:')) return void openNow(null);
       // Ask for the note's first words at once; wait up to 250 ms before showing the card.
@@ -370,7 +565,7 @@ export function graphCard(stage, tell, opts = {}) {
       });
     },
     /** A link: both ends, and why. One that is a discovery is shown with both passages. */
-    link(l) {
+    link(l, { refresh = false } = {}) {
       seq++;
       const found = l.discovery && (A.discoveries || []).find(d => d.id === l.discovery);
       card.style.setProperty('--cloth', 'transparent');
@@ -389,13 +584,23 @@ export function graphCard(stage, tell, opts = {}) {
       const tie = TIE[l.kind] || l.kind;
       const pages = found && readFor(found.nodes);
       // Coming from one end you have heard it, and the button says the other: what is new is why.
-      show([end(top), why, end(foot)], '.gc-why + .gc-end', l.why ? who + l.why : tie, `${endName(top)} ${tie} ${endName(foot)}.${l.why ? ` ${who}${l.why}` : ''}`, pages);
+      show([end(top), why, end(foot)], '.gc-why + .gc-end', l.why ? who + l.why : tie, `${endName(top)} ${tie} ${endName(foot)}.${l.why ? ` ${who}${l.why}` : ''}`, pages, { refresh });
       if (!found) return;
       // Its two pages may have to be brought first; meanwhile the card says why.
       pages.then(() => {
         if (!why.isConnected || card.hidden) return;
-        const href = addressOf(foot.id) || addressOf(top.id);
-        const open = href ? h('a', { class: 'mbt main', href }, 'Open') : h('span', { tabindex: -1 }, found.title);
+        const footHref = addressOf(foot.id);
+        const href = footHref || addressOf(top.id);
+        const openId = footHref ? foot.id : top.id;
+        const open = href ? h('a', {
+          class: 'mbt main',
+          href,
+          onclick: (e) => {
+            if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || typeof opts.openNode !== 'function') return;
+            e.preventDefault();
+            opts.openNode(href, openId);
+          },
+        }, 'Open') : h('span', { tabindex: -1 }, found.title);
         const here = lost() || card.contains(document.activeElement) || atFoot(document.activeElement);
         over = join(found, { below: [h('div', { class: 'th-acts' }, open)] });
         over.classList.add('gc-over');
@@ -414,6 +619,167 @@ export function graphCard(stage, tell, opts = {}) {
         over.settle();
         if (here) open.focus({ preventScroll: true });
       });
+    },
+    /** What connects two lands: the notes that tie them, and the ties between them. */
+    strait(s, { refresh = false } = {}) {
+      seq++;
+      from = null;
+      cur = { type: 'strait', strait: s };
+      card.style.setProperty('--cloth', 'transparent');
+      const tieWords = `${s.edgeCount} ${s.edgeCount === 1 ? 'tie' : 'ties'}`;
+      const noteWords = `${s.nodeCount} ${s.nodeCount === 1 ? 'note' : 'notes'}`;
+      const title = `${s.a.name}\u00A0— ${s.b.name}`;
+      const head = h(
+        'header',
+        { class: 'gc-head' },
+        h('span', { class: 'gc-kind' }, `${tieWords} · ${noteWords}`),
+        h('h2', capitals(title), title),
+      );
+      const expandGroup = (group, count) =>
+        h('li', { class: 'gc-all' }, h('button', {
+          type: 'button',
+          onclick: e => {
+            const li = e.currentTarget.parentElement, list = [...li.parentElement.querySelectorAll('li[hidden]')].filter(x => x.dataset.group === group);
+            for (const x of list) x.hidden = false;
+            list[0]?.querySelector('button').focus({ preventScroll: true });
+            li.remove();
+          },
+        }, h('span', { class: 'gc-tie same', 'aria-hidden': 'true' }), h('span', { class: 'gc-kind' }, `${count} more`)));
+      const rows = [];
+      const noteList = s.nodes || [];
+      const longNotes = noteList.length > FEW * 1.5;
+      noteList.forEach((n, idx) => {
+        const countLabel = `${n.cross} ${n.cross === 1 ? 'tie' : 'ties'}`;
+        const label = split(n)[1];
+        rows.push(
+          h(
+            'li',
+            { class: idx === 0 ? 'first' : null, hidden: longNotes && idx >= FEW, 'data-group': 'notes' },
+            h(
+              'button',
+              {
+                type: 'button',
+                'aria-label': `${label}, ${n.landName}, ${countLabel}`,
+                'data-to-id': n.id,
+                onclick: () => visitNode(n.id, { record: false, key: true }),
+              },
+              h('span', { class: 'gc-tie', 'aria-hidden': 'true' }, countLabel),
+              h('span', { class: 'gc-to', 'aria-hidden': 'true' }, label, h('span', { class: 'gc-where' }, n.landName)),
+            ),
+          ),
+        );
+        if (longNotes && idx === noteList.length - 1) rows.push(expandGroup('notes', noteList.length - FEW));
+      });
+      const tieList = s.ties || [];
+      const longTies = tieList.length > FEW * 1.5;
+      let lastWord = '';
+      tieList.forEach((t, idx) => {
+        const w = TIE[t.kind] || t.kind;
+        const first = w !== lastWord;
+        lastWord = w;
+        const text = `${split(t.source)[1]} — ${split(t.target)[1]}`;
+        rows.push(
+          h(
+            'li',
+            { class: idx === 0 || first ? 'first' : null, hidden: longTies && idx >= FEW, 'data-group': 'ties' },
+            h(
+              'button',
+              {
+                type: 'button',
+                'aria-label': `${w}: ${text}`,
+                'data-tie-id': t.id,
+                onclick: () => visitLink(t.id, { key: true }),
+              },
+              h('span', { class: 'gc-tie' + (first || idx === 0 ? '' : ' same'), 'aria-hidden': 'true' }, w),
+              h('span', { class: 'gc-to', 'aria-hidden': 'true' }, text),
+            ),
+          ),
+        );
+        if (longTies && idx === tieList.length - 1) rows.push(expandGroup('ties', tieList.length - FEW));
+      });
+      const words = `${title}, ${tieWords}, ${noteWords}`;
+      show([head, h('ul', { class: 'gc-ties' }, rows)], '.gc-ties button', words, words, null, { refresh });
+    },
+    /** Notes with no links or mentions: clickable list to jump straight to any standalone note. */
+    orphans(list, total, { refresh = false } = {}) {
+      seq++;
+      from = null;
+      localTarget = null;
+      cur = { type: 'orphans', nodes: list, total };
+      card.style.setProperty('--cloth', 'transparent');
+      const count = total ?? list.length;
+      const countWords = count === 0 ? 'none' : `${count} ${count === 1 ? 'note' : 'notes'}`;
+      const head = h(
+        'header',
+        { class: 'gc-head' },
+        h('span', { class: 'gc-kind' }, countWords),
+        h('h2', capitals('Standing alone'), 'Standing alone'),
+      );
+      const rows = list.length
+        ? list.map((n, idx) =>
+            h(
+              'li',
+              { class: idx === 0 ? 'first' : null },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  'data-to-id': n.id,
+                  onclick: () => visitNode(n.id, { record: false, key: true }),
+                },
+                h('span', { class: 'gc-tie', 'aria-hidden': 'true' }, idx === 0 ? 'alone' : ''),
+                h(
+                  'span',
+                  { class: 'gc-to', 'aria-hidden': 'true' },
+                  split(n)[1],
+                  folderOf(n) && h('span', { class: 'gc-where' }, folderOf(n)),
+                ),
+              ),
+            ),
+          )
+        : [h('li', { class: 'gc-kind' }, 'Every note is tied to something')];
+      const more = count > list.length ? h('li', { class: 'gc-kind' }, `and ${count - list.length} more`) : null;
+      const words = `Standing alone, ${countWords}`;
+      show([head, h('ul', { class: 'gc-ties' }, rows, more)], '.gc-ties button', words, words, null, { refresh });
+    },
+    setLocalDepth(id, depth) {
+      localTarget = id && depth > 0 ? { id, depth } : null;
+      if (cur?.type !== 'node' || card.hidden) return;
+      const head = card.querySelector('.gc-head');
+      const acts = head?.querySelector('.gc-acts');
+      if (!acts || (id && cur.id !== id)) return;
+      const n = cur.node;
+      const tied = n.tied || (n.ties || []).length;
+      if (!opts.canLocal?.() || !tied || n.kind === 'discovery') return;
+      const activeDepth = localTarget?.id === n.id ? localTarget.depth : 0;
+      const prevAe = document.activeElement;
+      const wasStep = prevAe?.matches?.('.gc-around, .gc-step');
+      const prevDepth = prevAe?.dataset?.depth || '';
+      acts.querySelectorAll('.gc-around, .gc-step').forEach(el => el.remove());
+      if (!activeDepth) {
+        const btn = h('button', {
+          type: 'button',
+          class: 'mbt gc-around',
+          onclick: () => tell({ op: 'local', id: n.id, depth: 1 }),
+        }, 'Around');
+        acts.append(btn);
+        if (wasStep) btn.focus({ preventScroll: true });
+      } else {
+        const btns = [1, 2].map(d =>
+          h('button', {
+            type: 'button',
+            class: 'mbt gc-step' + (activeDepth === d ? ' on' : ''),
+            'data-depth': String(d),
+            'aria-pressed': String(activeDepth === d),
+            onclick: () => tell({ op: 'local', id: n.id, depth: activeDepth === d ? 0 : d }),
+          }, d === 1 ? '1 step' : '2 steps'),
+        );
+        acts.append(...btns);
+        if (wasStep) {
+          const target = btns.find(b => b.dataset.depth === (prevDepth || String(activeDepth))) || btns[0];
+          target?.focus({ preventScroll: true });
+        }
+      }
     },
   };
 }
@@ -476,6 +842,10 @@ function recentIdsFrom(timeline, days) {
 export function graphFind(foot, tell) {
   let q = '',
     rows = [],
+    lastTotal = 0,
+    expanded = false,
+    expandFocusIdx = -1,
+    lastExtraIds = null,
     reqSeq = 0,
     bodyTimer = null,
     pendingAsync = false,
@@ -498,10 +868,18 @@ export function graphFind(foot, tell) {
       bodyTimer = null;
     }
   };
-  const ask = (extraIds = null) => tell(extraIds ? { op: 'find', text: q, extraIds } : { op: 'find', text: q });
+  const ask = (extraIds = null, limit = 0) => {
+    const msg = { op: 'find', text: q };
+    if (extraIds) msg.extraIds = extraIds;
+    if (limit > 0) msg.limit = limit;
+    tell(msg);
+  };
   const runQuery = () => {
     cancelAsync();
     q = box.value.trim();
+    expanded = false;
+    expandFocusIdx = -1;
+    lastExtraIds = null;
     if (!q) {
       announcedEmpty = false;
       ask();
@@ -512,7 +890,8 @@ export function graphFind(foot, tell) {
     const windowDays = RECENT_DAYS[norm] || 0;
     if (windowDays > 0) {
       if (timelineCache) {
-        ask(recentIdsFrom(timelineCache, windowDays));
+        lastExtraIds = recentIdsFrom(timelineCache, windowDays);
+        ask(lastExtraIds);
       } else {
         const mySeq = ++reqSeq;
         pendingAsync = true;
@@ -521,7 +900,8 @@ export function graphFind(foot, tell) {
             timelineCache = data;
             if (mySeq !== reqSeq || q !== box.value.trim()) return;
             pendingAsync = false;
-            ask(recentIdsFrom(data, windowDays));
+            lastExtraIds = recentIdsFrom(data, windowDays);
+            ask(lastExtraIds);
           })
           .catch(() => {
             if (mySeq !== reqSeq) return;
@@ -535,23 +915,34 @@ export function graphFind(foot, tell) {
     if (norm.length >= 3 && !ALONE_PHRASE.test(norm)) {
       const mySeq = ++reqSeq;
       pendingAsync = true;
-      bodyTimer = setTimeout(() => {
-        bodyTimer = null;
-        api('GET', `/api/notes/list?limit=30&finder=notes&q=${encodeURIComponent(q)}`)
+      const runBody = (sync = false) => {
+        api('GET', `/api/notes/list?limit=30&finder=notes${sync ? '&sync=1' : ''}&q=${encodeURIComponent(q)}`)
           .then(res => {
             if (mySeq !== reqSeq || q !== box.value.trim()) return;
-            pendingAsync = false;
             const ids = (res?.notes || []).filter(n => n?.path).map(n => `note:${n.path}`);
-            if (ids.length) ask(ids);
-            else if (!rows.length && !list.hidden && !announcedEmpty) {
-              announcedEmpty = true;
-              announce('Nothing by that name');
+            if (ids.length) {
+              pendingAsync = false;
+              lastExtraIds = ids;
+              ask(ids, expanded ? Math.max(lastTotal, rows.length) : 0);
+            } else if (!sync && !rows.length) {
+              // On a newly written archive whose watcher debounce hasn't flushed yet, one synced retry surfaces body hits.
+              runBody(true);
+            } else {
+              pendingAsync = false;
+              if (!rows.length && !list.hidden && !announcedEmpty) {
+                announcedEmpty = true;
+                announce('Nothing by that name');
+              }
             }
           })
           .catch(() => {
             if (mySeq !== reqSeq) return;
             pendingAsync = false;
           });
+      };
+      bodyTimer = setTimeout(() => {
+        bodyTimer = null;
+        runBody(false);
       }, 150);
     }
   };
@@ -563,6 +954,9 @@ export function graphFind(foot, tell) {
     cancelAsync();
     list.hidden = true;
     q = box.value = '';
+    expanded = false;
+    expandFocusIdx = -1;
+    lastExtraIds = null;
     ask();
     tell({ op: 'go', id: n.id });
     box.blur();
@@ -593,6 +987,58 @@ export function graphFind(foot, tell) {
   });
   foot.prepend(finding);
   const subLabel = n => (n.kind === 'note' && n.folder ? n.folder.replaceAll('/', ' · ') : kindOf(n));
+  const titleOf = n => {
+    const clean = plainLine(n.title, { ellipsis: false });
+    const at = n.kind === 'folder' ? clean.indexOf(' · ') : -1;
+    if (at > 0) return h('span', { class: 'gc-to' }, h('span', { class: 'gc-pre' }, clean.slice(0, at + 3)), clean.slice(at + 3));
+    return h('span', { class: 'gc-to' }, clean);
+  };
+  const renderList = (total, at = null) => {
+    const shown = expanded ? rows : rows.slice(0, 9);
+    const remaining = Math.max(0, total - shown.length);
+    const openMore = () => {
+      expanded = true;
+      expandFocusIdx = shown.length;
+      if (rows.length >= total) {
+        renderList(total);
+      } else {
+        ask(lastExtraIds, total);
+      }
+    };
+    const more = remaining > 0
+      ? h('li', null, h('button', { type: 'button', class: 'gfoot-more', onclick: openMore }, `and ${remaining} more`))
+      : null;
+    list.replaceChildren(
+      ...(shown.length
+        ? [
+            ...shown.map(n =>
+              h(
+                'li',
+                null,
+                h(
+                  'button',
+                  { type: 'button', onclick: () => choose(n) },
+                  titleOf(n),
+                  h('span', { class: 'gc-kind' }, subLabel(n)),
+                ),
+              ),
+            ),
+            ...(more ? [more] : []),
+          ]
+        : [h('li', { class: 'gc-kind' }, 'Nothing by that name')]),
+    );
+    list.hidden = false;
+    if (expandFocusIdx >= 0) {
+      const target = list.querySelectorAll('button')[expandFocusIdx];
+      expandFocusIdx = -1;
+      if (target) {
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: 'nearest' });
+      }
+    } else if (at) {
+      (list.querySelectorAll('button')[shown.findIndex(n => n.id === at.id)] || box).focus();
+    }
+  };
   const find = {
     focus: () => box.focus(),
     replay() {
@@ -603,47 +1049,25 @@ export function graphFind(foot, tell) {
     found(m) {
       if (m.text !== q || !q) return;
       const had = rows.length || list.hidden,
-        at = rows[[...list.querySelectorAll('button')].indexOf(document.activeElement)]; // the keyboard is on it already
+        activeIdx = [...list.querySelectorAll('button')].indexOf(document.activeElement),
+        at = activeIdx >= 0 && activeIdx < rows.length ? rows[activeIdx] : null;
       rows = m.nodes;
-      const shown = rows.slice(0, 9);
-      if (shown.length) announcedEmpty = false;
+      lastTotal = m.total;
+      if (rows.length) announcedEmpty = false;
       else if (had && !pendingAsync && !announcedEmpty) {
         announcedEmpty = true;
         announce('Nothing by that name');
       }
-      const titleOf = n => {
-        const at = n.kind === 'folder' ? n.title.indexOf(' · ') : -1;
-        if (at > 0) return h('span', { class: 'gc-to' }, h('span', { class: 'gc-pre' }, n.title.slice(0, at + 3)), n.title.slice(at + 3));
-        return h('span', { class: 'gc-to' }, n.title);
-      };
-      const more = m.total > shown.length ? h('li', { class: 'gc-kind' }, `and ${m.total - shown.length} more`) : null;
-      list.replaceChildren(
-        ...(shown.length
-          ? [
-              ...shown.map(n =>
-                h(
-                  'li',
-                  null,
-                  h(
-                    'button',
-                    { type: 'button', onclick: () => choose(n) },
-                    titleOf(n),
-                    h('span', { class: 'gc-kind' }, subLabel(n)),
-                  ),
-                ),
-              ),
-              ...(more ? [more] : []),
-            ]
-          : [h('li', { class: 'gc-kind' }, 'Nothing by that name')]),
-      );
-      list.hidden = false;
-      if (at) (list.querySelectorAll('button')[shown.findIndex(n => n.id === at.id)] || box).focus();
+      renderList(m.total, at);
     },
     /** Puts the drawing back as it was. True if there was anything to put back. */
     close() {
       cancelAsync();
       announcedEmpty = false;
       timelineCache = null;
+      expanded = false;
+      expandFocusIdx = -1;
+      lastExtraIds = null;
       const was = !!q || !list.hidden || document.activeElement === box;
       list.hidden = true;
       box.value = '';

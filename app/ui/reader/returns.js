@@ -28,7 +28,7 @@ export function makeReturns(o) {
   }
   async function bring(P) {
     if (done.has(P)) return; done.add(P); let r; try { r = await ctx.api('GET', `/api/scholar/returns?for=chapter&limit=${MOST}&textId=${encodeURIComponent(P.id)}`); } catch { done.delete(P); return; }
-    if (dead) return; if (!P.page.isConnected) { done.delete(P); return; } /* you have gone on meanwhile: asked again when you are back */ if (!r.items?.length) return; const mine = r.items.map((x) => [x, placeIn(P, x.at)]).filter(([, p]) => p); if (!mine.length) return;
+    if (dead) return; if (!P.page.isConnected || (flow().type.turned && flow().active !== P)) { done.delete(P); return; } /* you have gone on meanwhile: asked again when you are back */ if (!r.items?.length) return; const mine = r.items.map((x) => [x, placeIn(P, x.at)]).filter(([, p]) => p); if (!mine.length) return;
     flow().stay(() => { for (const [x, p] of mine) put(P, item(P, x, p)); flow().settle(P); });
   }
   const put = (P, it) => { there.set(it, P); flow().add(P, 'right', it); };

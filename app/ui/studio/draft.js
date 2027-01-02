@@ -11,7 +11,7 @@ import { mergeOrder } from './merge.js';
 const versioned = new Set();   // chapters as they were changed elsewhere, that are in a version already
 // Words that come in whole are told apart from those you type, for the record of writing days.
 const WHOLE = [['input.paste', 'pasted'], ['input.drop', 'pasted'], ['input.quote', 'quoted'], ['suggestion.take', 'suggested'], ['input.replace', 'replaced'], ['undo', 'restored'], ['redo', 'restored'], ['structure.kept', 'restored']];
-const PAUSE = 800, LONGEST = 5000, KEEP = 300, UNDO = 20000, AGAIN = [2000, 5000, 15000, 30000];
+const PAUSE = 800, LONGEST = 5000, HOLD_TITLE_MS = 10000, KEEP = 300, UNDO = 20000, AGAIN = [2000, 5000, 15000, 30000];
 // Words as they are written here. The empty lines a file ends with are not shown, and go back as they were.
 const plain = (t) => t.replace(/\r\n?/g, '\n').replace(/\n+$/, ''), tailOf = (t) => /\n*$/.exec(t.replace(/\r\n?/g, '\n'))[0];
 const tailsOf = (state) => {
@@ -47,7 +47,18 @@ async function load(id, o, KEY, free, both) {
   let orderRev = got.orderRev; const tried = new Set();   // tried: what was sent and perhaps not answered
   const asSent = (list) => JSON.stringify(list.map((e) => e.kind === 'part' ? { part: e.n, title: e.title } : { ...more.get(e.n), n: e.n, title: e.title })); order = asSent(first);
 
-  // Words this browser kept because the archive had not taken them when the window closed.
+  let titleTypedAt = 0, holdTimer = 0;
+  let orderList = JSON.parse(order);
+  const setOrder = (nextStr) => { order = nextStr; orderList = JSON.parse(nextStr); };
+  const sentForSave = (state, force) => {
+    const raw = sent(state);
+    const held = !force && !leaving && titleTypedAt > 0 && Date.now() - titleTypedAt < HOLD_TITLE_MS && o.editingTitle?.(state);
+    if (!held) return raw;
+    const match = (e) => (held.kind === 'part' ? e.part === held.n : e.n === held.n);
+    const prev = orderList.find(match);
+    const keepTitle = prev ? prev.title : '';
+    return raw.map((e) => (match(e) ? { ...e, title: keepTitle } : e));
+  };
   // copy: what stands there from this manuscript as it is open here. Another's copy is never taken away or written over
   // by one that is being left: you may have come back, with newer words.
   let copy = null, leaving = false; const there = () => { try { return o.local?.getItem(KEY) ?? null; } catch { return null; } };
@@ -132,13 +143,36 @@ async function load(id, o, KEY, free, both) {
   const missing = () => `${lost.length} chapters have lost their words here. The archive still has them.`;
   let nowhere = false;                               // the archive has not taken the words, and this browser has no room for them
   let wrote = Date.parse(kept?.at) || 0;             // when the last word was written, not when it was last kept
-  let denied = false, elsewhere = false, met = 0, since = 0, timer = 0, keeping = 0, busy = null, again = false, tries = 0, undoing = 0, undone = '', undoUrgent = false, trouble = null;
+  let denied = false, elsewhere = false, met = 0, since = 0, timer = 0, keeping = 0, busy = null, again = false, againForce = false, heldTitleNow = false, tries = 0, undoing = 0, undone = '', undoUrgent = false, trouble = null;
   const say = (t) => { if (t !== trouble) { trouble = t; o.onTrouble?.(t); } };
   const stay = () => nowhere ? 'Keep this window open.' : 'Your words are kept in this window.';
   function changed(u) {
     // A replacement is saved by itself, apart from what was typed just before and after it: so it is known again when it is undone.
     const alone = u.docChanged && (u.transactions || []).some((tr) => tr.docChanged && tr.isUserEvent('input.replace')); if (alone && st && !settled(st)) save();
-    st = u.state; if (!u.docChanged) return; wrote = Date.now();
+    st = u.state;
+    const inTitle = Boolean(o.editingTitle?.(st));
+    if (!u.docChanged) {
+      if (heldTitleNow && !inTitle && !settled(st)) {
+        heldTitleNow = false;
+        titleTypedAt = 0;
+        clearTimeout(holdTimer);
+        holdTimer = 0;
+        later();
+      }
+      return;
+    }
+    if (inTitle) {
+      heldTitleNow = true;
+      titleTypedAt = Date.now();
+      clearTimeout(holdTimer);
+      holdTimer = setTimeout(() => {
+        holdTimer = 0;
+        titleTypedAt = 0;
+        heldTitleNow = false;
+        if (!dead && st && !settled(st)) save(true);
+      }, HOLD_TITLE_MS);
+    }
+    wrote = Date.now();
     u.changes.iterChangedRanges((_a, _b, from, to) => { const l = st.field(places); for (let i = Math.max(0, indexAt(st, from)); i < l.length && l[i].pos <= to; i++) if (l[i].kind === 'chapter') touched.add(l[i].n); });
     for (const tr of u.transactions || []) {
       const how = tr.docChanged && WHOLE.find(([event]) => tr.isUserEvent(event))?.[1]; if (!how) continue;
@@ -151,19 +185,20 @@ async function load(id, o, KEY, free, both) {
     later(); if (alone) save();                      // the copy in this window is due all the same: the archive may not answer
   }
   function later() { const now = Date.now(); since ||= now; clearTimeout(timer); timer = setTimeout(save, Math.max(0, Math.min(PAUSE, LONGEST - (now - since)))); keeping ||= setTimeout(journal, KEEP); }
-  function save() {
-    clearTimeout(timer); if (busy) { again = true; return busy; }
-    return busy = (async () => { let ok; do { again = false; ok = await once(); } while (again && ok); return ok; })().finally(() => { busy = null; if (elsewhere) { elsewhere = false; check(true); } });
+  function save(force = false) {
+    clearTimeout(timer); if (busy) { again = true; if (force) againForce = true; return busy; }
+    let nextForce = force;
+    return busy = (async () => { let ok; do { again = false; const f = nextForce; nextForce = false; ok = await once(f); if (againForce) { nextForce = true; againForce = false; } } while (again && ok); return ok; })().finally(() => { busy = null; if (elsewhere) { elsewhere = false; check(true); } });
   }
-  async function once() {
-    const state = st; if (!state) return true; const all = dirty(state); lost = emptied(state, all); const words = all.filter(([k]) => !lost.includes(k)), now = sent(state), named = JSON.stringify(now); if (!words.length && named === order) { since = 0; if (!lost.length) came = []; say(lost.length ? missing() : null); journal(); return !lost.length; }
+  async function once(force = false) {
+    const state = st; if (!state) return true; const all = dirty(state); lost = emptied(state, all); const words = all.filter(([k]) => !lost.includes(k)), now = sentForSave(state, force), named = JSON.stringify(now); if (!words.length && named === order) { since = 0; if (force) { heldTitleNow = false; titleTypedAt = 0; clearTimeout(holdTimer); holdTimer = 0; } if (!lost.length) came = []; say(lost.length ? missing() : null); journal(); return !lost.length; }
     const emptiedAny = words.some(([k, body]) => !body.trim() && had.get(k)?.body.trim());
     if (emptiedAny) undoUrgent = true;
     const whole = came, taken = given.length; tried.add(named);
     try {
       o.onSaving?.();
       const r = await o.api('PUT', url + '/draft', { base: revs(), order: now, ...(orderRev !== undefined && { orderRev }), texts: Object.fromEntries(words.map(([k, b, end, tail]) => [k, (b + tail).replaceAll('\n', end).toWellFormed()])), ...(whole.length && { came: whole }) }); came = came.filter((c) => !whole.includes(c));
-      for (const [k, body, end, tail] of words) { had.set(k, { body, end, tail, rev: r.revs[k] }); meant.delete(k); } order = named; orderRev = r.orderRev; saves++; tried.clear(); met = 0; tries = 0; since = 0; denied = false; say(lost.length ? missing() : null);
+      for (const [k, body, end, tail] of words) { had.set(k, { body, end, tail, rev: r.revs[k] }); meant.delete(k); } setOrder(named); orderRev = r.orderRev; saves++; tried.clear(); met = 0; tries = 0; since = 0; denied = false; if (force) { heldTitleNow = false; titleTypedAt = 0; clearTimeout(holdTimer); holdTimer = 0; } say(lost.length ? missing() : null);
       const here = new Set(now.filter((e) => e.n != null).map((e) => nn(e.n))); for (const k of had.keys()) if (!here.has(k)) had.delete(k);
       says(r.manuscript, taken); o.onSaved?.(); if (st.doc === state.doc && !lost.length) touched.clear();
       if (undoUrgent) { undoUrgent = false; journal(true); keepUndo(); } else { journal(); undoing ||= setTimeout(keepUndo, UNDO); }
@@ -222,7 +257,7 @@ async function load(id, o, KEY, free, both) {
     const texts = Object.fromEntries(m.order.filter((e) => e.n != null).map((e) => { const s = sectionOf(st, 'chapter', e.n); return [nn(e.n), stay(s) || !r.texts[nn(e.n)] ? bodyOf(st, s) : plain(r.texts[nn(e.n)].text)]; }));
     had = new Map(); for (const [key, v] of Object.entries(r.texts)) took(key, v.text, v.rev);
     for (const e of m.order) if (e.n != null) { more.set(e.n, { summary: e.summary || '', target: e.target ?? null }); nextN = Math.max(nextN, e.n + 1); }
-    order = names; orderRev = r.orderRev; saves++; nextN = Math.max(nextN, r.nextN);
+    setOrder(names); orderRev = r.orderRev; saves++; nextN = Math.max(nextN, r.nextN);
     if (place) { for (const s of now) if (s.kind === 'chapter') apply(rewrite(st, s.i, texts[nn(s.n)])); apply(retitle(st, m.order)); } else apply(replace(st, entries(m.order), texts));
     says(r.manuscript, taken, true);
   }
@@ -238,7 +273,7 @@ async function load(id, o, KEY, free, both) {
     if (dead || busy || !settled(st)) return;        // what is being written now meets the other text when it is saved
     if (before !== saves) return check(true);        // the answer is older than what was saved meanwhile: it is asked again
     const theirs = orderOf(r.manuscript), was = new Map(more); learn(r.manuscript); orderRev = r.orderRev;
-    if (asSent(theirs) !== order) { had = new Map(); for (const [k, v] of Object.entries(r.texts)) took(k, v.text, v.rev); apply(replace(st, theirs, words(r.texts))); order = asSent(theirs); }
+    if (asSent(theirs) !== order) { had = new Map(); for (const [k, v] of Object.entries(r.texts)) took(k, v.text, v.rev); apply(replace(st, theirs, words(r.texts))); setOrder(asSent(theirs)); }
     else { for (const [k, v] of was) if (!more.has(k)) more.set(k, v); for (const [k, v] of Object.entries(r.texts)) if (had.get(k)?.rev !== v.rev) { const s = sectionOf(st, 'chapter', Number(k)); took(k, v.text, v.rev); if (s) apply(rewrite(st, s.i, plain(v.text))); } }
     nextN = Math.max(nextN, r.nextN); touched.clear(); says(r.manuscript, given.length, true);
   }
@@ -248,14 +283,38 @@ async function load(id, o, KEY, free, both) {
   let after = 0;
   const follow = (own) => { clearTimeout(after); if (own) after = setTimeout(follow, PAUSE); else if (busy) elsewhere = true; else check(true); };
 
-  // Leaving the window: what is not saved is kept here at once, with the undo history, and goes to the archive next time.
-  const leave = () => { journal(true); if (st && !settled(st)) save(); }, back = () => { if (document.visibilityState === 'hidden') { journal(true); if (st && settled(st)) keepUndo(); else save().then((ok) => ok && keepUndo()); } else check(); };
+  // Leaving the window: what is not saved is kept here at once, with the undo history, and goes to the archive at once.
+  let keepaliveSent = '';
+  const sendKeepalive = () => {
+    if (!st) return false;
+    const all = dirty(st);
+    if (emptied(st, all).length) return false;
+    const now = sent(st), named = JSON.stringify(now);
+    if (!all.length && named === order) return true;
+    const payload = {
+      base: revs(),
+      order: now,
+      ...(orderRev !== undefined && { orderRev }),
+      texts: Object.fromEntries(all.map(([k, b, end, tail]) => [k, (b + tail).replaceAll('\n', end).toWellFormed()])),
+      ...(came.length && { came }),
+    };
+    const bodyStr = JSON.stringify(payload);
+    if (bodyStr.length >= 60000) return false;
+    if (keepaliveSent !== bodyStr) {
+      keepaliveSent = bodyStr;
+      o.api('PUT', url + '/draft', payload, { keepalive: true }).catch(() => {});
+    }
+    return true;
+  };
+  const leave = () => { leaving = true; clearTimeout(holdTimer); holdTimer = 0; journal(true); if (st && !settled(st) && !sendKeepalive()) save(true); };
+  const onPageShow = () => { leaving = false; keepaliveSent = ''; };
+  const back = () => { if (document.visibilityState === 'hidden') { journal(true); if (st && settled(st)) keepUndo(); else save().then((ok) => ok && keepUndo()); } else check(); };
   const ask = (e) => { if (nowhere && !settled(st)) e.preventDefault(); }; addEventListener('beforeunload', ask);
-  addEventListener('pagehide', leave); document.addEventListener('visibilitychange', back); addEventListener('focus', back);
+  addEventListener('pagehide', leave); addEventListener('pageshow', onPageShow); document.addEventListener('visibilitychange', back); addEventListener('focus', back);
 
   return {
-    id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get refused() { return denied; }, get lost() { return lost; }, get kept() { return !!kept; }, isTouched: (n) => touched.has(Number(n)), changed, save, persistUndo() { undoUrgent = true; journal(true); if (st && settled(st)) keepUndo(); }, check, follow, settled: () => !st || settled(st),
-    async start(state) { st = state; if (crossed.length || renamed) await keepOther(crossed, (key) => had.get(key).rev, renamed).catch(() => { for (const key of crossed) had.get(key).rev = kept.base[key]; if (renamed) { order = JSON.stringify(kept.was); orderRev = ''; } }); else if (both) o.onOutside?.(both); if (found) { if (settled(st)) journal(); else later(); } },
+    id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get refused() { return denied; }, get lost() { return lost; }, get kept() { return !!kept; }, isTouched: (n) => touched.has(Number(n)), changed, save, flushHeldTitle() { if (heldTitleNow && st && !settled(st)) { heldTitleNow = false; titleTypedAt = 0; clearTimeout(holdTimer); holdTimer = 0; later(); } }, persistUndo() { undoUrgent = true; journal(true); if (st && settled(st)) keepUndo(); }, check, follow, settled: () => !st || settled(st),
+    async start(state) { st = state; if (crossed.length || renamed) await keepOther(crossed, (key) => had.get(key).rev, renamed).catch(() => { for (const key of crossed) had.get(key).rev = kept.base[key]; if (renamed) { setOrder(JSON.stringify(kept.was)); orderRev = ''; } }); else if (both) o.onOutside?.(both); if (found) { if (settled(st)) journal(); else later(); } },
     // What to do about chapters that have lost their words: put them back as the archive has them, or leave them empty there too.
     bringBack() { const all = lost.map((k) => { const s = sectionOf(st, 'chapter', Number(k)); return s && rewrite(st, s.i, had.get(k).body); }).filter(Boolean); if (all.length) o.apply(change(st, all.map((x) => x.changes), { userEvent: 'structure.kept', annotations: [structural.of(true), isolateHistory.of('full')] })); return save(); },
     leaveEmpty() { meant = new Set(lost); return save(); },
@@ -268,10 +327,10 @@ async function load(id, o, KEY, free, both) {
     },
     days: (from) => o.api('GET', url + '/days' + (from ? '?from=' + from : '')), versions: () => o.api('GET', url + '/versions'), async version(v) { const r = await o.api('GET', url + '/versions/' + encodeURIComponent(v)); return { ...r, texts: words(r.texts) }; },
     // The window is about to close: the words, and the undo history with them.
-    async last() { const other = await Promise.allSettled([...patching]), ok = await save() && other.every((x) => x.status === 'fulfilled'); if (ok) await Promise.race([keepUndo(), new Promise((r) => setTimeout(r, 1000))]); else journal(true); return ok; },
+    async last() { const other = await Promise.allSettled([...patching]), ok = await save(true) && other.every((x) => x.status === 'fulfilled'); if (ok) await Promise.race([keepUndo(), new Promise((r) => setTimeout(r, 1000))]); else journal(true); return ok; },
     // more: `before`, the version whose words come back next, and `n`, the one chapter of it.
-    async keep(name, more) { if (!await save()) throw new Error('These words are not in the archive yet.'); return (await o.api('POST', url + '/versions', { ...(name && { name }), ...more })).version; },
+    async keep(name, more) { if (!await save(true)) throw new Error('These words are not in the archive yet.'); return (await o.api('POST', url + '/versions', { ...(name && { name }), ...more })).version; },
     // done: whether the words were saved, when that has just been tried.
-    async close(done) { journal(true); leaving = true; removeEventListener('beforeunload', ask); removeEventListener('pagehide', leave); document.removeEventListener('visibilitychange', back); removeEventListener('focus', back); const ok = done ?? await save(); await Promise.allSettled([...patching]); if (ok) { await keepUndo(); journal(); } else journal(true); dead = true; clearTimeout(timer); clearTimeout(after); clearTimeout(undoing); clearTimeout(keeping); free(); return ok; },
+    async close(done) { journal(true); leaving = true; clearTimeout(holdTimer); holdTimer = 0; removeEventListener('beforeunload', ask); removeEventListener('pagehide', leave); removeEventListener('pageshow', onPageShow); document.removeEventListener('visibilitychange', back); removeEventListener('focus', back); const ok = done ?? await save(true); await Promise.allSettled([...patching]); if (ok) { await keepUndo(); journal(); } else journal(true); dead = true; clearTimeout(timer); clearTimeout(after); clearTimeout(undoing); clearTimeout(keeping); free(); return ok; },
   };
 }

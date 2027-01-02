@@ -27,7 +27,7 @@ const setZoom = async (p, px) => {
 const there = (p, id) => p.waitForFunction((id) => AX.state.page?.id === id && document.querySelector('.way-back'), id);
 
 await check('a chapter opened from Contents: its pages are counted beside the way back, and the keyboard stays on that', async () => {
-  const p = await t.page('#reader/t-moby-dick-42'); await p.keyboard.press('c'); await p.click('.pp-row.chapter >> text=The Dart'); await there(p, 't-moby-dick-62'); await p.keyboard.press('Escape');
+  const p = await t.page('#reader/t-moby-dick-42', { scroll: true }); await p.keyboard.press('c'); await p.click('.pp-row.chapter >> text=The Dart'); await there(p, 't-moby-dick-62'); await p.keyboard.press('Escape');
   const head = await foot(p);
   equal({ back: head.back, right: head.right, whole: head.whole }, { back: 'Back to Chapter 42', right: true, whole: true }, 'at its head'); const first = await p.textContent('.read-n');
   await p.focus('.way-back'); await p.evaluate(() => document.querySelector('.page-run').scrollBy(0, innerHeight * 1.2)); await p.waitForFunction((n) => document.querySelector('.read-n').textContent !== n, first);
@@ -43,7 +43,7 @@ await check('a long name in a narrow window gives way, and the number does not',
   await p.close();
 });
 await check('order of giving way at 100% and 150% text: chapter remainder goes first, then the name shortens, the number never cuts', async () => {
-  const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, query: '?theme=proof&light=night' });
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, query: '?theme=proof&light=night', scroll: true });
   await p.evaluate(() => document.querySelector('.page-run').scrollBy(0, innerHeight));
   await p.waitForFunction(() => document.querySelector('.read-name')?.textContent);
   for (const [label, px] of [['100%', 0], ['150%', 24]]) {

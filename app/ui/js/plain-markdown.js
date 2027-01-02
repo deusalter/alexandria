@@ -72,23 +72,29 @@ function matchLinkAt(str, pos, state) {
   }
 
   if (state.noBracketClose) return null;
-
-  // Scan balanced [...] label (never across newline)
-  let depth = 1;
-  let i = openBracket + 1;
-  while (i < str.length && depth > 0) {
-    const ch = str[i];
-    if (ch === '\n') return null;
-    if (ch === '\\' && i + 1 < str.length) { i += 2; continue; }
-    if (ch === '[') depth++;
-    else if (ch === ']') depth--;
-    i++;
+  if (state.nextLinkSep === undefined || state.nextLinkSep < openBracket) {
+    state.nextLinkSep = str.indexOf('](', openBracket + 1);
   }
-  if (depth !== 0) {
+  if (state.nextLinkSep < 0) {
     state.noBracketClose = true;
     return null;
   }
-  const closeBracket = i - 1;
+
+  // Build a single O(N) balanced [...] index map lazily on the first candidate link on this line.
+  if (!state.bracketMatch) {
+    const map = new Map();
+    const stack = [];
+    for (let k = openBracket; k < str.length; k++) {
+      const ch = str[k];
+      if (ch === '\n') { stack.length = 0; continue; }
+      if (ch === '\\' && k + 1 < str.length) { k++; continue; }
+      if (ch === '[') stack.push(k);
+      else if (ch === ']' && stack.length) map.set(stack.pop(), k);
+    }
+    state.bracketMatch = map;
+  }
+  const closeBracket = state.bracketMatch.get(openBracket);
+  if (closeBracket === undefined) return null;
   if (str[closeBracket + 1] !== '(') return null;
   if (state.noParenClose) return null;
 
@@ -189,7 +195,7 @@ function classifyDelimRun(line, pos, count, ch) {
  * Resolve inline tokens on a single line (no '\n') in strictly linear O(N) time using a
  * CommonMark-style delimiter stack with per-delimiter opener-bottom tracking.
  */
-function parseInlineLine(line) {
+function parseInlineLine(line, depth = 0) {
   if (!line) return [];
   const state = { noBracketClose: false, noParenClose: false, noWikiClose: false, noCodeLen: new Set() };
 
@@ -259,7 +265,7 @@ function parseInlineLine(line) {
       const m = matchLinkAt(line, i, state);
       if (m) {
         flush();
-        const children = parseInlineLine(m.label);
+        const children = depth < 16 ? parseInlineLine(m.label, depth + 1) : [{ kind: 'text', raw: m.label, text: m.label }];
         appendNode({
           kind: m.kind,
           wiki: m.wiki,
@@ -280,8 +286,7 @@ function parseInlineLine(line) {
       if (canOpen || canClose) {
         flush();
         const raw = line.slice(i, runEnd);
-        const node = appendNode({ kind: 'text', raw, text: raw });
-        pushDelim({
+        const delim = {
           ch,
           count,
           origLen: count,
@@ -289,10 +294,13 @@ function parseInlineLine(line) {
           end: runEnd,
           canOpen,
           canClose,
-          node,
+          node: null,
           dPrev: null,
           dNext: null,
-        });
+        };
+        const node = appendNode({ kind: 'text', raw, text: raw, _delim: delim });
+        delim.node = node;
+        pushDelim(delim);
         i = runEnd;
         continue;
       }
@@ -366,24 +374,41 @@ function parseInlineLine(line) {
       cur = next;
     }
     const kind = closer.ch === '~' ? 'del' : closer.ch === '=' ? 'mark' : (use === 2 ? 'strong' : 'em');
-    const delimStr = closer.ch.repeat(use);
+    const rawStart = op.start + op.count - use;
+    const rawEnd = closer.start + (closer.origLen - closer.count) + use;
+    const rawSlice = line.slice(rawStart, rawEnd);
     let wrapped;
-    if (
+    if (children.length === 1 && children[0].kind === kind) {
+      wrapped = {
+        kind,
+        raw: rawSlice,
+        text: children[0].text,
+        children: children[0].children,
+      };
+    } else if (
       children.length === 1 &&
       ((kind === 'em' && children[0].kind === 'strong') || (kind === 'strong' && children[0].kind === 'em'))
     ) {
       wrapped = {
         kind: 'strong-em',
-        raw: `${delimStr}${children[0].raw}${delimStr}`,
+        raw: rawSlice,
         text: children[0].text,
         children: children[0].children,
       };
     } else {
+      const cleanChildren = children.map(({ prev: _p, next: _n, _delim, ...rest }) => {
+        if (_delim) {
+          const s = _delim.ch.repeat(_delim.count);
+          return { ...rest, raw: s, text: s };
+        }
+        return rest;
+      });
+      const textVal = cleanChildren.length === 1 ? cleanChildren[0].text : cleanChildren.map((c) => c.text).join('');
       wrapped = {
         kind,
-        raw: `${delimStr}${children.map((c) => c.raw).join('')}${delimStr}`,
-        text: children.map((c) => c.text).join(''),
-        children: children.map(({ prev: _p, next: _n, ...rest }) => rest),
+        raw: rawSlice,
+        text: textVal,
+        children: cleanChildren,
       };
     }
 
@@ -407,9 +432,6 @@ function parseInlineLine(line) {
       op.node.prev.next = op.node.next;
       op.node.next.prev = op.node.prev;
       removeDelim(op);
-    } else {
-      op.node.raw = op.ch.repeat(op.count);
-      op.node.text = op.node.raw;
     }
 
     if (closer.count === 0) {
@@ -418,16 +440,18 @@ function parseInlineLine(line) {
       closer.node.next.prev = closer.node.prev;
       removeDelim(closer);
       closer = nextD;
-    } else {
-      closer.node.raw = closer.ch.repeat(closer.count);
-      closer.node.text = closer.node.raw;
     }
   }
 
-  // Flatten linked list into clean token objects, merging adjacent plain text nodes.
+  // Flatten linked list into clean token objects, materializing remaining delimiter lengths once and merging adjacent plain text nodes.
   const out = [];
   for (let n = head.next; n && n !== tail; n = n.next) {
-    const { prev: _p, next: _n, ...tok } = n;
+    const { prev: _p, next: _n, _delim, ...tok } = n;
+    if (_delim) {
+      const s = _delim.ch.repeat(_delim.count);
+      tok.raw = s;
+      tok.text = s;
+    }
     if (tok.kind === 'text' && out.length && out[out.length - 1].kind === 'text') {
       out[out.length - 1].raw += tok.raw;
       out[out.length - 1].text += tok.text;
@@ -555,4 +579,249 @@ export function stripTruncatedMarks(text) {
   counts.clear();
   s = s.replace(/(?<=\S)(\*{1,3}|__|==|~~|`)(?=$|[\s.,;:!?”’»…\-–—])/g, (m, d) => (countOf(d) === 1 ? '' : m));
   return s.replace(/\s+/g, ' ').trim();
+}
+
+const RAW_ANGLE_URL_RE = /<(?:https?:\/\/|mailto:)[^>\s]+>/gi;
+const RAW_BARE_URL_RE = /(^|[\s([{"'“‘«—–-])https?:\/\/[^\s<>)\]"'”’»]+/gi;
+const INLINE_TAG_RE = /(^|[\s([{"'“‘«—–-])#([\p{L}][\p{L}\p{N}_/-]*)/gu;
+const MID_HEADING_RE = /(^|\s)#{1,6}[ \t]+(?=\S)/g;
+
+function stripTrailingTruncatedLink(s) {
+  const lineStart = s.lastIndexOf('\n') + 1;
+  const lastClose = s.lastIndexOf(']');
+  const wikiIdx = s.lastIndexOf('[[');
+  if (wikiIdx >= lineStart && wikiIdx > lastClose) {
+    const tail = s.slice(wikiIdx + 2);
+    const bar = tail.indexOf('|');
+    return s.slice(0, wikiIdx) + (bar >= 0 ? tail.slice(bar + 1) : tail);
+  }
+  if (lastClose >= lineStart && s[lastClose + 1] === '(' && s.indexOf(')', lastClose + 2) < 0) {
+    const openIdx = s.lastIndexOf('[', lastClose - 1);
+    if (openIdx >= lineStart && openIdx < lastClose) {
+      const label = s.slice(openIdx + 1, lastClose);
+      if (label.length > 0) {
+        const start = openIdx > lineStart && s[openIdx - 1] === '!' ? openIdx - 1 : openIdx;
+        return s.slice(0, start) + label;
+      }
+    }
+  }
+  return s;
+}
+
+function stripRawUrlsAndTags(str) {
+  let s = String(str || '');
+  // Preserve fallback host if the whole string is only a bare/angle URL
+  const onlyUrl = /^\s*<?(https?:\/\/([^/\s<>)]+)[^\s<>)]*)>?\s*$/i.exec(s);
+  if (onlyUrl) return onlyUrl[2];
+  s = s
+    .replace(RAW_ANGLE_URL_RE, '')
+    .replace(RAW_BARE_URL_RE, '$1')
+    .replace(/\(\s*\)/g, '')
+    .replace(/\[\s*\]/g, '');
+  s = stripTrailingTruncatedLink(s)
+    .replace(/\[\[|\]\]/g, '')
+    .replace(INLINE_TAG_RE, '$1$2');
+  return s;
+}
+
+function stripLoneDelims(str) {
+  let s = String(str || '');
+  const counts = new Map();
+  const countOf = (d) => {
+    if (!counts.has(d)) counts.set(d, s.split(d).length - 1);
+    return counts.get(d);
+  };
+  s = s.replace(/(^|[\s(“‘«\-–—])(\*{1,3}|__|==|~~|`)(?=\S)/g, (m, pre, d) => (countOf(d) === 1 ? pre : m));
+  counts.clear();
+  s = s.replace(/(?<=\S)(\*{1,3}|__|==|~~|`)(?=$|[\s.,;:!?”’»…\-–—])/g, (m, d) => (countOf(d) === 1 ? '' : m));
+  return s;
+}
+
+function cutPlainWord(s, maxWords, maxChars, ellipsis) {
+  let out = s.replace(/\s+/g, ' ').trim();
+  if (!out) return '';
+  let cut = false;
+  if (Number.isFinite(maxWords) && maxWords > 0) {
+    const words = out.split(' ');
+    if (words.length > maxWords) {
+      out = words.slice(0, maxWords).join(' ');
+      cut = true;
+    }
+  }
+  if (Number.isFinite(maxChars) && maxChars > 0 && out.length > maxChars) {
+    const slice = out.slice(0, maxChars);
+    const sp = slice.lastIndexOf(' ');
+    if (sp > 0) {
+      out = slice.slice(0, sp);
+    } else if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+      let best = '';
+      for (const seg of new Intl.Segmenter('en', { granularity: 'word' }).segment(out)) {
+        if (seg.index + seg.segment.length > maxChars) break;
+        best += seg.segment;
+      }
+      out = best.trim() || slice;
+    } else {
+      out = slice;
+    }
+    cut = true;
+  }
+  if (!cut) return out;
+  const trimmed = out.replace(/[,;:\s–—-]+$/, '').trim() || out;
+  return ellipsis ? trimmed + '…' : trimmed;
+}
+
+/**
+ * Clean a note, answer, or title into a single readable plain-text line:
+ * strips Markdown headings, emphasis stars, wikilinks, raw links, and inline #tags,
+ * and cuts strictly on a word boundary.
+ */
+export function plainLine(text, { maxWords = Infinity, maxChars = Infinity, ellipsis = true } = {}) {
+  const raw = String(text || '');
+  if (!raw.trim()) return '';
+  let s = plainMarkdown(raw, { blocks: true, collapse: false });
+  s = s.replace(MID_HEADING_RE, '$1');
+  s = stripRawUrlsAndTags(s);
+  s = stripLoneDelims(s.replace(/\s+/g, ' ').trim());
+  return cutPlainWord(s, maxWords, maxChars, ellipsis);
+}
+
+const escHtml = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const curlyQuotesFn = (s) => String(s ?? '')
+  .replace(/(^|[\s([{“‘—–-])"(?=\S)/g, '$1“')
+  .replace(/"/g, '”')
+  .replace(/(^|[\s([{“—–-])'(?=\S)/g, '$1‘')
+  .replace(/'/g, '’');
+
+function prepareForInlineHtml(text) {
+  let s = String(text || '').replace(/\r\n?/g, '\n');
+  s = s.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+  s = s.replace(/\[\^[^\]\s]+\]/g, '');
+  s = s.replace(/(^|\n)[ \t]*(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n[ \t]*\2[ \t]*(?=\n|$)/g, '$1$3');
+  s = stripBlockPrefixes(s);
+  s = s.replace(MID_HEADING_RE, '$1');
+  return s;
+}
+
+/**
+ * Render a short note/answer/preview line as safe HTML keeping genuine bold and italic
+ * (`<strong>` / `<em>`), with zero raw stars, `[[ ]]`, `#`, or raw links, cut strictly at a word.
+ */
+export function inlineMarkdownHtml(text, { maxWords = Infinity, maxChars = Infinity, curlyQuotes = false, ellipsis = true } = {}) {
+  const raw = String(text || '');
+  if (!raw.trim()) return '';
+  const prepared = prepareForInlineHtml(raw);
+  const tokens = parseInlineTokens(prepared);
+
+  // Flatten formatted tokens into a linear list of { text, bold, italic } runs while stripping raw links/tags/lone marks.
+  const runs = [];
+  const pushText = (str, bold, italic) => {
+    const cleaned = stripLoneDelims(stripRawUrlsAndTags(str));
+    if (!cleaned) return;
+    if (runs.length && runs[runs.length - 1].bold === bold && runs[runs.length - 1].italic === italic) {
+      runs[runs.length - 1].text += cleaned;
+    } else {
+      runs.push({ text: cleaned, bold, italic });
+    }
+  };
+  // Flatten formatted tokens iteratively (explicit stack so deep nesting never overflows the call stack).
+  const stack = [{ toks: tokens, idx: 0, bold: false, italic: false }];
+  while (stack.length) {
+    const frame = stack[stack.length - 1];
+    if (frame.idx >= frame.toks.length) {
+      stack.pop();
+      continue;
+    }
+    const tok = frame.toks[frame.idx++];
+    if (tok.kind === 'strong') {
+      stack.push({ toks: tok.children || [{ kind: 'text', text: tok.text }], idx: 0, bold: true, italic: frame.italic });
+    } else if (tok.kind === 'em') {
+      stack.push({ toks: tok.children || [{ kind: 'text', text: tok.text }], idx: 0, bold: frame.bold, italic: true });
+    } else if (tok.kind === 'strong-em') {
+      stack.push({ toks: tok.children || [{ kind: 'text', text: tok.text }], idx: 0, bold: true, italic: true });
+    } else if (tok.kind === 'link' || tok.kind === 'image') {
+      if (tok.children?.length) stack.push({ toks: tok.children, idx: 0, bold: frame.bold, italic: frame.italic });
+      else pushText(tok.text, frame.bold, frame.italic);
+    } else {
+      pushText(tok.text, frame.bold, frame.italic);
+    }
+  }
+
+  // Normalize whitespace across runs so consecutive spaces collapse cleanly without losing boundaries between styled runs.
+  const normRuns = [];
+  let prevEndedSpace = true;
+  for (const r of runs) {
+    let t = r.text.replace(/\s+/g, ' ');
+    if (prevEndedSpace) t = t.replace(/^ /, '');
+    if (!t) continue;
+    prevEndedSpace = t.endsWith(' ');
+    normRuns.push({ text: t, bold: r.bold, italic: r.italic });
+  }
+  while (normRuns.length && !normRuns[normRuns.length - 1].text.trim()) normRuns.pop();
+  if (normRuns.length) normRuns[normRuns.length - 1].text = normRuns[normRuns.length - 1].text.trimEnd();
+  if (!normRuns.length) return '';
+
+  const bounded = Number.isFinite(maxWords) || Number.isFinite(maxChars);
+  let outRuns = normRuns;
+  let cut = false;
+
+  if (bounded) {
+    // Split runs into word/space pieces while preserving formatting, then take whole words within limits.
+    const pieces = [];
+    for (const r of normRuns) {
+      for (const m of r.text.matchAll(/\s+|\S+/g)) {
+        pieces.push({ text: m[0], space: /^\s+$/.test(m[0]), bold: r.bold, italic: r.italic });
+      }
+    }
+    const kept = [];
+    let wordsUsed = 0;
+    let charsUsed = 0;
+    for (let i = 0; i < pieces.length; i++) {
+      const p = pieces[i];
+      if (p.space) {
+        if (kept.length) kept.push(p);
+        continue;
+      }
+      const nextSpaceLen = kept.length && kept[kept.length - 1].space ? 1 : 0;
+      const nextChars = charsUsed + nextSpaceLen + p.text.length;
+      if (wordsUsed >= maxWords || (charsUsed > 0 && nextChars > maxChars)) {
+        cut = true;
+        break;
+      }
+      if (wordsUsed === 0 && p.text.length > maxChars && Number.isFinite(maxChars)) {
+        const sliced = cutPlainWord(p.text, Infinity, maxChars, false);
+        kept.push({ ...p, text: sliced });
+        cut = true;
+        break;
+      }
+      if (nextSpaceLen) charsUsed += 1;
+      kept.push(p);
+      wordsUsed += 1;
+      charsUsed += p.text.length;
+    }
+    while (kept.length && kept[kept.length - 1].space) kept.pop();
+    if (cut && kept.length) {
+      kept[kept.length - 1] = {
+        ...kept[kept.length - 1],
+        text: kept[kept.length - 1].text.replace(/[,;:\s–—-]+$/, '') || kept[kept.length - 1].text,
+      };
+    }
+    outRuns = [];
+    for (const p of kept) {
+      if (outRuns.length && outRuns[outRuns.length - 1].bold === p.bold && outRuns[outRuns.length - 1].italic === p.italic) {
+        outRuns[outRuns.length - 1].text += p.text;
+      } else {
+        outRuns.push({ text: p.text, bold: p.bold, italic: p.italic });
+      }
+    }
+  }
+
+  let html = outRuns.map((r) => {
+    const t = escHtml(curlyQuotes ? curlyQuotesFn(r.text) : r.text);
+    if (r.bold && r.italic) return `<strong><em>${t}</em></strong>`;
+    if (r.bold) return `<strong>${t}</strong>`;
+    if (r.italic) return `<em>${t}</em>`;
+    return t;
+  }).join('');
+  if (cut && ellipsis && html) html += '…';
+  return html;
 }

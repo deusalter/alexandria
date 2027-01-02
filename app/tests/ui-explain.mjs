@@ -31,7 +31,7 @@ const standIn = async ({ prompt, useMcp, onDelta }) => {
   let reply;
   if (prompt.includes('YOUR TASK (go deeper)')) {
     reply = 'Deeper look: the syntax pairs salt and iron to signal the coming winter watch. ' +
-      'The lantern at the quay echoes the earlier harbour scene. '.repeat(14);
+      'The lantern at the quay echoes the earlier harbour scene. '.repeat(36);
   } else if (prompt.includes('YOUR TASK (follow-up question)')) {
     reply = 'The lantern marks the third quay where the boat waits before dawn.';
   } else if (prompt.includes('Page currently in view (explain this):')) {
@@ -213,7 +213,7 @@ try {
     // 2. Quiet knows: line appears and expands on click.
     await page.waitForSelector('.ex-card .ex-knows-toggle', { timeout: 5000 });
     const knowsLabel = (await page.locator('.ex-card .ex-knows-toggle').textContent()).trim();
-    must(knowsLabel.startsWith('knows: '), `Quiet knows line shown: ${knowsLabel}`);
+    must(!/^knows:/i.test(knowsLabel) && /this (chapter|page)/i.test(knowsLabel), `Quiet knows line shown: ${knowsLabel}`);
     await page.click('.ex-card .ex-knows-toggle');
     await page.waitForSelector('.ex-card .ex-knows-list .ex-knows-item', { timeout: 4000 });
     const omit = page.locator('.ex-card .ex-knows-out').first();
@@ -381,10 +381,15 @@ try {
     const sign = page.locator('.ex-sign .ex-sign-btn:visible').last();
     await sign.waitFor({ timeout: 5000 });
 
-    // Reopen from quiet sign and close by clicking outside
+    // Reopen from quiet sign and close by clicking outside the leaf
     await sign.click();
     await page.waitForSelector(surface + ':not([hidden]) .ex-turn p', { timeout: 6000 });
-    await page.mouse.click(width * .68, 540);
+    const outsidePt = await page.evaluate((sel) => {
+      const r = document.querySelector(sel)?.getBoundingClientRect();
+      if (r && r.left > window.innerWidth * 0.45) return { x: Math.round(window.innerWidth * 0.25), y: 540 };
+      return { x: Math.round(window.innerWidth * 0.75), y: 540 };
+    }, surface);
+    await page.mouse.click(outsidePt.x, outsidePt.y);
     await waitForCondition(async () => (await page.locator(surface + ':not([hidden])').count()) === 0, 'Expected Reader state', 4000);
 
     if (width === 1920) {
@@ -818,7 +823,7 @@ try {
     if (!await page.locator('.book.turned').count()) await page.keyboard.press('p');
     await page.waitForSelector('.book.turned.spread .blk', { timeout: 10000 });
 
-    // (1) With words chosen on opening drop-cap paragraph, button titles show E / Shift+E, E explains (not Evidence), Shift+E opens Evidence.
+    // (1) With words chosen on opening drop-cap paragraph, button titles use canonical space-separated keys (E / Shift E, and foot Full uses Shift F), E explains (not Evidence), Shift+E opens Evidence.
     const picked = await selectWordsInBlock(page, `[data-block="${firstBlockId}"]`, 0, 30);
     must(picked, 'Selected words starting at offset 0 of opening paragraph');
     await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
@@ -826,7 +831,10 @@ try {
     must(explainTitle === 'Explain (E)', `Explain button title is Explain (E), got ${explainTitle}`);
     await page.click('.selbar .sel-more');
     const evTitle = await page.locator('.selbar button:text-is("Evidence")').getAttribute('title');
-    must(evTitle === 'Evidence (Shift+E)', `Evidence button title is Evidence (Shift+E), got ${evTitle}`);
+    const expectedEvKey = await page.evaluate(async () => (await import('/ui/js/commands.js')).keyLabel('Shift E'));
+    must(evTitle === `Evidence (${expectedEvKey})`, `Evidence button title is Evidence (${expectedEvKey}), got ${evTitle}`);
+    const fullTitle = await page.locator('.read-foot button:text-is("Full")').getAttribute('title');
+    if (fullTitle) must(!/\b(?:Ctrl|Shift|Alt|Cmd)\+/.test(fullTitle), `Reader Full button title must use space-separated keys, got ${fullTitle}`);
 
     // Press Shift+E -> opens Evidence picker (not Explain).
     await page.keyboard.press('Shift+E');

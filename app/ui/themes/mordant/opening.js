@@ -25,13 +25,13 @@ function through(pts, step = 3) {
 export function opening(el, ctx) {
   const u = scale, night = ctx.light === 'night', r = G.rng('opens' + ctx.seed), { lines } = ctx.title; if (!lines.length) return;
   const strokes = [], blobs = [], j = (n) => (r() - .5) * 2 * n * u, add = (g) => { strokes.push(...(g.strokes || [g.stroke])); if (g.blobs) blobs.push(...g.blobs); };
-  const inside = ctx.turned, left = inside ? 0 : Math.min(ctx.beside - 10 * u, 128 * u), right = Math.min(ctx.room.right - 10 * u, ctx.head.w + 60 * u), slim = left < 46 * u;
+  const inside = ctx.turned, left = inside ? 0 : Math.min(ctx.beside - 10 * u, 128 * u), right = ctx.surface === 'settings' ? Math.min(ctx.room.right - 10 * u, ctx.head.w - 134 * u) : Math.min(ctx.room.right - 10 * u, ctx.head.w + 60 * u), slim = left < 46 * u;
   const last = lines.at(-1), foot = Math.max(last.y + last.h, ctx.rest ? ctx.rest.y + ctx.rest.h : 0), text = Math.max(ctx.text?.y ?? ctx.head.h, foot + 34 * u), sill = foot + (text - foot) * (ctx.rest ? .54 : .36), wide = Math.max(...lines.map((l) => l.x + l.w));
   const I = ctx.initial, low = I ? I.y + I.h : text + ctx.line * 2, x0 = inside ? 0 : slim ? -4 * u : -34 * u;
 
   // The stem: up past the letter, over the corner, and in long waves along the foot of the title. On a turned page there is no room beside
   // the letter: there it is a twig, broken off where the title begins.
-  const root = [x0 - 26 * u + j(4), low + ctx.line * (I ? 2.7 : 2)], span = Math.min(right - 46 * u, Math.max(wide + 6 * u, ctx.head.w * .86)), waves = Math.max(2, Math.round((span - x0) / (118 * u))), high = Math.min(9 * u, (text - foot) * .12), pts = inside ? [[3 * u, sill + Math.min(19 * u, (text - sill) * .5)], [20 * u, sill + high * .5]] : [root, [x0 + 4 * u, low + ctx.line * .5], [x0 - 12 * u + j(2), low - (low - sill) * .42], [x0 - 2 * u, sill + 44 * u], [x0 + 22 * u, sill + 8 * u]];
+  const root = [x0 - 26 * u + j(4), low + ctx.line * (I ? 2.7 : 2)], span = Math.min(right - (ctx.surface === 'settings' ? 62 * u : 46 * u), Math.max(wide + 6 * u, ctx.head.w * .86)), waves = Math.max(2, Math.round((span - x0) / (118 * u))), high = Math.min(9 * u, (text - foot) * .12), pts = inside ? [[3 * u, sill + Math.min(19 * u, (text - sill) * .5)], [20 * u, sill + high * .5]] : [root, [x0 + 4 * u, low + ctx.line * .5], [x0 - 12 * u + j(2), low - (low - sill) * .42], [x0 - 2 * u, sill + 44 * u], [x0 + 22 * u, sill + 8 * u]];
   for (let i = 0; i <= waves; i++) pts.push([x0 + 62 * u + (span - x0 - 62 * u) * i / waves, sill + (i % 2 ? high : -high) + j(1.5)]);
   const way = through(pts), stem = new Float32Array(way.length * 3); way.forEach(([x, y], i) => { const t = i / way.length; stem.set([x, y, (3.9 * (1 - t) ** .9 + 1.1) * u * (.9 + .2 * G.n1(i * .2, 3))], i * 3); }); strokes.push(G.S(stem, 'earth'));
   if (!inside) for (let i = 0; i < 4; i++) { const out = []; G.root(r, root[0], root[1] - 2 * u, Math.PI / 2 + (i - 1.5) * .55 + j(.1) / u, (24 + r() * 20) * u, 1.8 * u, 1, 'earth', out); strokes.push(...out); }

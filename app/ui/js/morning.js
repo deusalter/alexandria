@@ -2,7 +2,7 @@
    why it is as it is: docs/design/morning.md. Every word here is yours, a book's or an agent's, as it stands in the archive. */
 import { A, api, chapterOf, date, firstChapterOf } from './archive.js';
 import { sentences } from '../desk/sentences.js';
-import { closed, NOTES, struck } from '../desk/withheld.js';
+import { given as givenWords } from '../desk/withheld.js';
 import { FORMULA, read } from './formula.js';
 import { chapterNameAt } from './found-headings.js';
 import { through } from './read.js';
@@ -50,7 +50,8 @@ export const finished = s => ENDED.test(s);
 const partOf = (part, ...whole) => (part && !whole.some(w => w && part.localeCompare(w, undefined, { sensitivity: 'base' }) === 0) ? part : '');
 
 // ---------- the sentence you stopped writing at ----------
-/** Your words as they are read: notes and sources taken out, *italics* marked. at is a place in raw, or null. */
+const CITE_HEAD = /^\[(?:[^\[\]\n]*?\s)?-?@[^\[\]\n]+\]/;
+/** Your words as they are read: footnotes taken out, citations kept whole for plain formatting, *italics* marked. at is a place in raw, or null. */
 export function runs(raw, at = null) {
   const out = [];
   let em = false;
@@ -58,7 +59,14 @@ export function runs(raw, at = null) {
   for (let i = 0, from = 0; ; i++) {
     if (i === at) { put(raw.slice(from, i)); out.push({ caret: true }); from = i; }
     if (i >= raw.length) { put(raw.slice(from)); return out; }
-    const skip = /^\[[\^@][^\]\n]*\]/.exec(raw.slice(i));
+    const skip = /^\[\^[^\]\n]*\]/.exec(raw.slice(i));
+    const cite = !skip && raw[i] === '[' && CITE_HEAD.exec(raw.slice(i));
+    if (cite) {
+      const long = cite[0].length;
+      if (at > i && at < i + long) at = i + long;
+      i += long - 1;
+      continue;
+    }
     const star = !skip && /^\*{1,3}/.exec(raw.slice(i, i + 3));
     if (!skip && !star) continue;
     const long = (skip || star)[0].length;
@@ -92,7 +100,7 @@ export function brokenAt(text, at) {
 }
 const CLAUSE = /[;:,—–、，；：،؛]\s*(?=\S)/g;
 const wordly = new Intl.Segmenter('en', { granularity: 'word' });
-const ASIDE = /\[[\^@][^\]\n]*\]/g; // a note or a source among the words: runs() leaves it out
+const ASIDE = /\[\^[^\]\n]*\]|\[(?:[^\[\]\n]*?\s)?-?@[^\[\]\n]+\]/g; // a footnote or citation among the words: never cut inside one
 export const lengthOf = s => count(s.replace(ASIDE, ''));
 /** Where a sentence may be cut, best first: after a clause, between words, and in a script without spaces wherever a word ends. Never inside a note or a source. */
 const CUTS = [CLAUSE, /\s+/g].map(by => s => [...s.matchAll(by)].map(m => [m.index, m.index + m[0].length])).concat(s => [...wordly.segment(s)].map(w => [w.index, w.index]))
@@ -283,7 +291,7 @@ export function clause(s, most) {
 }
 /** A book, open at a chapter: its words come when they are asked for (load). */
 function open(kind, w, id, at = {}) {
-  const t = { kind, work: w, name: bookName(w.id), part: '', said: () => ({ before: '', next: [] }) };
+  const t = { kind, work: w, name: bookName(w.id), part: '', ref: at.block || id || w.id, said: () => ({ before: '', next: [] }) };
   t.load = async () => {
     const text = id && (await A.loadText(id).catch(() => null)), blocks = (text && text.blocks) || [];
     const title = chapterNameAt(w, { textId: id, block: at.block || blocks[0]?.id, book: at.book }, text);
@@ -419,9 +427,9 @@ function question(id, shown, said = '') {
 /** Where the words stand that an agent's question is about: { words, name, part, yours }, or null when they are no longer there as they were. */
 async function standsAt({ about: ref, words }) {
   const x = A.get(ref) || {}, w = workOf(ref), type = A.typeOf(ref), id = chapterOf(ref), body = s => String(s || '').replace(/\r\n?/g, '\n');
-  if (type === 'chapter') return closed(struck(bodyOf(x), NOTES)).includes(words) ? { words, name: w.title, part: partOf(x.title, w.title), yours: true } : null;
-  if (type === 'memory') return body([].concat(x.text || []).join('\n')).includes(words) ? { words, name: date(x.date), part: '', yours: true } : null;
-  if (type === 'annotation') return body(x.note).includes(words) ? { words, name: bookName(x.workId), part: date(x.date || x.created), yours: true } : null;
+  if (type === 'chapter') return givenWords(bodyOf(x)).includes(words) ? { words, name: w.title, part: partOf(x.title, w.title), yours: true } : null;
+  if (type === 'memory') return givenWords(body([].concat(x.text || []).join('\n'))).includes(words) ? { words, name: date(x.date), part: '', yours: true } : null;
+  if (type === 'annotation') return givenWords(body(x.note)).includes(words) ? { words, name: bookName(x.workId), part: date(x.date || x.created), yours: true } : null;
   if (!id) return null;
   const text = await A.loadText(id).catch(() => null), b = text && (text.blocks || []).find(b => b.id === ref);
   return b && String(b.text || '').includes(words) ? { words, name: bookName(w.id), part: partOf(text.title, w.title, w.short), yours: false } : null;
@@ -555,7 +563,7 @@ async function inEvening(made, now, by) {
   if (kept?.day !== day) store.set('evening', { day, laid }); else if (laid && laid !== kept.laid) return made;
   // The sentence you stopped at has not had its morning yet, also when the page of this day is only made now.
   if (morning?.page?.stood?.writing === wrote.mark) { const { writing: _, ...stood } = morning.page.stood; store.set('morning', { ...morning, page: { ...morning.page, stood } }); }
-  return { page: { ...made.page, lead: 'writing', side: 'l' }, things: [wrote, ...made.things.filter(t => !/^(writing|note)$/.test(t.kind) && !(t.kind === 'question' && t.id === wrote.from.day))].slice(0, FULL) }; // a question you asked that day stands among your words
+  return { page: { ...made.page, lead: 'writing', side: 'l' }, things: [wrote, ...made.things.filter(t => !/^(writing|note)$/.test(t.kind) && !(t.kind === 'question' && wrote.from.day && t.id === wrote.from.day))].slice(0, FULL) }; // a question you asked that day stands among your words
 }
 
 /** What stands on the page now, for an agent that is asked to change it: which things, and only of an agent's own what and which. Not a

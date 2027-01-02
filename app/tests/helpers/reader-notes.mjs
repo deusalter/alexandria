@@ -12,7 +12,7 @@ export const active = (p, id) => p.waitForFunction((id) => AX.state.page?.id ===
 /** Runs checks one after another, because they write to the same files. */
 export async function notesSuite(checks) {
   const t = await openReader();
-  const open = (n, o) => t.page('#reader/t-moby-dick-' + n, o);
+  const open = (n, o) => t.page('#reader/t-moby-dick-' + n, { scroll: true, ...o });
   const kept = (n) => { let raw = ''; try { raw = fs.readFileSync(path.join(t.dir, 'notes', 'w-moby-dick.jsonl'), 'utf8'); } catch { /* none yet */ } return raw.split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((a) => a.textId === 't-moby-dick-' + n); };
   for (const one of checks({ t, check: t.runner.check, open, kept })) await one();
   await t.finish();

@@ -10,6 +10,13 @@
 // 4. On 409, both versions stay and nothing further is sent until Keep mine or Use other version.
 // 5. On 500/network failure, the newest draft and original baseRev stay, settle() tries at most
 //    once and returns false, and backoff grows from 2 s to 30 s unless triggered earlier.
+// 6. Letters typed for a chapter plan before its initial read answers are held here (and in
+//    browser storage under this window's lock) so leaving before the read still puts them behind
+//    the loaded plan once it has been read.
+import { planToText, textToPlan } from './plan-text.js';
+
+export const PENDING_PLANS_PREFIX = 'alexandria.unsaved-plans ';
+const PENDING_LOCK_PREFIX = 'alexandria.plan-pending.';
 
 function clonePlan(p, n, emptyRev = '') {
   if (!p) {
@@ -46,10 +53,89 @@ function clonePatch(patch) {
 
 const keyOf = (msId, n) => `${msId}:${Number(n)}`;
 
-export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout } = {}) {
+export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout, storage = null, locks = null, onStorage = null } = {}) {
   const entries = new Map();
   const emptyRevs = new Map();
   const listeners = new Set();
+  const readsInFlight = new Map(); // msId -> { promise, focusedChecks, deferChecks, chapterProviders }
+  const readLoaders = new Map(); // msId -> { read, send }
+  const pendingRetryTimers = new Map(); // msId -> timerId
+  const claimingKeys = new Set(); // stored keys currently being recovered by recoverStoredPending
+  const windowId = Math.random().toString(36).slice(2);
+  let releasePendingLock = null;
+  let pendingLockActive = false;
+
+  const pendingKeyOf = (msId, n) => `${PENDING_PLANS_PREFIX}${windowId} ${keyOf(msId, n)}`;
+  const parseStoredPending = (raw) => {
+    try {
+      const it = JSON.parse(raw);
+      if (it && typeof it === 'object' && typeof it.msId === 'string' && Number.isInteger(Number(it.n)) && typeof it.text === 'string' && it.text.length) {
+        return { msId: it.msId, n: Number(it.n), text: it.text, fallbackSummary: String(it.fallbackSummary || ''), at: Number(it.at || 0) };
+      }
+    } catch {}
+    return null;
+  };
+  const winIdOfStoredKey = (k) => {
+    if (!k?.startsWith(PENDING_PLANS_PREFIX)) return '';
+    const rest = k.slice(PENDING_PLANS_PREFIX.length);
+    const sp = rest.indexOf(' ');
+    return sp > 0 ? rest.slice(0, sp) : '';
+  };
+  const withLockIfAvailable = (winId, fn) => {
+    if (!locks || !winId) return Promise.resolve().then(fn);
+    return locks.request(PENDING_LOCK_PREFIX + winId, { ifAvailable: true }, (lock) => (lock ? fn() : null));
+  };
+  function syncPendingLock() {
+    if (!locks) return;
+    let any = false;
+    for (const e of entries.values()) {
+      if (e.pendingText && !e.externalPendingKey) { any = true; break; }
+    }
+    if (any && !pendingLockActive) {
+      pendingLockActive = true;
+      locks.request(PENDING_LOCK_PREFIX + windowId, () => new Promise((resolve) => {
+        if (!pendingLockActive) { resolve(); return; }
+        releasePendingLock = resolve;
+      })).catch(() => { pendingLockActive = false; releasePendingLock = null; });
+    } else if (!any && pendingLockActive) {
+      pendingLockActive = false;
+      const done = releasePendingLock;
+      releasePendingLock = null;
+      done?.();
+    }
+  }
+  function persistPendingEntry(e) {
+    if (!storage) return;
+    const key = e.externalPendingKey || pendingKeyOf(e.msId, e.n);
+    try {
+      if (e.pendingText) {
+        if (!e.externalPendingKey) {
+          storage.setItem(key, JSON.stringify({
+            msId: e.msId,
+            n: e.n,
+            text: e.pendingText,
+            fallbackSummary: e.pendingFallback || '',
+            at: e.pendingAt || Date.now(),
+          }));
+          onStorage?.();
+        }
+      } else {
+        if (storage.getItem(key) !== null) {
+          storage.removeItem(key);
+          onStorage?.();
+        }
+        e.externalPendingKey = '';
+      }
+    } catch {}
+    syncPendingLock();
+  }
+  function clearPendingRetryTimer(msId) {
+    const id = pendingRetryTimers.get(msId);
+    if (id != null) {
+      cancel(id);
+      pendingRetryTimers.delete(msId);
+    }
+  }
 
   function emit(ev) {
     for (const fn of [...listeners]) {
@@ -83,6 +169,12 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
         retryTimer: null,
         failCount: 0,
         lastSend: null,
+        pendingText: '',
+        pendingFallback: '',
+        pendingAt: 0,
+        pendingRead: null,
+        pendingFailCount: 0,
+        externalPendingKey: '',
       };
       entries.set(k, e);
     }
@@ -128,15 +220,107 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
 
   function isDirty(msId, n) {
     const e = entries.get(keyOf(msId, n));
-    return Boolean(e && (e.inFlight || e.draft || e.conflict));
+    return Boolean(e && (e.inFlight || e.draft || e.conflict || e.pendingText));
   }
 
   function hasUnsaved(msId = null) {
     for (const e of entries.values()) {
       if (msId !== null && e.msId !== msId) continue;
-      if (e.inFlight || e.draft || e.conflict) return true;
+      if (e.inFlight || e.draft || e.conflict || e.pendingText) return true;
     }
     return false;
+  }
+
+  function pendingTextOf(msId, n) {
+    return entries.get(keyOf(msId, n))?.pendingText || '';
+  }
+
+  function hasPendingReadText(msId = null) {
+    for (const e of entries.values()) {
+      if (msId !== null && e.msId !== msId) continue;
+      if (e.pendingText) return true;
+    }
+    return false;
+  }
+
+  function queuePending(msId, n, action, { read = null, send = null, fallbackSummary = '' } = {}) {
+    const e = entryOf(msId, n);
+    if (read) e.pendingRead = read;
+    if (send) e.lastSend = send;
+    if (read || send) {
+      const prev = readLoaders.get(msId) || {};
+      readLoaders.set(msId, { read: read || prev.read || null, send: send || prev.send || null });
+    }
+    if (fallbackSummary && !e.pendingFallback) e.pendingFallback = fallbackSummary;
+    if (action === 'backspace') {
+      e.pendingText = e.pendingText.slice(0, -1);
+    } else if (typeof action === 'string' && action.length) {
+      if (!e.pendingText) e.pendingAt = Date.now();
+      e.pendingText += action;
+    }
+    if (!e.pendingText) {
+      e.pendingFallback = '';
+      e.pendingAt = 0;
+      e.pendingFailCount = 0;
+      if (!hasPendingReadText(msId)) clearPendingRetryTimer(msId);
+    }
+    persistPendingEntry(e);
+    emit({ msId: e.msId, n: e.n, kind: 'state' });
+    return e.pendingText;
+  }
+
+  function schedulePendingRetry(msId) {
+    clearPendingRetryTimer(msId);
+    let maxFail = 0;
+    let readFn = readLoaders.get(msId)?.read || null;
+    let sendFn = readLoaders.get(msId)?.send || null;
+    for (const e of entries.values()) {
+      if (e.msId !== msId || !e.pendingText) continue;
+      if (e.pendingFailCount > maxFail) maxFail = e.pendingFailCount;
+      if (!readFn && e.pendingRead) readFn = e.pendingRead;
+      if (!sendFn && e.lastSend) sendFn = e.lastSend;
+    }
+    if (!maxFail || !readFn) return;
+    const wait = Math.min(30000, 2000 * (2 ** Math.max(0, maxFail - 1)));
+    pendingRetryTimers.set(msId, schedule(() => {
+      pendingRetryTimers.delete(msId);
+      if (hasPendingReadText(msId) && !readsInFlight.has(msId)) {
+        readPlans(msId, { read: readFn, send: sendFn });
+      }
+    }, wait));
+  }
+
+  /** Claim any unlocked pending-before-read plan letters left in storage by a reloaded/closed window. */
+  async function absorbStoredPending(msId) {
+    if (!storage) return;
+    const found = [];
+    try {
+      for (let i = 0; i < storage.length; i++) {
+        const k = storage.key(i);
+        if (!k?.startsWith(PENDING_PLANS_PREFIX) || claimingKeys.has(k)) continue;
+        const owner = winIdOfStoredKey(k);
+        if (!owner || owner === windowId) continue;
+        const parsed = parseStoredPending(storage.getItem(k));
+        if (parsed && parsed.msId === msId) found.push({ key: k, owner, ...parsed });
+      }
+    } catch { return; }
+    found.sort((a, b) => a.at - b.at);
+    for (const item of found) {
+      await withLockIfAvailable(item.owner, () => {
+        const raw = (() => { try { return storage.getItem(item.key); } catch { return null; } })();
+        const fresh = parseStoredPending(raw);
+        if (!fresh) return;
+        const e = entryOf(fresh.msId, fresh.n);
+        if (fresh.fallbackSummary && !e.pendingFallback) e.pendingFallback = fresh.fallbackSummary;
+        e.pendingText = fresh.text + e.pendingText;
+        e.pendingAt = fresh.at || e.pendingAt || Date.now();
+        persistPendingEntry(e);
+        try {
+          storage.removeItem(item.key);
+          onStorage?.();
+        } catch {}
+      });
+    }
   }
 
   function scheduleBackoff(e, send) {
@@ -168,7 +352,7 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
           const sentDraft = clonePatch(e.draft);
           const sentKeys = new Set(Object.keys(sentDraft));
           const prevBase = e.basePlan ? clonePlan(e.basePlan, e.n, emptyRevOf(e.msId)) : null;
-          const payload = { ...sentDraft, expectedRev: curExpectedRev };
+          const payload = { ...sentDraft, expectedRev: curExpectedRev, ...(isResolve ? { keepBefore: true } : {}) };
           const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
           if (ka) e.keepaliveGen = sentGen;
           try {
@@ -249,41 +433,177 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
    * Observe a chapter plan read from GET /plans.
    * Only adopts baseRev/basePlan when no save is in flight, no local draft or conflict exists,
    * the read did not start before a newer save settled (readEpoch), and the field is not focused.
+   * When letters were typed before the read answered (pendingText), they are put behind the
+   * loaded plan immediately and scheduled/sent via the normal keeper pump.
    */
-  function observeRead(msId, n, serverPlan, { emptyRev = null, fieldFocused = false, verified = true, send = null, readEpoch = undefined } = {}) {
+  function observeRead(msId, n, serverPlan, { emptyRev = null, fieldFocused = false, deferPendingSave = false, verified = true, send = null, readEpoch = undefined } = {}) {
     if (!verified) {
-      return { adopted: false, promotedConflict: false, retried: false };
+      return { adopted: false, promotedConflict: false, retried: false, appliedPending: false, appliedText: '' };
     }
     if (emptyRev) setEmptyRev(msId, emptyRev);
     const e = entryOf(msId, n);
     if (send) e.lastSend = send;
     if (readEpoch !== undefined && e.revEpoch !== readEpoch) {
-      return { adopted: false, promotedConflict: false, retried: false };
+      return { adopted: false, promotedConflict: false, retried: false, appliedPending: false, appliedText: '' };
     }
     const normalized = clonePlan(serverPlan || null, n, emptyRev || emptyRevOf(msId));
     const serverRev = normalized.rev || emptyRev || emptyRevOf(msId) || '';
 
+    if (e.pendingText) {
+      const typed = e.pendingText;
+      const fallback = e.pendingFallback;
+      e.pendingText = '';
+      e.pendingFallback = '';
+      e.pendingAt = 0;
+      e.pendingFailCount = 0;
+      if (!hasPendingReadText(msId)) clearPendingRetryTimer(msId);
+      persistPendingEntry(e);
+
+      const hasExistingState = Boolean(e.inFlight || e.conflict || e.draft);
+      if (!hasExistingState) {
+        e.basePlan = normalized;
+        e.baseRev = serverRev;
+      }
+      const baseForAppend = hasExistingState ? planOf(msId, n) : normalized;
+      const baseText = planToText(baseForAppend, baseForAppend?.file ? '' : fallback);
+      const appliedText = baseText + typed;
+      const parsed = textToPlan(appliedText);
+      type(msId, n, parsed, send || e.lastSend, { delayMs: deferPendingSave ? 650 : 0 });
+      return { adopted: !hasExistingState, promotedConflict: false, retried: false, appliedPending: true, appliedText };
+    }
+
     if (e.inFlight || e.conflict) {
-      return { adopted: false, promotedConflict: false, retried: false };
+      return { adopted: false, promotedConflict: false, retried: false, appliedPending: false, appliedText: '' };
     }
     if (e.draft) {
       if (!e.baseRev) {
         e.conflict = { serverPlan: normalized, serverRev };
         emit({ msId: e.msId, n: e.n, kind: 'conflict', serverPlan: normalized });
-        return { adopted: false, promotedConflict: true, retried: false };
+        return { adopted: false, promotedConflict: true, retried: false, appliedPending: false, appliedText: '' };
       }
       if (send && !e.debounceTimer) {
         startPump(e, send, e.baseRev, false);
-        return { adopted: false, promotedConflict: false, retried: true };
+        return { adopted: false, promotedConflict: false, retried: true, appliedPending: false, appliedText: '' };
       }
-      return { adopted: false, promotedConflict: false, retried: false };
+      return { adopted: false, promotedConflict: false, retried: false, appliedPending: false, appliedText: '' };
     }
     if (fieldFocused) {
-      return { adopted: false, promotedConflict: false, retried: false };
+      return { adopted: false, promotedConflict: false, retried: false, appliedPending: false, appliedText: '' };
     }
     e.basePlan = normalized;
     e.baseRev = serverRev;
-    return { adopted: true, promotedConflict: false, retried: false };
+    return { adopted: true, promotedConflict: false, retried: false, appliedPending: false, appliedText: '' };
+  }
+
+  /**
+   * Read all chapter plans for a manuscript at module level so an in-flight GET /plans
+   * outlives leaving or parking the Studio and folds any pending pre-read typing behind the
+   * loaded plan once it arrives.
+   */
+  function readPlans(msId, { read = null, send = null, isFocused = null, deferPendingSave = null, extraChapters = null } = {}) {
+    const loader = readLoaders.get(msId) || {};
+    const readFn = read || loader.read || null;
+    const sendFn = send || loader.send || null;
+    if (readFn || sendFn) readLoaders.set(msId, { read: readFn, send: sendFn });
+    if (!readFn) return Promise.resolve({ ok: false, error: new Error('No plan reader.'), res: null, emptyRev: '', results: new Map() });
+
+    const existing = readsInFlight.get(msId);
+    if (existing) {
+      if (isFocused) existing.focusedChecks.add(isFocused);
+      if (deferPendingSave) existing.deferChecks.add(deferPendingSave);
+      if (extraChapters) existing.chapterProviders.add(extraChapters);
+      return existing.promise;
+    }
+
+    clearPendingRetryTimer(msId);
+    const state = {
+      focusedChecks: new Set(isFocused ? [isFocused] : []),
+      deferChecks: new Set(deferPendingSave ? [deferPendingSave] : []),
+      chapterProviders: new Set(extraChapters ? [extraChapters] : []),
+      promise: null,
+    };
+    const checkSet = (set, n) => {
+      for (const fn of set) {
+        try { if (fn(n)) return true; } catch {}
+      }
+      return false;
+    };
+
+    const run = (async () => {
+      try {
+        const epochs = snapshotEpochs(msId);
+        const [res] = await Promise.all([readFn(), absorbStoredPending(msId)]);
+        if (!res || typeof res !== 'object' || !res.plans || typeof res.plans !== 'object') {
+          throw new Error('Could not read chapter plans.');
+        }
+        const emptyRev = res.emptyRev || '';
+        if (emptyRev) setEmptyRev(msId, emptyRev);
+        const plans = res.plans;
+        const seen = new Set();
+        const results = new Map();
+        const curSend = sendFn || readLoaders.get(msId)?.send || null;
+
+        for (const [k, p] of Object.entries(plans)) {
+          const n = Number(p?.n ?? k);
+          if (!Number.isInteger(n) || n < 1) continue;
+          seen.add(n);
+          const focused = checkSet(state.focusedChecks, n);
+          const deferSave = checkSet(state.deferChecks, n);
+          const obs = observeRead(msId, n, p, {
+            emptyRev,
+            fieldFocused: focused,
+            deferPendingSave: deferSave,
+            send: curSend,
+            readEpoch: epochs.get(n),
+          });
+          results.set(n, { plan: p, obs, focused });
+        }
+
+        const extras = new Set();
+        for (const fn of state.chapterProviders) {
+          try {
+            for (const n of fn() || []) {
+              const num = Number(n);
+              if (Number.isInteger(num) && num >= 1) extras.add(num);
+            }
+          } catch {}
+        }
+        for (const e of entries.values()) {
+          if (e.msId === msId && e.pendingText) extras.add(e.n);
+        }
+        for (const n of extras) {
+          if (seen.has(n)) continue;
+          const focused = checkSet(state.focusedChecks, n);
+          const deferSave = checkSet(state.deferChecks, n);
+          const obs = observeRead(msId, n, null, {
+            emptyRev,
+            fieldFocused: focused,
+            deferPendingSave: deferSave,
+            send: curSend,
+            readEpoch: epochs.get(n),
+          });
+          results.set(n, { plan: null, obs, focused });
+        }
+
+        return { ok: true, res, emptyRev, results };
+      } catch (err) {
+        let needRetry = false;
+        for (const e of entries.values()) {
+          if (e.msId !== msId || !e.pendingText) continue;
+          e.pendingFailCount++;
+          needRetry = true;
+          emit({ msId: e.msId, n: e.n, kind: 'error', error: err });
+        }
+        if (needRetry) schedulePendingRetry(msId);
+        return { ok: false, error: err, res: null, emptyRev: '', results: new Map() };
+      } finally {
+        if (readsInFlight.get(msId) === state) readsInFlight.delete(msId);
+      }
+    })();
+
+    state.promise = run;
+    readsInFlight.set(msId, state);
+    return run;
   }
 
   /** Adopt the result of our own direct server mutation (e.g. move-scene, addNewChapter). */
@@ -414,12 +734,40 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
   }
 
   /**
-   * Wait until nothing typed is left unsaved (flushing debounced typing and retrying each idle
-   * failed chapter at most once). Returns true iff every chapter is clean, false otherwise.
+   * Wait until nothing typed is left unsaved (waiting for any in-flight plan reads or retrying
+   * failed pre-read letters once, flushing debounced typing, and retrying each idle failed
+   * chapter at most once). Returns true iff every chapter is clean, false otherwise.
    */
   async function settle(msId = null, send = null) {
     const tried = new Set();
+    const triedRead = new Set();
     while (true) {
+      const reads = [];
+      const seenRead = new Set();
+      for (const e of entries.values()) {
+        if (msId !== null && e.msId !== msId) continue;
+        if (!e.pendingText || seenRead.has(e.msId)) continue;
+        seenRead.add(e.msId);
+        if (send) e.lastSend = send;
+        const inFlight = readsInFlight.get(e.msId);
+        if (inFlight) {
+          reads.push(inFlight.promise);
+        } else if (!triedRead.has(e.msId)) {
+          const loader = readLoaders.get(e.msId);
+          const readFn = e.pendingRead || loader?.read;
+          const sendFn = send || e.lastSend || loader?.send;
+          if (readFn) {
+            triedRead.add(e.msId);
+            clearPendingRetryTimer(e.msId);
+            reads.push(readPlans(e.msId, { read: readFn, send: sendFn }));
+          }
+        }
+      }
+      if (reads.length) {
+        await Promise.all(reads.map((p) => p.catch(() => null)));
+        continue;
+      }
+
       const pending = [];
       for (const e of entries.values()) {
         if (msId !== null && e.msId !== msId) continue;
@@ -428,7 +776,7 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
         clearTimer(e, 'debounceTimer');
         if (e.inFlight) {
           pending.push(e.inFlight);
-        } else if (e.draft && !e.conflict && e.baseRev && e.lastSend && (hadDebounce || (send && !tried.has(e)))) {
+        } else if (e.draft && !e.conflict && e.baseRev && e.lastSend && (hadDebounce || ((send || e.lastSend) && !tried.has(e)))) {
           clearTimer(e, 'retryTimer');
           tried.add(e);
           pending.push(startPump(e, e.lastSend, e.baseRev, false));
@@ -440,11 +788,97 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
     // Preserve scheduled background retry for any chapter that remains unsaved after settle returns false
     for (const e of entries.values()) {
       if (msId !== null && e.msId !== msId) continue;
+      if (e.pendingText && !readsInFlight.has(e.msId) && !pendingRetryTimers.has(e.msId) && e.pendingFailCount > 0) {
+        schedulePendingRetry(e.msId);
+      }
       if (e.draft && !e.inFlight && !e.conflict && e.baseRev && !e.retryTimer && e.failCount > 0) {
         scheduleBackoff(e, send);
       }
     }
     return !hasUnsaved(msId);
+  }
+
+  /** List pending-before-read plan entries stored by other (closed/reloaded) windows. */
+  function storedPendingEntries(local = storage) {
+    const out = [];
+    if (!local) return out;
+    try {
+      for (let i = 0; i < local.length; i++) {
+        const key = local.key(i);
+        if (!key?.startsWith(PENDING_PLANS_PREFIX)) continue;
+        const owner = winIdOfStoredKey(key);
+        if (!owner || owner === windowId) continue;
+        const raw = local.getItem(key);
+        const item = parseStoredPending(raw);
+        if (item) out.push({ key, raw, owner, ...item });
+      }
+    } catch {}
+    return out.sort((a, b) => a.at - b.at);
+  }
+
+  /** Send one stored pending-before-read plan entry from a closed/reloaded window (used by ui/js/unsent.js). */
+  async function recoverStoredPending(key, { api, local = storage } = {}) {
+    const owner = winIdOfStoredKey(key);
+    if (!owner || owner === windowId) return { how: 'open' };
+    const result = await withLockIfAvailable(owner, async () => {
+      claimingKeys.add(key);
+      try {
+        const raw = (() => { try { return local?.getItem(key) ?? null; } catch { return null; } })();
+        if (raw === null) return { how: 'sent' };
+        const item = parseStoredPending(raw);
+        if (!item) {
+          try { local?.removeItem(key); onStorage?.(); } catch {}
+          return { how: 'sent' };
+        }
+        const readFn = () => api('GET', `/api/manuscripts/${encodeURIComponent(item.msId)}/plans`);
+        const sendFn = (id, num, payload, opts) => api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${Number(num)}`, payload, opts);
+        const e = entryOf(item.msId, item.n);
+        const hadLocal = Boolean(e.pendingText);
+        const prevFallback = e.pendingFallback;
+        if (!hadLocal) {
+          e.externalPendingKey = key;
+          e.pendingText = item.text;
+          e.pendingFallback = item.fallbackSummary || '';
+          e.pendingAt = item.at || Date.now();
+          e.pendingRead = readFn;
+          e.lastSend = sendFn;
+        } else {
+          e.pendingText = item.text + e.pendingText;
+          persistPendingEntry(e);
+          try { local?.removeItem(key); onStorage?.(); } catch {}
+        }
+        const r = await readPlans(item.msId, { read: readFn, send: sendFn });
+        if (!r.ok) {
+          if (r.error?.status === 404) {
+            if (!hadLocal) {
+              e.pendingText = '';
+              e.pendingFallback = '';
+              e.pendingFailCount = 0;
+              clearPendingRetryTimer(item.msId);
+              persistPendingEntry(e);
+            }
+            try { local?.removeItem(key); onStorage?.(); } catch {}
+            return { how: 'gone' };
+          }
+          if (!hadLocal) {
+            // Leave the stored key intact so unsent.js shows "Not saved" and retries on backoff/online/focus
+            e.pendingText = '';
+            e.pendingFallback = prevFallback;
+            e.pendingFailCount = 0;
+            e.externalPendingKey = '';
+            clearPendingRetryTimer(item.msId);
+          }
+          return { how: 'no', raw };
+        }
+        const clean = await settle(item.msId, sendFn);
+        if (clean) return { how: 'sent' };
+        if (conflictOf(item.msId, item.n)) return { how: 'refused', raw };
+        return { how: 'no', raw };
+      } finally {
+        claimingKeys.delete(key);
+      }
+    });
+    return result || { how: 'open' };
   }
 
   /** Synchronously flush every dirty chapter plan with keepalive so it survives window close without beforeunload. */
@@ -474,13 +908,21 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
     for (const e of entries.values()) {
       clearTimer(e, 'debounceTimer');
       clearTimer(e, 'retryTimer');
+      if (storage && e.pendingText && !e.externalPendingKey) {
+        try { storage.removeItem(pendingKeyOf(e.msId, e.n)); } catch {}
+      }
     }
+    for (const msId of [...pendingRetryTimers.keys()]) clearPendingRetryTimer(msId);
+    readsInFlight.clear();
+    readLoaders.clear();
     entries.clear();
     emptyRevs.clear();
     listeners.clear();
+    syncPendingLock();
   }
 
   return {
+    windowId,
     setEmptyRev,
     emptyRevOf,
     baseOf,
@@ -489,6 +931,12 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
     isFieldDirty,
     isDirty,
     hasUnsaved,
+    pendingTextOf,
+    hasPendingReadText,
+    queuePending,
+    readPlans,
+    storedPendingEntries,
+    recoverStoredPending,
     observeRead,
     snapshotEpochs,
     adoptServer,
@@ -504,7 +952,11 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
   };
 }
 
-export const planKeeper = createPlanKeeper();
+export const planKeeper = createPlanKeeper({
+  storage: typeof localStorage !== 'undefined' ? localStorage : null,
+  locks: typeof navigator !== 'undefined' ? navigator.locks || null : null,
+  onStorage: typeof dispatchEvent === 'function' ? () => dispatchEvent(new Event('ax:unsaved')) : null,
+});
 
 if (typeof addEventListener === 'function') {
   addEventListener('pagehide', () => planKeeper.flushKeepalive());

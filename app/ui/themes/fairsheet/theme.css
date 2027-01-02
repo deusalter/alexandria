@@ -232,7 +232,7 @@ body:has(.desk-host.tight) .fs-coast { width: calc(22px * var(--ax-scale, 1)); }
   html[data-theme=fairsheet] { --foot-start: calc(26px * var(--ax-scale, 1)); }
 }
 body:has(:is(.page-panel, .desk-panel):not([hidden])) .fs-coast-l { visibility: hidden; }   /* a list stands before it: no stub of it at the foot */
-body:has(.desk-host.dayed) .fs-coast, body:has(.desk-beside:not([hidden])) .fs-coast-r { visibility: hidden; }   /* the days lie over it, or a book stands before it: no stubs of it above and below */
+body:has(:is(.desk-beside, .desk-then):not([hidden])) .fs-coast-r { visibility: hidden; }   /* a book or an older version stands before it: no stubs of it above and below */
 .fs-coast .c-sh2 { fill: var(--fs-shoal2); }
 .fs-coast .c-sh1 { fill: var(--fs-shoal); }
 .fs-coast .c-iso { fill: none; stroke: var(--fs-isob); stroke-width: .85; }
@@ -250,32 +250,101 @@ html[data-theme=fairsheet] .shelf {
   margin: 0;
 }
 
-/* Slot: shelf — Admiralty chart-bound volumes */
+/* Slot: shelf — Admiralty oiled-canvas & hydrographic buckram bindings */
 html[data-theme=fairsheet] .st-book {
   background-color: var(--fs-bg, var(--leaf));
-  background-image: linear-gradient(90deg, rgba(255, 255, 255, .10) 0, transparent 14%, rgba(0, 0, 0, .14) 100%);
+  background-image:
+    linear-gradient(90deg, rgba(255, 252, 240, .14) 0, rgba(255, 252, 240, .04) 10%, transparent 24%, rgba(0, 0, 0, .08) 76%, rgba(0, 0, 0, .28) 100%),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, .022) 0 1px, transparent 1px 3px);
   color: var(--fs-ink, var(--ink));
-  border: 1px solid color-mix(in srgb, var(--fs-frame) 65%, transparent);
-  box-shadow: 2px 3px 6px rgba(15, 24, 34, .14);
+  border: 1px solid color-mix(in srgb, var(--fs-frame) 62%, transparent);
+  box-shadow: 2px 3px 6px rgba(15, 24, 34, .16);
   transition: translate var(--m-2);
 }
 html[data-theme=fairsheet][data-light=night] .st-book {
-  border-color: rgba(150, 164, 170, .28);
-  box-shadow: 2px 4px 10px rgba(0, 0, 0, .42);
+  background-image:
+    linear-gradient(90deg, rgba(255, 250, 232, .11) 0, rgba(255, 250, 232, .03) 10%, transparent 24%, rgba(0, 0, 0, .12) 74%, rgba(0, 0, 0, .38) 100%),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, .018) 0 1px, transparent 1px 3px);
+  border-color: rgba(150, 164, 170, .26);
+  box-shadow: 2px 4px 11px rgba(0, 0, 0, .48);
+}
+html[data-theme=fairsheet] .st-book.yours {
+  border-color: color-mix(in srgb, var(--fs-trim, #E5C687) 36%, transparent);
 }
 html[data-theme=fairsheet] .stand.live .st-stage > .st-book {
   transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), translate var(--m-2);
 }
-html[data-theme=fairsheet] .st-book.face:has(img) { background: var(--leaf); }
+html[data-theme=fairsheet] .st-bound { --bk-spine: var(--fs-bg, var(--bk-book-spine, #2e4552)); --bk-edge: #e7e3d1; --bk-edge-rule: rgba(23, 33, 43, .22); }
+html[data-theme=fairsheet][data-light=night] .st-bound { --bk-edge: #6f756e; --bk-edge-rule: rgba(14, 20, 26, .40); }
+
+/* Brass/cream head-and-tail cleats strictly in the top/bottom 5u margin */
 html[data-theme=fairsheet] .fs-band-top,
 html[data-theme=fairsheet] .fs-band-bot {
-  position: absolute; left: 0; right: 0; height: calc(4 * var(--u)); pointer-events: none;
-  background: var(--fs-trim, var(--fs-shoal)); opacity: .72;
+  position: absolute; left: 0; right: 0; height: calc(4.5 * var(--u)); pointer-events: none;
+  background: transparent;
 }
-html[data-theme=fairsheet] .fs-band-top { top: 0; border-bottom: 1px solid color-mix(in srgb, currentColor 28%, transparent); }
-html[data-theme=fairsheet] .fs-band-bot { bottom: 0; border-top: 1px solid color-mix(in srgb, currentColor 28%, transparent); }
+html[data-theme=fairsheet] .fs-band-top {
+  top: calc(1.5 * var(--u));
+  border-top: 1px solid color-mix(in srgb, var(--fs-trim, currentColor) 55%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--fs-trim, currentColor) 32%, transparent);
+}
+html[data-theme=fairsheet] .fs-band-bot {
+  bottom: calc(1.5 * var(--u));
+  border-top: 1px solid color-mix(in srgb, var(--fs-trim, currentColor) 32%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--fs-trim, currentColor) 55%, transparent);
+}
+
+/* Bounded nautical chart cartouches (strictly inside & shorter than spines) */
+html[data-theme=fairsheet] .st-book.fs-plated .st-spine {
+  padding-block: 0;
+}
+html[data-theme=fairsheet] .st-book.fs-plated .st-spine > span {
+  display: inline-block;
+  box-sizing: border-box;
+  padding: calc(2.8 * var(--u)) calc(1.8 * var(--u));
+  border-radius: 0;
+  line-height: 1.1;
+}
+html[data-theme=fairsheet] .st-row .st-book.fs-plated .st-spine > span {
+  padding: calc(1.6 * var(--u)) calc(1.1 * var(--u));
+}
+html[data-theme=fairsheet] .st-book.fs-plated.fs-vellum .st-spine > span {
+  background: var(--fs-lbl-bg, #F2EBD5);
+  color: var(--fs-lbl-ink, #16202A);
+  border: 1px solid var(--fs-lbl-rule, #284354);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--fs-lbl-rule, #284354) 38%, transparent), 0 1px 2px rgba(0, 0, 0, .26);
+}
+html[data-theme=fairsheet] .st-book.fs-plated.fs-engraved .st-spine > span {
+  background: color-mix(in srgb, var(--fs-bg, #1A3446) 82%, #060D14);
+  color: var(--fs-ink, #EBE6D4);
+  border: 1px solid color-mix(in srgb, var(--fs-trim, #CBB884) 72%, transparent);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--fs-trim, #CBB884) 24%, transparent);
+}
+
+/* Quiet engraved compass diamond in free cloth below title */
+html[data-theme=fairsheet] .fs-compass {
+  position: absolute; left: 0; pointer-events: none; overflow: visible;
+}
+html[data-theme=fairsheet] .fs-compass path {
+  fill: none; stroke: var(--fs-trim, currentColor); stroke-width: .9; opacity: .55;
+}
+
+/* Captain's logbook manuscript: brass eyelet near head & ruled hydrographic log lines below lettering */
+html[data-theme=fairsheet] .fs-eyelet {
+  position: absolute; left: 50%; top: calc(6.5 * var(--u));
+  width: calc(6 * var(--u)); height: calc(9.5 * var(--u));
+  margin-left: calc(-3 * var(--u)); pointer-events: none;
+  border: 1.5px solid var(--fs-trim, #E5C687);
+  border-radius: 999px;
+  background: rgba(10, 6, 10, .42);
+  box-shadow: inset 0 0 0 1px rgba(255, 244, 214, .22), 0 1px 2px rgba(0, 0, 0, .38);
+}
+html[data-theme=fairsheet] .fs-log-lines {
+  position: absolute; inset: 0; pointer-events: none;
+}
+
 html[data-theme=fairsheet] .fs-neat-cover {
-  position: absolute; inset: calc(9 * var(--u)); pointer-events: none;
+  position: absolute; inset: calc(8 * var(--u)); pointer-events: none;
   border: 1px solid color-mix(in srgb, currentColor 38%, transparent);
   outline: 1px solid color-mix(in srgb, currentColor 18%, transparent);
   outline-offset: calc(-3 * var(--u));
@@ -286,8 +355,8 @@ html[data-theme=fairsheet] .st-author { font-family: var(--f-label); opacity: .8
 html[data-theme=fairsheet] .st-book.yours .st-spine,
 html[data-theme=fairsheet] .st-book.yours .st-title { font-family: var(--f-you); }
 html[data-theme=fairsheet] .fs-far {
-  position: absolute; left: 0; bottom: 0; height: calc(4 * var(--u)); pointer-events: none;
-  background: var(--accent); z-index: 2;
+  position: absolute; left: 0; bottom: 0; height: calc(3 * var(--u)); pointer-events: none;
+  background: var(--accent); z-index: 2; opacity: .82;
 }
 html[data-theme=fairsheet] .fs-now {
   position: absolute; left: 50%; bottom: calc(-8 * var(--u)); margin-left: calc(-3.5 * var(--u));
@@ -296,14 +365,24 @@ html[data-theme=fairsheet] .fs-now {
   clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%);
 }
 html[data-theme=fairsheet] .st-row .fs-now { bottom: calc(-5 * var(--u)); height: calc(5 * var(--u)); width: calc(5.5 * var(--u)); margin-left: calc(-2.75 * var(--u)); }
-html[data-theme=fairsheet] .lib-stack :is(.fs-band-top, .fs-band-bot, .fs-now) { display: none; }
-html[data-theme=fairsheet] .fs-shelf-rule {
-  position: absolute; left: 0; right: 0; height: calc(4 * var(--u));
-  border-top: 1.5px solid var(--fs-frame);
-  border-bottom: 1px solid var(--rule);
-  background: repeating-linear-gradient(90deg, var(--fs-frame) 0 1px, transparent 1px 16px);
-  opacity: .75;
+html[data-theme=fairsheet] .lib-stack :is(.fs-band-top, .fs-band-bot, .fs-now, .fs-compass, .fs-eyelet, .fs-log-lines) { display: none; }
+
+/* Engraved Admiralty chart degree scale bar with magenta diamond station marks */
+html[data-theme=fairsheet] .fs-scale-bar {
+  position: absolute; left: 0; pointer-events: none; overflow: visible;
 }
+html[data-theme=fairsheet] .fs-sb-bg { fill: color-mix(in srgb, var(--leaf) 82%, var(--ground)); }
+html[data-theme=fairsheet][data-light=night] .fs-sb-bg { fill: #0D1922; }
+html[data-theme=fairsheet] .fs-sb-rule { stroke: var(--fs-frame); stroke-width: 1.1; shape-rendering: crispEdges; }
+html[data-theme=fairsheet] .fs-sb-ticks { fill: none; stroke: var(--fs-frame); stroke-width: .9; shape-rendering: crispEdges; }
+html[data-theme=fairsheet] .fs-sb-seg { fill: var(--fs-frame); opacity: .78; shape-rendering: crispEdges; }
+html[data-theme=fairsheet][data-light=night] .fs-sb-seg { fill: #A8A692; opacity: .72; }
+html[data-theme=fairsheet][data-light=night] .fs-sb-rule { stroke: #76848A; }
+html[data-theme=fairsheet][data-light=night] .fs-sb-ticks { stroke: #76848A; }
+html[data-theme=fairsheet] .fs-scale-bar.is-case { opacity: .82; }
+html[data-theme=fairsheet] .fs-sb-station { fill: var(--leaf); stroke: var(--p-claude); stroke-width: 1.35; }
+html[data-theme=fairsheet] .fs-sb-station-dot { fill: var(--p-claude); }
+
 html[data-theme=fairsheet] .st-book:hover { translate: 0 calc(-4 * var(--u)); }
 html[data-theme=fairsheet] .st-book[aria-selected=true] {
   translate: 0 calc(-12 * var(--u)); z-index: 2;
@@ -328,7 +407,7 @@ html[data-theme=fairsheet] .st-book.unknown {
   box-shadow: none;
 }
 html[data-theme=fairsheet] .st-book.unknown[aria-selected=true] { border-color: var(--accent); }
-html[data-theme=fairsheet] .st-group { margin-top: calc(4 * var(--u)); font-family: var(--f-label); }
+html[data-theme=fairsheet] .st-group { margin-top: calc(5 * var(--u)); font-family: var(--f-label); }
 
 /* ── Reader & Studio: The Plan & The Fair Sheet ─────────────────────────── */
 html[data-theme=fairsheet] .reading-body {
@@ -616,18 +695,15 @@ html[data-theme=fairsheet] .mk-agent .who .mk-name {
   font-weight: 500;
 }
 
-/* Dotted hydrographic danger-line ring + plain English "inferred" on inferred marks */
+/* Dotted hydrographic danger-line ring on inferred marks */
 html[data-theme=fairsheet] .mk-agent.mk-inferred .who::after {
-  content: "inferred";
+  content: "";
   display: inline-flex;
   align-items: center;
-  padding-left: 16px;
-  margin-left: 4px;
-  font-family: var(--f-label);
-  font-style: italic;
-  font-size: 11.5px;
-  color: var(--p-claude);
-  border-bottom: 1px dotted var(--p-claude);
+  width: 13px;
+  height: 13px;
+  margin-left: 5px;
+  vertical-align: middle;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-7 -7 14 14'%3E%3Ccircle r='5.4' fill='none' stroke='%23A62F6E' stroke-width='1.15' stroke-dasharray='1.3 2.1' stroke-linecap='round'/%3E%3Cpath d='M-2.5 0 H2.5 M0 -2.5 V2.5' stroke='%23A62F6E' stroke-width='1.1'/%3E%3C/svg%3E") left center / 13px 13px no-repeat;
 }
 html[data-theme=fairsheet] .thesis.mk-agent.mk-inferred .who::after {
@@ -1112,6 +1188,6 @@ html[data-theme=fairsheet] .page.settings .set-sample {
   html[data-theme=fairsheet] .sgp-art { min-height: calc(130 * var(--u)); }
   html[data-theme=fairsheet] .set-graph { height: calc(36 * var(--u)); }
   html[data-theme=fairsheet] .set-graph-block + .set-lines { margin-top: var(--s-2); }
-  html[data-theme=fairsheet] .set-look .set-lines { gap: var(--s-1); }
+  html[data-theme=fairsheet] .set-look .set-lines { row-gap: var(--s-1); }
   html[data-theme=fairsheet] .set-look.set-part { padding-bottom: var(--s-1); }
 }

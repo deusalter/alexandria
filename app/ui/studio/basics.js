@@ -22,3 +22,5 @@ export const awaited = (all, store) => {
   const kept = store.get(WORDS, null);
   return kept ? (all || []).find((ms) => begins(kept, ms)) : undefined;
 };
+
+export { savedChapterOf, stoppedChapterOf } from '../js/stopped.js';

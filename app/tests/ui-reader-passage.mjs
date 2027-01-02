@@ -2,7 +2,7 @@
 // every destination of the bar (with a stand-in at the other end, never a live agent).
 import fs from 'node:fs';
 import path from 'node:path';
-import { openReader, equal, ok, keepsNothing } from './helpers/reader.mjs';
+import { openReader, ensurePages, equal, ok, keepsNothing } from './helpers/reader.mjs';
 import { until } from './helpers/reader-notes.mjs';
 import { prepare, chooseEnd, ending, id, workId } from './looks/note-passage.mjs';
 
@@ -12,8 +12,9 @@ await t.restart();
 const file = path.join(t.dir, 'notes', workId + '.jsonl');
 const saved = () => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];
 const open = async turned => {
-  const p = await t.page('#reader/' + id, { w: 1920, h: 1080, query: '?theme=proof&light=night&nohint', init: keepsNothing });
-  if (turned) { await p.keyboard.press('p'); await p.waitForSelector('.book.turned.spread'); }
+  const p = await t.page('#reader/' + id, { w: 1920, h: 1080, query: '?theme=proof&light=night&nohint', init: keepsNothing, scroll: !turned });
+  if (turned) await ensurePages(p, true, { spread: true });
+  else await p.waitForSelector('.book.scrolled');
   return p;
 };
 

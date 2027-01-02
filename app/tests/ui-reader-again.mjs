@@ -3,8 +3,10 @@
 import { at, equal, kept, ok, openReader } from './helpers/reader.mjs';
 
 const BOOK = 'w-heart-of-darkness', T = 't-heart-of-darkness-', t = await openReader([BOOK, 'w-phaedrus', 'w-moby-dick']), { check } = t.runner;
-const go = (p, hash) => p.evaluate((h) => AX.go(h), hash), active = (p, n) => p.waitForFunction((id) => AX.state.page?.id === id, T + n), way = (p, id = BOOK) => p.locator('#book-' + id);
-const shelf = async (p, id = BOOK) => { await go(p, '#library/' + id); await p.waitForSelector(`#book-${id}[aria-selected=true]`); return p.evaluate(async (id) => (await import('/ui/js/router.js')).openLabel(ALEXANDRIA.get(id)), id); }, place = (p) => p.evaluate((b) => AX.store.get('place.' + b, null), BOOK), status = (p) => p.evaluate((b) => ALEXANDRIA.get(b).status, BOOK);
+const go = (p, hash) => p.evaluate((h) => AX.go(h), hash), active = (p, n) => p.waitForFunction((id) => AX.state.page?.id === id, T + n), way = (p, id = BOOK) => p.locator(LIBRARY + ' #book-' + id);
+// The book's own page (About, and its form) draws the same book under the same id, and stays until the Library is drawn: a press there opens nothing.
+const LIBRARY = '.page.library:not(.book-sheet)';
+const shelf = async (p, id = BOOK) => { await go(p, '#library/' + id); await p.waitForSelector(`${LIBRARY} #book-${id}[aria-selected=true]`); return p.evaluate(async (id) => (await import('/ui/js/router.js')).openLabel(ALEXANDRIA.get(id)), id); }, place = (p) => p.evaluate((b) => AX.store.get('place.' + b, null), BOOK), status = (p) => p.evaluate((b) => ALEXANDRIA.get(b).status, BOOK);
 const toEnd = async (p) => { await go(p, '#reader/' + T + '3'); await active(p, 3); await p.keyboard.press('End'); await p.waitForFunction((b) => AX.store.get('place.' + b, null)?.end, BOOK); };
 const start = async (p) => { await active(p, 1); equal([(await at(p)).block, await p.evaluate(() => document.querySelector('.page-run').scrollTop < 40)], [null, true], 'at the head of the first chapter'); };
 
@@ -59,7 +61,7 @@ await check('read on from the beginning: it is being read, and goes on where you
   await way(p).click(); await active(p, 1); await p.waitForFunction(() => AX.state.page.flow.place().block); equal((await at(p)).block, here.block, 'where you stopped'); await kept(p, here.block); await p.close();
 });
 await check('said to be read in the middle of it: the same, until you read on', async () => {
-  const p = await t.page('#reader/' + T + '2'); await p.keyboard.press('PageDown'); await p.waitForFunction((b) => AX.store.get('place.' + b, null)?.textId.endsWith('-2'), BOOK);
+  const p = await t.page('#reader/' + T + '2'); await active(p, 2); await p.keyboard.press('PageDown'); await p.waitForFunction((b) => AX.store.get('place.' + b, null)?.textId.endsWith('-2'), BOOK);
   await go(p, `#library/${BOOK}/details?edit=1`); await p.getByRole('radio', { name: 'Read', exact: true }).click(); await p.waitForFunction((b) => ALEXANDRIA.get(b).status === 'read', BOOK);
   equal(await shelf(p), 'Read again', 'said so'); await way(p).click(); await start(p); equal(await p.textContent('.way-back'), 'Back to II', 'your place in the middle'); await p.close();
 });

@@ -62,7 +62,7 @@ The letters of the Reader are held with `Alt` here, because a screen reader keep
 | `Enter` | (nothing) | (nothing) |
 | “Then the tide has it again.” | (each letter) | (nothing) |
 | `Ctrl S` | Saved. | Saved. |
-| `Alt C` | Contents, complementary landmark / Parts, chapters and scenes, list / 1 Benchmarks, 13 words, 1 of 1 | Contents, complementary › Parts, chapters and scenes, listbox › 1 Benchmarks, 13 words, option, chosen |
+| `Alt C` | Contents, complementary landmark / Parts, chapters and scenes, list / 1 Benchmarks, 13 words, 1 of 1 | Contents, complementary › Parts, chapters and scenes, grid › 1 Benchmarks, 13 words, row, chosen |
 | `Esc` | The manuscript, edit, multi line, Then the tide has it again. | The manuscript, textbox |
 | `Ctrl Enter` | The name of Chapter 2 | The name of Chapter 2 |
 | “Slack” | (each letter) | (nothing) |

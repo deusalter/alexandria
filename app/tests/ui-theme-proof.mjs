@@ -29,9 +29,19 @@ try {
     await p.waitForFunction((id) => document.querySelector('.st-book[aria-selected=true]')?.id !== id, first); assert.notEqual(await look(), first);
     await p.context().close();
   });
-  await runner.check('a title has the room its plate leaves', async () => {
+  await runner.check('a title stands on its own cover plate with no side label', async () => {
     const p = await open('#library/classics', 'day', [1540, 800]); await shelf(p); await p.evaluate(() => document.fonts.ready);
-    const lines = await p.evaluate(() => [...document.querySelectorAll('.p-title')].filter((t) => t.textContent === 'Religio Medici').map((t) => { const r = document.createRange(); r.selectNodeContents(t); return r.getClientRects().length; })); assert.deepEqual(lines, [1]);
+    const info = await p.evaluate(() => ({
+      sideWords: document.querySelectorAll('.p-words').length,
+      religio: [...document.querySelectorAll('.p-cov-title')].filter((t) => t.textContent === 'Religio Medici').map((t) => ({
+        text: t.textContent,
+        lines: (() => { const r = document.createRange(); r.selectNodeContents(t); return r.getClientRects().length; })(),
+        inside: t.getBoundingClientRect().right <= t.closest('.p-face').getBoundingClientRect().right + 1,
+      })),
+    }));
+    assert.equal(info.sideWords, 0, 'Proof must not render side labels beside covers');
+    assert.equal(info.religio.length, 1, `expected Religio Medici cover plate: ${JSON.stringify(info)}`);
+    assert.equal(info.religio[0].inside, true, `cover title overflowed cover face: ${JSON.stringify(info.religio[0])}`);
     await p.context().close();
   });
   const got = await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub'), id = got?.work?.id || (await (await fetch(srv.baseUrl + '/api/works', { headers: srv.headers })).json().catch(() => ({}))).works?.[0]?.id;
@@ -54,23 +64,23 @@ try {
     const p = await open(`#library/${id}/details?edit=1`); await shelf(p); assert.equal(await p.locator('.p-words').count(), 0);
     assert.equal(await p.locator('.st-book').getAttribute('aria-label').then((x) => !!x), true); await p.context().close();
   });
-  await runner.check('with one to four books the shelf uses a broadsheet setting with display-sized titles', async () => {
+  await runner.check('with one to four books Proof shows large cover-only bound volumes with readable cover plates', async () => {
     const p = await open('#library', 'night', [1920, 1080]); await shelf(p);
     await p.evaluate(() => document.fonts.ready);
     const few = await p.evaluate(() => {
-      const s = document.querySelector('.shelf'), t = document.querySelector('.p-title'), w = document.querySelector('.p-words');
-      const a = document.querySelector('.p-author'), by = document.querySelector('.lib-foot .lib-by, .lib-by');
+      const t = document.querySelector('.p-cov-title'), a = document.querySelector('.p-cov-author'), pl = document.querySelector('.p-plate');
       return {
-        cls: s.classList.contains('p-few'),
-        px: parseFloat(getComputedStyle(t).fontSize),
-        wide: w.getBoundingClientRect().width,
+        sideWords: document.querySelectorAll('.p-words').length,
+        px: t ? parseFloat(getComputedStyle(t).fontSize) : 0,
         authorPx: a ? parseFloat(getComputedStyle(a).fontSize) : 0,
-        footByPx: by ? parseFloat(getComputedStyle(by).fontSize) : 0,
+        coverH: pl ? Math.round(pl.getBoundingClientRect().height) : 0,
+        titleText: t?.textContent || '',
       };
     });
-    assert.equal(few.cls, true, 'small library must carry p-few');
-    assert.ok(few.px >= 30 && few.wide >= 220, `small library title too small or cramped: ${JSON.stringify(few)}`);
-    if (few.authorPx && few.footByPx) assert.ok(Math.abs(few.authorPx - few.footByPx) <= 1, `small library author size must match foot label: ${JSON.stringify(few)}`);
+    assert.equal(few.sideWords, 0, 'small Proof library must not show side labels');
+    assert.ok(few.coverH >= 260, `small library cover too small: ${JSON.stringify(few)}`);
+    assert.ok(few.px >= 16 && few.px > few.authorPx, `small library cover title too small: ${JSON.stringify(few)}`);
+    assert.ok(!few.titleText.includes('…'), `cover title must not truncate with ellipsis: ${JSON.stringify(few)}`);
     await p.context().close();
   });
   await runner.check('Departure Mono stays >= 13px with bars within 2px across 100/125/150/200%, primary actions use Proof cobalt, and other themes are untouched', async () => {
@@ -595,7 +605,7 @@ try {
     await p.context().close();
   });
 
-  await runner.check('Proof small shelf: one very long word breaks or shrinks by itself without shrinking neighbouring titles below author size', async () => {
+  await runner.check('Proof small shelf: one very long word breaks or shrinks inside its own cover plate without shrinking neighbouring covers', async () => {
     const fewSrv = await startRealServer();
     try {
       await importEpubApi(fewSrv.baseUrl, createSampleEpub({ title: 'A Short Treatise on Sea Soundings', author: 'A. Bellamy' }), 'soundings.epub');
@@ -609,12 +619,12 @@ try {
         await shelf(p);
         await p.evaluate(() => document.fonts.ready);
         const books = await p.evaluate(() => [...document.querySelectorAll('.st-book')].map((b) => {
-          const t = b.querySelector('.p-title'), a = b.querySelector('.p-author'), w = b.querySelector('.p-words');
+          const t = b.querySelector('.p-cov-title'), a = b.querySelector('.p-cov-author'), band = b.querySelector('.p-cover-band');
           return {
             title: t?.textContent?.trim() || '',
             titlePx: t ? parseFloat(getComputedStyle(t).fontSize) : 0,
             authorPx: a ? parseFloat(getComputedStyle(a).fontSize) : 0,
-            overflowX: w ? t.getBoundingClientRect().right - w.getBoundingClientRect().right : 0,
+            overflowX: band && t ? t.getBoundingClientRect().right - band.getBoundingClientRect().right : 0,
           };
         }));
         await c.close();
@@ -623,13 +633,15 @@ try {
       await importEpubApi(fewSrv.baseUrl, createSampleEpub({ title: 'Über die Brücke zur Donaudampfschifffahrtsgesellschaft und weiter hinaus in die Nacht', author: 'K. Lindemann' }), 'longword.epub');
       for (const [light, size] of [['night', [1920, 1080]], ['day', [1280, 800]]]) {
         const books = await measureShelf(light, size);
-        assert.equal(books.length, 3, `expected 3 books on p-few shelf (${size})`);
+        assert.equal(books.length, 3, `expected 3 books on Proof shelf (${size})`);
         for (const b of books) {
-          assert.ok(b.titlePx > b.authorPx, `title must stay larger than author (${size}): ${JSON.stringify(b)}`);
-          assert.ok(b.overflowX <= 2, `long-word title must not overflow its column (${size}): ${JSON.stringify(b)}`);
+          assert.ok(b.titlePx >= 12, `title shrank below 12px (${size}): ${JSON.stringify(b)}`);
+          assert.ok(b.overflowX <= 2, `long-word title must not overflow its cover plate (${size}): ${JSON.stringify(b)}`);
+          assert.ok(!b.title.includes('…'), `cover title must not use ellipsis (${size}): ${JSON.stringify(b)}`);
         }
         const normal = books.filter((b) => !b.title.includes('Donaudampf'));
-        assert.ok(normal.every((b) => b.titlePx >= (size[0] >= 1920 ? 24 : 20)), `neighbouring titles must keep display size (${size}): ${JSON.stringify(books)}`);
+        assert.ok(normal.every((b) => b.titlePx > b.authorPx && b.titlePx >= (size[0] >= 1920 ? 18 : 14)),
+          `neighbouring covers must keep larger title type (${size}): ${JSON.stringify(books)}`);
       }
     } finally {
       await fewSrv.stop(true);
@@ -761,6 +773,93 @@ try {
       assert.equal(bg, wantBg, `Proof ${light} Search sheet stock: ${bg}`);
       await p.context().close();
     }
+  });
+
+  await runner.check('Proof Library renders bound books with page-proportional thickness, spine hinge, halftone shadows, crisp square edges, and stationary hit-boxes', async () => {
+    const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
+    const inject = `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get;
+      const extra = [
+        { ...one, id: 'w-thin-essay', title: 'Short Essay on Salt', short: 'Short Essay on Salt', author: 'A. Reed', authorSort: 'Reed', pages: 60, spineMm: 6, heightMm: 185, progress: 0.4, status: 'reading' },
+        { ...one, id: 'w-long-novel', title: 'Long Novel of the North Sea', short: 'Long Novel of the North Sea', author: 'B. Marsh', authorSort: 'Marsh', pages: 820, spineMm: 48, heightMm: 235, progress: 1, status: 'read' },
+        { ...one, id: 'w-read-status', title: 'Finished Charts', short: 'Finished Charts', author: 'C. Gale', authorSort: 'Gale', pages: 210, spineMm: 18, heightMm: 210, progress: 0.5, status: 'read' },
+      ];
+      A.works.push(...extra);
+      A.get = (id) => extra.find((w) => w.id === id) || get(id);
+    })();`;
+    const c = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
+    await authenticateContext(c, srv);
+    const p = await c.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message));
+    await p.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: corpus + inject }));
+    await p.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'load' });
+    await shelf(p);
+    await p.waitForSelector('#book-w-thin-essay .p-pages');
+    await p.waitForSelector('#book-w-long-novel .p-pages');
+
+    const info = await p.evaluate(() => {
+      const measure = (id) => {
+        const b = document.getElementById('book-' + id);
+        const pg = b.querySelector('.p-pages'), hd = b.querySelector('.p-head'), hg = b.querySelector('.p-hinge'), cs = b.querySelector('.p-cast');
+        const face = b.querySelector('.p-face');
+        return {
+          hasParts: Boolean(pg && hd && hg && cs && face),
+          hasRibbon: Boolean(b.querySelector('.p-ribbon')),
+          pagesW: pg ? pg.getBoundingClientRect().width : 0,
+          headH: hd ? hd.getBoundingClientRect().height : 0,
+          radius: [b, face, pg, hd, cs].map((e) => getComputedStyle(e).borderRadius),
+          filter: [b, face, pg, hd, cs].map((e) => getComputedStyle(e).filter),
+          box: b.getBoundingClientRect(),
+        };
+      };
+      return {
+        thin: measure('w-thin-essay'),
+        thick: measure('w-long-novel'),
+        readOnly: measure('w-read-status'),
+        rails: document.querySelectorAll('.p-rail').length,
+        hasMs: Boolean(document.querySelector('.p-vol.is-ms')),
+      };
+    });
+    assert.equal(info.thin.hasParts, true, 'thin book missing bound parts');
+    assert.equal(info.thick.hasParts, true, 'thick book missing bound parts');
+    assert.equal(info.thin.hasRibbon, true, 'book in progress should show reading ribbon');
+    assert.equal(info.thick.hasRibbon, false, 'finished book (progress 1) must not show reading ribbon');
+    assert.equal(info.readOnly.hasRibbon, false, 'book marked read must not show reading ribbon');
+    assert.ok(info.rails >= 1, 'shelf rows should carry a galley rail');
+    assert.ok(info.thick.pagesW >= info.thin.pagesW + 8, `long novel must be visibly thicker than short essay: thick=${info.thick.pagesW} thin=${info.thin.pagesW}`);
+    assert.ok(info.thick.headH > info.thin.headH, `long novel head-edge must be deeper than short essay: thick=${info.thick.headH} thin=${info.thin.headH}`);
+    assert.ok([...info.thin.radius, ...info.thick.radius].every((r) => r === '0px'), 'no rounded corners on Proof books');
+    assert.ok([...info.thin.filter, ...info.thick.filter].every((f) => f === 'none'), 'no blur filter on Proof books');
+
+    // First click selects and opens the details flap without leaving Library; clicking another book does not shift its hit-box under the pointer.
+    await p.locator('#book-w-thin-essay').click();
+    await p.waitForSelector('#book-w-thin-essay[aria-selected=true]');
+    await p.waitForSelector('.lib-flap:not([hidden])');
+    const beforeSelect = await p.evaluate(() => {
+      const b = document.getElementById('book-w-long-novel');
+      const r = b.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height, pagesW: b.querySelector('.p-pages').getBoundingClientRect().width };
+    });
+    await p.locator('#book-w-long-novel').click();
+    await p.waitForSelector('#book-w-long-novel[aria-selected=true]');
+    await p.waitForTimeout(200);
+    const afterSelect = await p.evaluate(() => {
+      const b = document.getElementById('book-w-long-novel');
+      const r = b.getBoundingClientRect();
+      const cropsAfterPos = getComputedStyle(b.querySelector('.p-crops'), '::after').backgroundPosition.split(',').map((s) => s.trim());
+      return {
+        hash: location.hash,
+        x: r.x, y: r.y, w: r.width, h: r.height,
+        pagesW: b.querySelector('.p-pages').getBoundingClientRect().width,
+        cropsVisible: getComputedStyle(b.querySelector('.p-crops')).display !== 'none',
+        cropsAfterPos,
+      };
+    });
+    assert.equal(afterSelect.hash, '#library', 'first click must stay in Library');
+    assert.equal(afterSelect.cropsVisible, true, 'chosen book shows registration crop brackets');
+    assert.equal(afterSelect.cropsAfterPos[2], afterSelect.cropsAfterPos[3],
+      `bottom-right crop bracket strokes must meet cleanly: ${JSON.stringify(afterSelect.cropsAfterPos)}`);
+    assert.ok(afterSelect.pagesW > beforeSelect.pagesW, `chosen book should open slightly toward you: ${afterSelect.pagesW} vs ${beforeSelect.pagesW}`);
+    assert.ok(Math.abs(afterSelect.x - beforeSelect.x) <= 1 && Math.abs(afterSelect.y - beforeSelect.y) <= 1, `book hit-box moved under pointer: ${JSON.stringify(beforeSelect)} -> ${JSON.stringify(afterSelect)}`);
+    await p.context().close();
   });
 
   await runner.check('no page threw an error', async () => assert.deepEqual(errors, []));

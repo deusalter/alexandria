@@ -22,6 +22,25 @@ const covered = new Map(); // when you last chose one, for the books where you d
 export const newCover = w => covered.set(w.id, Date.now());
 export const coverOf = w => w.cover.src || `/api/works/${encodeURIComponent(w.workId || w.id)}/cover?${[covered.get(w.workId || w.id) || '', w.cover.width, w.cover.height, String(w.spineColor || '').slice(1)].join('-')}`;
 
+const WAIT_AFTER_MS = 1000;
+let slowWrites = 0, waitEl = null;
+function showWait(on) {
+  if (typeof document === 'undefined' || !document.body) return;
+  if (on) {
+    if (!waitEl || !waitEl.isConnected) {
+      waitEl = document.createElement('p');
+      waitEl.id = 'busy-wait';
+      waitEl.setAttribute('role', 'status');
+      waitEl.setAttribute('aria-live', 'polite');
+      waitEl.textContent = 'Waiting…';
+      document.body.append(waitEl);
+    }
+  } else if (waitEl) {
+    waitEl.remove();
+    waitEl = null;
+  }
+}
+
 /** Asks the server. Fails with a plain sentence that can be shown as it is. */
 export async function api(method, url, body, opts = {}) {
   const headers = Object.assign({ 'X-Alexandria-Client': WINDOW }, opts.headers || {});
@@ -33,24 +52,47 @@ export async function api(method, url, body, opts = {}) {
       init.body = JSON.stringify(body);
     }
   }
+  const m = String(method || 'GET').toUpperCase();
+  const trackWait = (m === 'PUT' || m === 'POST' || m === 'PATCH' || m === 'DELETE')
+    && !opts.quietWait
+    && !/^\/api\/(?:agents|import|backup|reading\/clock|book-pages|chunk-cuts|connections)\b/.test(String(url || ''));
+  let waitShown = false;
+  const waitTimer = trackWait && typeof setTimeout === 'function'
+    ? setTimeout(() => {
+        waitShown = true;
+        slowWrites += 1;
+        if (slowWrites === 1) { showWait(true); emit('api:waiting', { waiting: true }); }
+      }, WAIT_AFTER_MS)
+    : null;
   let res;
   try {
-    res = await fetch(url, init);
-  } catch (err) {
-    const e = new Error('Could not reach the local server.');
-    e.offline = true;
-    e.cause = err;
-    throw e;
+    try {
+      res = await fetch(url, init);
+    } catch (err) {
+      const e = new Error('Could not reach the local server.');
+      e.offline = true;
+      e.cause = err;
+      throw e;
+    }
+    const type = res.headers.get('content-type') || '';
+    const data = type.includes('application/json') ? await res.json().catch(() => ({})) : await res.text();
+    if (!res.ok) {
+      const e = new Error((data && typeof data === 'object' && data.error) || `Request failed (${res.status}).`);
+      e.status = res.status;
+      e.data = data;
+      throw e;
+    }
+    if (m !== 'GET' && /^\/api\/(?:scholar\/sources|sources|works\/[^/]+\/source)(?:\/|\?|$)/.test(String(url || ''))) {
+      emit('sources:changed');
+    }
+    return data;
+  } finally {
+    if (waitTimer) clearTimeout(waitTimer);
+    if (waitShown) {
+      slowWrites = Math.max(0, slowWrites - 1);
+      if (slowWrites === 0) { showWait(false); emit('api:waiting', { waiting: false }); }
+    }
   }
-  const type = res.headers.get('content-type') || '';
-  const data = type.includes('application/json') ? await res.json().catch(() => ({})) : await res.text();
-  if (!res.ok) {
-    const e = new Error((data && typeof data === 'object' && data.error) || `Request failed (${res.status}).`);
-    e.status = res.status;
-    e.data = data;
-    throw e;
-  }
-  return data;
 }
 
 // ---------- the words of a chapter ----------

@@ -88,6 +88,10 @@ try {
     await page.waitForFunction((id) => AX.state.page?.id === id && AX.state.page?.flow?.place(), `t-${WALDEN}-2`);
 
     // Scrolled mode: when the foot fades during reading (.away, still visible), first press on Contents, .way-back, and bar works immediately.
+    if (await page.evaluate(() => AX.state.page?.flow?.type?.turned)) {
+      await page.keyboard.press('p');
+      await page.waitForFunction(() => AX.state.page?.flow?.type?.turned === false);
+    }
     await page.keyboard.press('ArrowDown');
     await page.waitForSelector('.reading-host.away');
     await tapCenter(page, page.locator('.read-foot button', { hasText: 'Contents' }));

@@ -81,7 +81,7 @@ export function makePress(o) {
   kinds.addEventListener('keydown', (e) => { const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); const i = (forms.indexOf(form()) + d + forms.length) % forms.length; become(forms[i].id); kinds.children[i].focus(); });
   let signing = null; // true once the name is kept; Save waits for it, and does not go on without it
   function signed() { const name = by.value.trim(); if (signing) return signing.then((kept) => kept && signed()); /* you may have written on meanwhile */ if (name === (ms.byline || '')) return Promise.resolve(true); signing = (async () => { try { await o.sign(name); ms.byline = name; if (!dead) load(); return true; } catch (e) { say.textContent = 'The name could not be kept. ' + e.message; return false; } finally { signing = null; } })(); return signing; }
-  by.addEventListener('blur', signed); by.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); signed(); } else if (e.key === 'Escape') { e.preventDefault(); const was = ms.byline || ''; if (by.value === was) hold.focus({ preventScroll: true }); else by.value = was; } });
+  by.addEventListener('blur', signed); by.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); signed(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); const was = ms.byline || ''; if (by.value === was) hold.focus({ preventScroll: true }); else by.value = was; } });
 
   // ---- the pages ----
   // Where you are, as a chapter and how far into it, so that another size or face opens at the same words.
@@ -186,7 +186,9 @@ export function makePress(o) {
     if (e.target.closest('input')) {
       if (e.key === 'Escape' && e.target === by) {
         const was = ms.byline || '';
-        if (by.value !== was) { by.value = was; return true; }
+        if (by.value !== was) by.value = was;
+        else hold.focus({ preventScroll: true });
+        return true;
       }
       return false;
     }
@@ -238,5 +240,5 @@ export function makePress(o) {
   const known = Promise.resolve(o.table).then((t) => { o.table = t; if (!t || dead) return; const f = tableForm(Object.values(t.data.cells).some((c) => c.entries.some((e) => e.status === 'proposed'))); forms = [...FORMATS, f]; kinds.append(kindOf(f)); if (o.first === 'table') kept.format = 'table'; }, () => { o.table = null; });
   Promise.resolve(o.cites).then((c) => { if (!c || dead) return; cites = { ...c, first: c.style }; held = c.gone ? null : c.style; draw(); }, () => { /* the pages are drawn all the same */ });
   if (o.first === 'table' || kept.format === 'table') known.then(() => { if (!dead) { draw(); load(); } }); else { draw(); load(); known.then(() => { if (!dead) draw(); }); }
-  return { root, key, focus: () => save, again: load, redraw() { draw(); if (info) { ruler(); tell(); } }, get info() { return info; }, get at() { return at; }, destroy() { leave(); unwatch?.(); dead = true; sized.disconnect(); making?.abort(); root.remove(); } };
+  return { root, key, focus: () => save, skip: () => kinds.querySelector('[aria-checked="true"]'), again: load, redraw() { draw(); if (info) { ruler(); tell(); } }, get info() { return info; }, get at() { return at; }, destroy() { leave(); unwatch?.(); dead = true; sized.disconnect(); making?.abort(); root.remove(); } };
 }

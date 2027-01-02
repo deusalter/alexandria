@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { waitForCondition, waitInPage } from './ui-harness.mjs';
 import path from 'node:path';
-import { openReader, equal, ok, keepsNothing } from './helpers/reader.mjs';
+import { openReader, equal, ok, keepsNothing, ensurePages } from './helpers/reader.mjs';
 import { createPageModel, makeBookPages } from '../ui/reader/book-pages.js';
 
 // ---- 1. Pure 80-chapter model invariants (monotonicity, zero visible jump, backward border, N of N, cache) ----
@@ -172,7 +172,7 @@ await t.restart();
 
 await check('80-chapter book: whole-book foot & folios in facing, scrolled, full screen, narrow; borders, last page N of N, type/window change, idle cache', async () => {
   // Start on chapter 43 (index 42, 42 % 7 === 0 -> 22 long paragraphs) so facing pages have full 2-page spreads.
-  const p = await t.page('#reader/t-eighty-43', { w: 1920, h: 1080, query: '?theme=proof&light=night', init: keepsNothing });
+  const p = await t.page('#reader/t-eighty-43', { w: 1920, h: 1080, query: '?theme=proof&light=night', init: keepsNothing, scroll: true });
   await p.evaluate(() => {
     window.__longTasks = [];
     if (typeof PerformanceObserver === 'function') {
@@ -307,7 +307,7 @@ await check('80-chapter book: whole-book foot & folios in facing, scrolled, full
 });
 
 await check('Moby-Dick Chapter 42 exact count after all chapters are counted: thousands comma, no tilde, Pages and Scrolled match', async () => {
-  const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, query: '?theme=proof&light=night' });
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, query: '?theme=proof&light=night', scroll: true });
   await p.waitForFunction(() => AX.state.page.bookPages?.complete, null, { timeout: 15000 });
   await p.reload();
   await p.waitForSelector('.book .blk');
@@ -343,7 +343,7 @@ await check('Moby-Dick Chapter 42 exact count after all chapters are counted: th
 });
 
 await check('Contents, Go to page (G), Search, Bookmarks, Marks, and Key list all use the same whole-book page numbers', async () => {
-  const p = await t.page('#reader/t-eighty-10', { w: 1920, h: 1080, query: '?theme=mordant&light=day', init: keepsNothing });
+  const p = await t.page('#reader/t-eighty-10', { w: 1920, h: 1080, query: '?theme=mordant&light=day', init: keepsNothing, scroll: true });
   await p.waitForFunction(() => /^[\d,]+ of ~?[\d,]+$/.test(document.querySelector('.read-n')?.textContent || ''));
 
   // Key list includes G for Go to page.
@@ -446,7 +446,7 @@ await check('Contents, Go to page (G), Search, Bookmarks, Marks, and Key list al
 });
 
 await check('Long >420-block chapter keeps estimate uncertain in Scrolled, then matches exact count after Pages measures it', async () => {
-  const p = await t.page('#reader/t-yes-1', { w: 1920, h: 1080, query: '?theme=proof&light=night', init: keepsNothing });
+  const p = await t.page('#reader/t-yes-1', { w: 1920, h: 1080, query: '?theme=proof&light=night', init: keepsNothing, scroll: true });
   await p.waitForSelector('.book.scrolled');
   await p.waitForFunction(() => /^[\d,]+ of ~?[\d,]+$/.test(document.querySelector('.read-n')?.textContent || ''));
   const scEst = await p.evaluate(() => ({
@@ -661,10 +661,29 @@ await check('doubled TOC entry opened in chapter 5 agrees across Reader foot, Co
   // from a detached 0x0 scroller — neither in memory nor across a restart on a new port.
   await q.evaluate(() => { location.hash = '#reader/t-moby-dick-42'; });
   await q.waitForFunction(() => AX.state.page?.id === 't-moby-dick-42');
-  await q.click('.read-foot button:text-is("Pages")');
-  await q.waitForSelector('.book.turned.spread');
+  await ensurePages(q, true, { spread: true });
   await q.waitForFunction(() => AX.state.page.bookPages?.complete && AX.state.page.bookPages?.certain, null, { timeout: 25000 });
-  const facingTotal = await q.evaluate(() => AX.state.page.bookPages.total);
+  // Switching to Facing Pages in the middle of the book uses the shared counter for every chapter (including the opening
+  // chapter), so the page number in the foot, the spread folios, and Contents all agree right away.
+  const afterSwitch = await q.evaluate(() => {
+    const bp = AX.state.page.bookPages, fl = AX.state.page.flow;
+    const pos = bp.position(fl.active);
+    const counted0 = bp.countedPages('t-moby-dick-pre-1');
+    const foot = document.querySelector('.read-n')?.textContent?.trim() || '';
+    const hasApprox = Boolean(document.querySelector('.read-n .read-approx'));
+    const folios = [...document.querySelectorAll('.leaf-folio .folio-num')].map(e => e.textContent.trim()).filter(Boolean);
+    const chLabel = bp.chapterLabel('t-moby-dick-42');
+    return { page: pos.page, total: pos.total, counted0, foot, hasApprox, folios, chLabel };
+  });
+  ok(afterSwitch.counted0 >= 1, `opening chapter counted (${afterSwitch.counted0})`);
+  equal(afterSwitch.hasApprox, false, `foot has no ~ after switching to Facing Pages (${afterSwitch.foot})`);
+  equal(afterSwitch.foot, `${afterSwitch.page.toLocaleString('en-US')} of ${afterSwitch.total.toLocaleString('en-US')}`,
+    `foot matches exact position right after switch (${JSON.stringify(afterSwitch)})`);
+  ok(afterSwitch.folios.includes(afterSwitch.page.toLocaleString('en-US')),
+    `spread folios show the same page number (${JSON.stringify(afterSwitch)})`);
+  equal(afterSwitch.chLabel, afterSwitch.page.toLocaleString('en-US'),
+    `Contents agrees with the foot right after switch (${JSON.stringify(afterSwitch)})`);
+  const facingTotal = afterSwitch.total;
   const facingStr = facingTotal.toLocaleString('en-US');
   await waitForCondition(() => JSON.parse(fs.readFileSync(file, 'utf8')).some(r =>
     r.id === 'w-moby-dick' && r.exact.every(Boolean) && r.exact.reduce((a, b) => a + b, 0) === facingTotal), 'facing count persisted');
@@ -783,6 +802,152 @@ await check('doubled TOC entry opened in chapter 5 agrees across Reader foot, Co
   const diskReconciled = JSON.parse(fs.readFileSync(file, 'utf8')).find(r => r.id === 'w-moby-dick' && r.key === settledRow.key);
   equal(diskReconciled?.exact?.[ch42Idx], realCh42, `live Facing Pages reconciled cached count (${diskReconciled?.exact?.[ch42Idx]} vs ${realCh42})`);
   await q3.close();
+});
+
+await check('opening chapter count matches live pages across themes in single-page and facing layouts', async () => {
+  const cases = [
+    ['mordant', 'day', 1920, 1080, true],
+    ['mordant', 'day', 960, 800, false],
+    ['proof', 'night', 1920, 1080, true],
+    ['proof', 'night', 960, 800, false],
+    ['legenda', 'day', 1920, 1080, true],
+    ['legenda', 'day', 960, 800, false],
+    ['habitus', 'day', 1920, 1080, true],
+    ['habitus', 'day', 960, 800, false],
+  ];
+  for (const [theme, light, w, h, wantSpread] of cases) {
+    const label = `${theme}/${light} ${w}x${h} (${wantSpread ? 'facing' : 'single'})`;
+    const p = await t.page('#reader/t-moby-dick-5', { w, h, query: `?theme=${theme}&light=${light}&fresh=1` });
+    await ensurePages(p, true, { spread: wantSpread });
+    await p.waitForFunction(() => {
+      const fl = AX.state.page?.flow, bp = AX.state.page?.bookPages;
+      return Boolean(fl?.order?.length >= 3 && bp?.countedPages?.(fl.order[0]) != null && bp?.countedPages?.(fl.order[1]) != null);
+    }, null, { timeout: 25000 });
+    const before = await p.evaluate(() => {
+      const fl = AX.state.page.flow, bp = AX.state.page.bookPages;
+      const [id0, id1, id2] = fl.order;
+      return {
+        spread: Boolean(fl.geo?.spread),
+        id0, id1, id2,
+        counted0: bp.countedPages(id0),
+        counted1: bp.countedPages(id1),
+      };
+    });
+    equal(before.spread, wantSpread, `${label}: layout spread mode`);
+    ok(before.counted0 >= 1, `${label}: opening chapter counted (${before.counted0})`);
+
+    // In facing pages, jumping from mid-book to order[2] must already know its side from the counted chapters before it.
+    if (wantSpread) {
+      await p.evaluate((id) => { location.hash = `#reader/${id}`; }, before.id2);
+      await p.waitForFunction((id) => AX.state.page?.id === id && !AX.state.page.flow.leafBusy, before.id2, { timeout: 15000 });
+      const lead = await p.evaluate(() => AX.state.page.flow.leadOf(AX.state.page.flow.active));
+      equal(lead, (before.counted0 + before.counted1) & 1,
+        `${label}: ${before.id2} side matches counted chapters before it (${JSON.stringify({ ...before, lead })})`);
+    }
+
+    // Open the opening chapter itself and verify the live wordPages equals the background counter's exact count.
+    await p.evaluate((id) => { location.hash = `#reader/${id}`; }, before.id0);
+    await p.waitForFunction((id) => AX.state.page?.id === id && AX.state.page.flow.active?.wordPages >= 1 && !AX.state.page.flow.leafBusy, before.id0, { timeout: 15000 });
+    const live0 = await p.evaluate(() => AX.state.page.flow.active.wordPages);
+    equal(live0, before.counted0, `${label}: opening chapter live pages (${live0}) must equal counted pages (${before.counted0})`);
+    await p.close();
+  }
+});
+
+await check('turning forward over two chapter ends, back over one, and switching Pages -> Scroll -> Pages keeps book order and reading place', async () => {
+  const layouts = [
+    ['facing pages (1440x900)', 1440, 900, true],
+    ['single page (960x800)', 960, 800, false],
+  ];
+  for (const [label, w, h, wantSpread] of layouts) {
+    const p = await t.page('#reader/t-eighty-5', { w, h, query: '?theme=proof&light=night&fresh=1' });
+    await ensurePages(p, true, { spread: wantSpread });
+    equal(await p.evaluate(() => Boolean(AX.state.page.flow.geo?.spread)), wantSpread, `${label}: spread mode`);
+
+    const stepTurn = async (key) => {
+      await p.keyboard.press(key);
+      await p.waitForFunction(() => !AX.state.page?.flow?.leafBusy, null, { timeout: 5000 });
+      await p.waitForTimeout(40);
+      return p.evaluate(() => ({ id: AX.state.page?.id || '', sheet: AX.state.page?.flow?.sheetIndex ?? 0 }));
+    };
+
+    // Turn forward across two chapter boundaries: ch 5 -> ch 6 -> ch 7.
+    let sawSix = false, cur = { id: 't-eighty-5', sheet: 0 };
+    for (let i = 0; i < 30 && cur.id !== 't-eighty-7'; i++) {
+      cur = await stepTurn('ArrowRight');
+      if (cur.id === 't-eighty-6') sawSix = true;
+    }
+    ok(sawSix && cur.id === 't-eighty-7', `${label}: turned forward over two chapter ends (sawSix=${sawSix}, cur=${JSON.stringify(cur)})`);
+
+    // Turn back across one chapter boundary: ch 7 -> ch 6.
+    for (let i = 0; i < 20 && cur.id !== 't-eighty-6'; i++) {
+      cur = await stepTurn('ArrowLeft');
+    }
+    equal(cur.id, 't-eighty-6', `${label}: turned back into ch 6 (${JSON.stringify(cur)})`);
+    // Wait briefly so facing.js near() can mount both ch 5 and ch 7 partners in facing mode before switching to Scroll.
+    await p.waitForTimeout(550);
+
+    const beforeScroll = await p.evaluate(() => {
+      const pl = AX.state.page.flow.place();
+      return { id: AX.state.page.id, block: pl?.block || null, at: pl?.at || 0 };
+    });
+    equal(beforeScroll.id, 't-eighty-6', `${label}: captured reading place before Scroll (${JSON.stringify(beforeScroll)})`);
+
+    // Press P to switch to Scroll and wait for neighbours to mount in book order.
+    await p.keyboard.press('p');
+    await p.waitForSelector('.book.scrolled .blk');
+    await p.waitForFunction(() => {
+      const ids = [...document.querySelectorAll('.page-run > .book[data-text]')].map((el) => el.dataset.text);
+      return ids.includes('t-eighty-5') && ids.includes('t-eighty-6') && ids.includes('t-eighty-7');
+    }, null, { timeout: 10000 });
+    await p.waitForTimeout(150);
+
+    const inScroll = await p.evaluate((wantBlock) => {
+      const order = AX.state.page.flow.order;
+      const books = [...document.querySelectorAll('.page-run > .book[data-text]')];
+      const ids = books.map((el) => el.dataset.text);
+      const indices = ids.map((id) => order.indexOf(id));
+      const tops = books.map((el) => Math.round(el.getBoundingClientRect().top));
+      const pl = AX.state.page.flow.place();
+      const sc = document.querySelector('.page-run').getBoundingClientRect();
+      const targetEl = wantBlock
+        ? document.querySelector(`.book[data-text="t-eighty-6"] [data-block="${wantBlock}"]`)
+        : document.querySelector('.book[data-text="t-eighty-6"] .text-title, .book[data-text="t-eighty-6"] .blk');
+      const tr = targetEl ? targetEl.getBoundingClientRect() : null;
+      const targetVisible = Boolean(tr && tr.bottom > sc.top - 4 && tr.top < sc.bottom + 4);
+      return { ids, indices, tops, activeId: AX.state.page.id, block: pl?.block || null, targetVisible };
+    }, beforeScroll.block);
+
+    ok(inScroll.indices.every((idx, i) => i === 0 || idx > inScroll.indices[i - 1]),
+      `${label}: Scroll chapters must stand in strict book order (${JSON.stringify(inScroll)})`);
+    ok(inScroll.tops.every((top, i) => i === 0 || top > inScroll.tops[i - 1]),
+      `${label}: Scroll chapter vertical positions must increase in book order (${JSON.stringify(inScroll)})`);
+    const slice = inScroll.ids.filter((id) => ['t-eighty-5', 't-eighty-6', 't-eighty-7'].includes(id));
+    equal(slice, ['t-eighty-5', 't-eighty-6', 't-eighty-7'],
+      `${label}: chapters 5, 6, 7 must stand in order 5, 6, 7 in Scroll (${JSON.stringify(inScroll.ids)})`);
+    equal(inScroll.activeId, 't-eighty-6', `${label}: active chapter stays ch 6 in Scroll`);
+    ok(inScroll.targetVisible && (beforeScroll.block == null ? inScroll.block === null : true),
+      `${label}: reading place stays visible in Scroll (${JSON.stringify({ beforeScroll, inScroll })})`);
+
+    // Press P to switch back to Pages and verify active chapter and place stay intact.
+    await p.keyboard.press('p');
+    await p.waitForSelector('.book.turned .blk');
+    await p.waitForFunction(() => !AX.state.page?.flow?.leafBusy, null, { timeout: 5000 });
+    const backInPages = await p.evaluate((wantBlock) => {
+      const pl = AX.state.page.flow.place();
+      const P = AX.state.page.flow.active;
+      const el = wantBlock ? P?.blocks?.get(wantBlock)?.el : P?.col?.querySelector('.text-title, .blk');
+      const col = P?.col?.getBoundingClientRect();
+      const rects = el ? [...el.getClientRects()] : [];
+      const inView = Boolean(col && rects.some((r) => r.right > col.left + 1 && r.left < col.right - 1));
+      return { id: AX.state.page.id, block: pl?.block || null, inView };
+    }, beforeScroll.block);
+    equal(backInPages.id, 't-eighty-6', `${label}: switching back to Pages stays on ch 6`);
+    ok(backInPages.inView && backInPages.block === beforeScroll.block,
+      `${label}: switching back to Pages keeps the same reading place (${JSON.stringify({ beforeScroll, backInPages })})`);
+
+    await p.close();
+  }
 });
 
 await t.finish();

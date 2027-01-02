@@ -172,7 +172,12 @@ export async function importBuffer(archiveDir, buffer, filename = 'book.epub', o
 
   const fmt = detectImportFormat(filename, buf);
   if (isHighlightFormat(fmt)) {
-    return importHighlightsBuffer(archiveDir, buf, path.basename(String(filename || 'highlights')), options);
+    const rawName = String(filename || 'highlights');
+    const hlOpts =
+      !options.filenameHint && /[\\/]/.test(rawName)
+        ? { ...options, filenameHint: rawName }
+        : options;
+    return importHighlightsBuffer(archiveDir, buf, path.basename(rawName), hlOpts);
   }
   let importer = fmt ? FORMAT_IMPORTERS[fmt] : null;
   if (!importer && fmt === 'pdf') {

@@ -104,7 +104,6 @@ function widthMapFor(letters) {
 }
 
 export function makeLines() {
-  let known = new Map(), face = '';
   /** As the book has it, and as the browser would set it. */
   function free(els) {
     for (const el of els) {
@@ -119,9 +118,13 @@ export function makeLines() {
     for (const { node, len } of list) { const from = i; for (let n = 0; i < had.length && (n < len || had[i] === SHY); i++) if (had[i] !== SHY) n++; if (node.data !== had.slice(from, i)) node.data = had.slice(from, i); }
   }
 
-  /** Sets paragraphs of a column. letters: says when the face, its size or anything else that makes a word wider is another. */
-  function* steps(col, els, letters) {
-    free(els); if (letters !== face) { face = letters; known = widthMapFor(letters); }
+  /** Sets paragraphs of a column. letters: says when the face, its size or anything else that makes a word wider is another.
+      opts.widths: optional private Map owned by one measuring job so concurrent jobs and live pages never share a width table. */
+  function* steps(col, els, letters, opts = null) {
+    free(els);
+    const known = opts?.widths || widthMapFor(letters);
+    const isIdleMeasure = Boolean(col.closest?.('.idle-measure'));
+    const SLICE = isIdleMeasure ? 7 : 12, LEAD_SLICE = isIdleMeasure ? 7 : 10;
     let finished = false;
     try {
       const want = new Map();
@@ -135,27 +138,71 @@ export function makeLines() {
       const needRedo = [];
       let all = new Array(els.length), since = performance.now();
       for (let idx = 0; idx < els.length; idx++) {
-        if (performance.now() - since > 12) { yield; since = performance.now(); }
+        if (performance.now() - since > SLICE) { yield; since = performance.now(); }
         missed = false;
         all[idx] = placesIn(els[idx], ask);
         if (missed) needRedo.push(idx);
       }
       if (want.size) {                                       // what is not known yet is measured in one go
+        const useShadow = Boolean(col.closest?.('.long-scroll') && document.body);
         const boxes = [], TALL = 80, CHUNK = 350;            // every piece a line of its own: chunked so cold chapters never stall
         for (const [key, { chain: [el, ...chain], all }] of want) {
           const list = [...all];
+          const chainStyles = useShadow && chain.length ? chain.map((e) => {
+            const ec = getComputedStyle(e);
+            return `white-space:pre;font-family:${ec.fontFamily};font-size:${ec.fontSize};font-weight:${ec.fontWeight};font-style:${ec.fontStyle};font-variant-caps:${ec.fontVariantCaps};letter-spacing:${ec.letterSpacing}`;
+          }) : null;
           for (let off = 0; off < list.length; off += CHUNK) {
             const slice = list.length > CHUNK ? list.slice(off, off + CHUNK) : list;
             const box = el.cloneNode(false); box.classList.remove('first', 'drop'); box.removeAttribute('data-block'); box.setAttribute('data-x', ''); box.style.cssText = `position:absolute;visibility:hidden;contain:layout style size;left:0;top:0;width:9999px;height:1px;margin:0;padding:0;white-space:pre;text-indent:0;text-align:start;line-height:${TALL}px`;
-            let at = box; for (const e of chain) { const c = e.cloneNode(false); c.style.whiteSpace = 'pre'; at.append(c); at = c; } const text = document.createTextNode(slice.join('\n')); at.append(text); boxes.push([key, box, text, slice]);
+            let at = box; for (let ci = 0; ci < chain.length; ci++) { const c = chain[ci].cloneNode(false); if (chainStyles) c.style.cssText = chainStyles[ci]; else c.style.whiteSpace = 'pre'; at.append(c); at = c; } const text = document.createTextNode(slice.join('\n')); at.append(text); boxes.push([key, box, text, slice]);
           }
         }
         yield;
-        col.append(...boxes.map((b) => b[1]));
+        // On banded content-visibility:auto scrolled chapters, measure inside a ShadowRoot on document.body
+        // so measuring boxes never mutate the light DOM or trigger document-level :has() invalidations.
+        let target = col;
+        if (useShadow) {
+          let measureHost = document.body._lineMeasureHost;
+          if (!measureHost || !measureHost.isConnected) {
+            measureHost = document.createElement('div');
+            measureHost.className = 'line-measure';
+            measureHost.setAttribute('data-x', '');
+            measureHost.setAttribute('aria-hidden', 'true');
+            const sr = measureHost.attachShadow({ mode: 'open' });
+            const inner = document.createElement('div');
+            inner.style.cssText = 'position:relative;width:9999px;height:1px;';
+            sr.append(inner);
+            measureHost._inner = inner;
+            document.body.append(measureHost);
+            document.body._lineMeasureHost = measureHost;
+          }
+          if (measureHost._letters !== letters || measureHost._col !== col) {
+            const cs = getComputedStyle(col);
+            const st = measureHost._inner.style;
+            st.fontFamily = cs.fontFamily;
+            st.fontSize = cs.fontSize;
+            st.fontWeight = cs.fontWeight;
+            st.fontStyle = cs.fontStyle;
+            st.fontOpticalSizing = cs.fontOpticalSizing;
+            st.fontVariantNumeric = cs.fontVariantNumeric;
+            st.fontFeatureSettings = cs.fontFeatureSettings;
+            st.fontKerning = cs.fontKerning;
+            st.fontVariantLigatures = cs.fontVariantLigatures;
+            st.textRendering = cs.textRendering;
+            st.letterSpacing = cs.letterSpacing;
+            st.wordSpacing = cs.wordSpacing;
+            st.direction = cs.direction;
+            measureHost._letters = letters;
+            measureHost._col = col;
+          }
+          target = measureHost._inner;
+        }
+        target.append(...boxes.map((b) => b[1]));
         try {
           since = performance.now();
           for (const [key, box, text, list] of boxes) {
-            if (performance.now() - since > 10) { yield; since = performance.now(); }
+            if (performance.now() - since > LEAD_SLICE) { yield; since = performance.now(); }
             let m = known.get(key); if (!m) known.set(key, m = new Map()); const top = box.getBoundingClientRect().top, r = document.createRange(), wide = new Float64Array(list.length); r.selectNodeContents(text);
             for (const x of r.getClientRects()) wide[Math.floor((x.top + x.height / 2 - top) / TALL)] += x.width; list.forEach((t, k) => m.set(t, wide[k]));
           }
@@ -165,7 +212,7 @@ export function makeLines() {
         cacheKey = ''; cacheMap = null;
         since = performance.now();
         for (const idx of needRedo) {
-          if (performance.now() - since > 12) { yield; since = performance.now(); }
+          if (performance.now() - since > SLICE) { yield; since = performance.now(); }
           all[idx] = placesIn(els[idx], ask);
         }
       }
@@ -173,7 +220,7 @@ export function makeLines() {
       const jobs = [];
       since = performance.now();
       for (let i = 0; i < els.length; i++) {
-        if (performance.now() - since > 12) { yield; since = performance.now(); }
+        if (performance.now() - since > SLICE) { yield; since = performance.now(); }
         if (!all[i]) continue;
         const el = els[i], c = getComputedStyle(el);
         const em = parseFloat(c.fontSize), W = el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight);
@@ -203,13 +250,13 @@ export function makeLines() {
           return Boolean(a && b && Math.abs(b.top - a.top) < a.height / 2);
         };
         const multiCol = Boolean(col.parentElement?.parentElement?.classList.contains('turned') && col.style.columnWidth !== 'auto');
-        const done = [], odd = [], BATCH = multiCol ? Math.max(jobs.length, 1) : 24;
+        const done = [], odd = [], BATCH = (multiCol || isIdleMeasure) ? Math.max(jobs.length, 1) : 24;
         for (let off = 0; off < jobs.length; off += BATCH) {
           const chunk = jobs.length > BATCH ? jobs.slice(off, off + BATCH) : jobs;
           const batchDone = [];
           let since = performance.now();
           for (const job of chunk) {
-            if (performance.now() - since > 10) { yield; since = performance.now(); }
+            if (performance.now() - since > LEAD_SLICE) { yield; since = performance.now(); }
             const { el, P, em, W, less } = job, dear = []; for (const [n, cost] of el._turns || []) dear[n] = cost; while (less.length < dear.length) less.push(0);
             const drop = el.classList.contains('drop');
             const ends = choose(P, W, less, em, dear, hair + (drop ? 1.5 : 0), drop), take = []; if (!ends) continue; let a = 0, n = 0, last = 0;
@@ -226,7 +273,7 @@ export function makeLines() {
           yield;
           since = performance.now();
           for (const job of batchDone) {
-            if (performance.now() - since > 10) { yield; since = performance.now(); }
+            if (performance.now() - since > LEAD_SLICE) { yield; since = performance.now(); }
             if (!job.el.isConnected || !job.el._ends || job.el._ends.some(([n, at, skip]) => !job.el.contains(n) || at < 0 || at + skip > n.length)) { free([job.el]); job.el._late = true; continue; }
             if (job.el._ends.some(([n, at, skip]) => sameLine(job.el, n, at, skip))) odd.push(job);
           }
@@ -265,6 +312,6 @@ export function makeLines() {
       if (!finished) free(els);
     }
   }
-  function set(...args) { for (const _ of steps(...args)) { /* called on an open page */ } }
+  function set(col, els, letters, opts = null) { for (const _ of steps(col, els, letters, opts)) { /* called on an open page */ } }
   return { steps, set, free };
 }

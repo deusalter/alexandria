@@ -10,7 +10,7 @@ import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { toast } from '../pieces.js';
 import { agentGloss, answersFor, drawFurniture, drawOpeningAt } from '../page.js';
-import { behind, go, studioTarget } from '../router.js';
+import { behind, go, guardAutoScroll, isAutoPicked, studioTarget } from '../router.js';
 import { revealRail } from '../rail.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
@@ -18,8 +18,10 @@ import { coming, slot } from '../themes.js';
 import { store } from '../store.js';
 import { drawn } from '../live.js';
 import { askServer } from '../stream.js';
-import { hasUnsavedPlans, mountFolderHome } from '../../studio/home.js';
-import { mountTable } from '../../studio/table.js';
+import { hasUnsavedPlans, mountFolderHome, settleUnsavedPlans } from '../../studio/home.js';
+import { mountFront } from '../../studio/front.js';
+import { mountLetters } from '../../studio/letter-page.js';
+import { lettersNear } from '../../studio/letters-near.js';
 import { mountProjects } from '../../studio/projects.js';
 import { awaited, nn } from '../../studio/basics.js';
 import '../project-rules.js';
@@ -110,6 +112,7 @@ on('elsewhere', ({ changes, own }) => {
   if (id && changes && now?.studio.table && changes.some(c => c.kind === 'manuscript' && c.id !== id)) {
     now.studio.followProjects?.();
   }
+  if (id && (!changes || changes.some(c => c.kind === 'letters' && c.id === id))) { near.load(id); now.studio.letters && now.studio.followLetters(); }
   if (id && (!changes || changes.some(c => c.kind === 'asked' && c.id === id))) {
     deskNow?.asked.load();
     if (now?.studio.table) now.studio.follow?.(own);
@@ -124,10 +127,11 @@ on('elsewhere', ({ changes, own }) => {
 });
 
 // Answers you asked agents for here, each beside the words it was about: { n: the chapter, quote, el }.
-const remarks = id => answersFor(to => {
+const near = lettersNear({ api, go, announce, changed: id => { if (now?.studio.id === id) now.studio.sides?.remarks(); } });
+const remarks = id => [...answersFor(to => {
   const [ms, n] = String(to.textId || to.block || to.ref || '').split(/[:#]/)[0].split('/');
   return ms === id ? { n: Number(n) || 1, quote: to.quote || '' } : null;
-}).map(({ target, ...x }) => ({ ...x, ...target }));
+}).map(({ target, ...x }) => ({ ...x, ...target })), ...(id ? near.of(id) : [])];
 
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const context = shell => ({
@@ -147,17 +151,18 @@ const context = shell => ({
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
   opens: (P, what) => { if (state.route.surface === 'studio') drawOpeningAt(P, what); },
   near: editorMod?.READY,
-  agents: { ids: AGENTS, nameOf: agentName, hear: askServer },
+  agents: { ids: AGENTS, nameOf: agentName, hear: askServer, here: agentsHere },
   agentGloss,
   desk: room => (deskNow = editorMod?.makeDesk({ ...room, answer: answerHere, A, api, go, store, arrived: () => refresh(), toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS, agentsHere, slot, coming, scale: () => scale * textZoom() })),
   ask: () => openAsk({ direct: true }),
   everywhere: words => searchFor(true, false, words),
   letGo: closeAsk,
-  opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); Object.defineProperty(P, 'drawer', { get: () => now?.studio.drawer || null, configurable: true }); emit('studio:drawer', now.studio.drawer || null); },
+  opened(P) { if (!now) return; now.page = P; if (isAutoPicked()) guardAutoScroll(500); P.lay = () => now?.studio.sides?.place(); Object.defineProperty(P, 'drawer', { get: () => now?.studio.drawer || null, configurable: true }); emit('studio:drawer', now.studio.drawer || null); },
+  guardScroll: (ms = 400) => { if (isAutoPicked()) guardAutoScroll(ms); },
   reveal: () => revealRail(),
   /** The blank sheet became a manuscript under your hand. */
   became: studio => { if (now) now.studio = studio; },
-  replace: (address, more) => { if (state.route.surface !== 'studio') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
+  replace: (address, more) => { if (state.route.surface !== 'studio') return; if (isAutoPicked()) guardAutoScroll(500); shell.replace(address, more); if (now) now.arg = state.route.arg; },
   push: (address, more) => { if (state.route.surface !== 'studio') return; shell.push(address, more); if (now) now.arg = state.route.arg; },
   back: () => shell.back(),
   backFromPanel: (homeHash) => { const p = behind(); if (p && p.hash === homeHash) shell.back(); else shell.go(homeHash); },
@@ -176,9 +181,10 @@ const context = shell => ({
 const isProjectsRoute = (route) => String(route.arg || '') === 'projects';
 const isFolderRoute = (route) => String(route.arg || '').startsWith('folder/');
 const isTableRoute = (route) => String(route.arg || '').endsWith('/table');
+const isLettersRoute = (route) => /^[^/]+\/letters(\/|$)/.test(String(route.arg || ''));
 function isHomeRoute(route, manuscripts) {
   const arg = String(route.arg || '');
-  if (arg === 'new' || arg === 'projects' || arg.startsWith('folder/') || arg.endsWith('/table')) return false;
+  if (arg === 'new' || arg === 'projects' || arg.startsWith('folder/') || arg.endsWith('/table') || isLettersRoute(route)) return false;
   if (arg.endsWith('/home')) return true;
   const id = studioTarget()?.ms?.id || '';
   return !arg && manuscripts?.length && !(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
@@ -212,7 +218,7 @@ function dropParked() {
 }
 
 function isDashboardRoute(route) {
-  if (isProjectsRoute(route) || isFolderRoute(route) || isTableRoute(route)) return true;
+  if (isProjectsRoute(route) || isFolderRoute(route) || isTableRoute(route) || isLettersRoute(route)) return true;
   const begun = route.arg ? null : awaited(A.manuscripts, store);
   return !begun && isHomeRoute(route, A.manuscripts);
 }
@@ -261,13 +267,17 @@ function scheduleWarm(it, msId, shell) {
 }
 export function mount(main, route, shell) {
   let settling = null; // until the writing, or the title of a new piece, has the caret
+  // Days and Versions were two pages once: their addresses lead to History.
+  const was = /^([^/]+)\/(?:days|versions)$/.exec(String(route.arg || ''));
+  if (was) { shell.replace('#studio/' + was[1] + '/history'); route = state.route; }
   const wantProjects = isProjectsRoute(route);
   const wantFolder = isFolderRoute(route);
   const wantTable = isTableRoute(route);
+  const wantLetters = isLettersRoute(route);
   // The window was closed before your first words were in the archive: the piece they began opens, and they go into it.
   const begun = route.arg ? null : awaited(A.manuscripts, store);
   if (begun) store.set('last.studio', begun.id + '/' + nn(1));
-  const wantHome = !wantProjects && !wantFolder && !wantTable && !begun && isHomeRoute(route, A.manuscripts);
+  const wantHome = !wantProjects && !wantFolder && !wantTable && !wantLetters && !begun && isHomeRoute(route, A.manuscripts);
   if (wantHome && !route.arg) {
     const msId = homeManuscriptId();
     if (msId) {
@@ -275,7 +285,7 @@ export function mount(main, route, shell) {
       route = state.route;
     }
   }
-  const wantOther = wantHome || wantProjects || wantFolder || wantTable;
+  const wantOther = wantHome || wantProjects || wantFolder || wantTable || wantLetters;
   const wantDash = wantTable || wantHome;
   const wantId = targetMsId(route);
   if (now) { clearTimeout(now.leaving); main.append(now.host); }
@@ -341,13 +351,16 @@ export function mount(main, route, shell) {
       ? mountProjects(it.host, route, baseCtx)
       : wantFolder
         ? mountFolderHome(it.host, route, baseCtx)
+        : wantLetters
+          ? mountLetters(it.host, route, baseCtx)
         : wantDash
-          ? mountTable(it.host, route, baseCtx)
+          ? mountFront(it.host, route, baseCtx)
           : editorMod
             ? editorMod.openStudio(it.host, route, baseCtx)
             : {
                 ready: loadEditor().then((mod) => {
                   if (now !== it) return;
+                  if (isAutoPicked()) guardAutoScroll(600);
                   const live = mod.openStudio(it.host, route, baseCtx);
                   it.studio = live;
                   return live.ready;
@@ -359,6 +372,7 @@ export function mount(main, route, shell) {
     // It takes the keyboard when it is ready, unless you have gone to something else meanwhile, in the bar or at its own foot: what you press is meant for that.
     const gone = (e) => wentElsewhere(e, from, it.host);
     settling = it.studio.ready.then(() => {
+      if (now === it && isAutoPicked()) guardAutoScroll(400);
       if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus();
       if (now === it && wantDash && !parked) scheduleWarm(it, it.studio.id, shell);
     });
@@ -368,6 +382,7 @@ export function mount(main, route, shell) {
   if (!wantOther && route.query.has('name')) settling = Promise.resolve(settling).then(() => it.studio.ready).then(() => { if (now !== it || !it.studio.view) return; shell.replace('#studio/' + it.studio.id); it.studio.name(); });
   return {
     settling,
+    get id() { return it.studio?.id || null; },
     get page() { return it.page; },
     get drawer() { return it.studio.drawer || null; },
     get desk() { return it.studio.view ? it.studio.beside : null; }, // for the leaves an agent laid beside it (mind/desk.js)
@@ -382,11 +397,11 @@ export function mount(main, route, shell) {
       if (it.studio.beginning) { it.studio.follow(A.manuscripts); return; }
       if (it.studio.home || it.studio.projects || it.studio.table) { it.studio.follow(); return; }
       it.studio.book?.reader?.follow?.();
-      const said = it.studio.sides && JSON.stringify(remarks(it.studio.id).map(r => [r.id, r.n, r.quote, r.el.textContent]));
+      const said = it.studio.sides && JSON.stringify(remarks(it.studio.id).map(r => [r.id, r.n, r.quote, r.find ? '' : r.el.textContent]));
       if (said && said !== it.said) { it.said = said; it.studio.sides.remarks(); }
     },
     get arriving() { return it.studio.view ? null : it.studio.ready; },
-    focus: () => it.studio.view?.contentDOM || it.host.querySelector('.sh-chapter[tabindex="0"], .sp-continue-btn, .blank-text, .page.studio-table') || it.host.querySelector('input, a, button'),
+    focus: () => it.studio.view?.contentDOM || it.host.querySelector('.sh-chapter[tabindex="0"], .sp-row, .sp-continue-btn, .blank-text, .page.studio-front, .page.studio-letters, .page.studio-table') || it.host.querySelector('input, a, button'),
     snapshot: () => it.studio?.snapshot?.() || null,
     /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning || it.studio.home || it.studio.projects || it.studio.table) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
@@ -415,6 +430,7 @@ addEventListener('ax:save', async () => {
   const words = lastWords(), root = document.documentElement;
   if (!words.length && !hasUnsavedPlans()) return;
   root.dataset.saved = 'no';
-  const done = await Promise.all(words).catch(() => [false]);
+  const all = hasUnsavedPlans() ? [...words, settleUnsavedPlans()] : words;
+  const done = await Promise.all(all).catch(() => [false]);
   root.dataset.saved = done.includes(false) || hasUnsavedPlans() ? 'error' : 'yes';
 });

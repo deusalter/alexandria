@@ -347,6 +347,7 @@ export class ImportQueue extends EventEmitter {
       const rec = {
         id: r.id,
         filename: r.filename,
+        ...(typeof r.filenameHint === 'string' && r.filenameHint ? { filenameHint: r.filenameHint } : {}),
         state: validStates.has(r.state) ? r.state : 'failed',
         work: r.work || undefined,
         same: typeof r.same === 'string' ? r.same : undefined,
@@ -647,10 +648,13 @@ export class ImportQueue extends EventEmitter {
     return true;
   }
 
-  async enqueueBuffer(buffer, filename, { collections = [], upload } = {}) {
+  async enqueueBuffer(buffer, filename, { collections = [], upload, relPath = null } = {}) {
     await this.ensureLoaded();
     const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
-    const cleanName = path.basename(String(filename || 'book.epub').trim() || 'book.epub');
+    const rawName = String(filename || 'book.epub').trim() || 'book.epub';
+    const cleanName = path.basename(rawName);
+    const rawHint = typeof relPath === 'string' && relPath.trim() ? relPath.trim() : (/[\\/]/.test(rawName) ? rawName : '');
+    const filenameHint = rawHint && !rawHint.includes('\0') ? rawHint.replace(/^[\\/]+/, '').slice(0, 512) : null;
     const id = this._nextId();
 
     await ensureDir(this.stagingDir);
@@ -667,6 +671,7 @@ export class ImportQueue extends EventEmitter {
     const rec = {
       id,
       filename: cleanName,
+      ...(filenameHint ? { filenameHint } : {}),
       state: 'waiting',
       stagedPath,
       sourcePath: null,
@@ -1256,6 +1261,7 @@ export class ImportQueue extends EventEmitter {
         sourceDir: rec.sourceDir || undefined,
         _sourceDir: rec.sourceDir || undefined,
         ...(isHighlights && rec.sourcePath ? { sourcePath: rec.sourcePath } : {}),
+        ...(isHighlights && rec.filenameHint ? { filenameHint: rec.filenameHint } : {}),
         ...(rec.mode === 'replace' && rec.replaceWorkId ? { replaceWorkId: rec.replaceWorkId } : {}),
         ...(rec.mode === 'keep-both' ? { forceNewId: true } : {}),
         ...(rec.mode === 'normal' ? { sourceIsNew: true } : {}), // asked above, and once more before it is written
@@ -1291,7 +1297,16 @@ export class ImportQueue extends EventEmitter {
           preserveExisting: rec.mode === 'replace',
           coverLost: () => this._coverWaits(rec),
         });
-        if (updated) finalWork = updated;
+        if (updated) {
+          finalWork = updated;
+          // Reconcile waiting highlights again now that Calibre's title, author, and calibreKey are on meta.json.
+          try {
+            const { reconcileWaitingHighlights } = await import('./highlights.mjs');
+            await reconcileWaitingHighlights(this.archiveDir, { workId: finalWork.id });
+          } catch {
+            // Never fail a book import because of waiting-highlight reconciliation
+          }
+        }
       }
 
       // A paper that came with a list of sources before is one with its entry there.

@@ -46,6 +46,11 @@ try {
   );
 
   await runner.check('Clicking Ask in a peeking left bar in Scrolled Reader dismisses peek so the composer is visible', async () => {
+    await fetch(`${srv.baseUrl}/api/state`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'type', value: { turned: false } }),
+    });
     await page.goto(`${srv.baseUrl}/ui/index.html?nav=left&theme=mordant&light=day#reader/${textId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book.scrolled .blk', { timeout: 15000 });
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');

@@ -1,11 +1,11 @@
 /* Settings: #settings/<part>. Each part is one entry of PARTS and draws itself into the host it is given. */
 import { backup, sizeOf } from '../../desk/backup.js';
-import { fit, makeDial } from '../../reader/type.js';
+import { fit, makeDial, readingType } from '../../reader/type.js';
 import { goOnAdding } from '../adding.js';
 import { openGuide } from '../guide.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, nameless, openChapter } from '../archive.js';
 import { on } from '../bus.js';
-import { every, keyLabel, run, whileTyping } from '../commands.js';
+import { every, isMac, keyLabel, run, whileTyping } from '../commands.js';
 import { h } from '../dom.js';
 import { chosenFace, family, resolveFace, titleOf, voices } from '../typefaces.js';
 import { faceList } from '../face-list.js';
@@ -13,7 +13,7 @@ import { HELD, PLACE_KEYS } from '../everywhere.js';
 import { dayOf } from '../morning.js';
 import { below, choice, markChoice, roam, toast } from '../pieces.js';
 import { comingBack, getIt } from '../no-agent.js';
-import { fetchAgents, lastKnownAgents, markInstalledSeen, newlyInstalled, setAgentTaken, takenIds, usableAgents } from '../yours.js';
+import { SIGN_IN_CMD, fetchAgents, lastKnownAgents, markInstalledSeen, newlyInstalled, setAgentTaken, takenIds, usableAgents } from '../yours.js';
 import { chosenModel, chosenModelLabel, closeModelPicker, openModelPicker } from '../models.js';
 import { PLACES, go, lastText, parse, redraw, trail } from '../router.js';
 import { navMode, setNavMode } from '../rail.js';
@@ -296,28 +296,41 @@ function look(host) {
     const wordsEl = lecternBody.querySelector('.look-words');
     if (!wordsEl || !lecternBody.isConnected) return;
     wordsEl.style.maxHeight = '';
+    wordsEl.style.fontSize = '';
     wordsEl.style.maskImage = '';
     wordsEl.style.webkitMaskImage = '';
     const avail = lecternBody.clientHeight;
     if (avail < 12) return;
-    const baseTop = wordsEl.getBoundingClientRect().top;
-    const lh = parseFloat(getComputedStyle(wordsEl).lineHeight) || 24;
-    const range = document.createRange();
-    const walk = document.createTreeWalker(wordsEl, NodeFilter.SHOW_TEXT);
-    const bands = [];
-    for (let node; (node = walk.nextNode());) {
-      if (!node.nodeValue || !node.nodeValue.trim()) continue;
-      range.selectNodeContents(node);
-      for (const r of range.getClientRects()) {
-        if (r.width < 0.5 || r.height < 0.5) continue;
-        const top = r.top - baseTop, bottom = r.bottom - baseTop, mid = (top + bottom) / 2;
-        const hit = bands.find(b => Math.abs(mid - (b.top + b.bottom) / 2) < lh * 0.45);
-        if (hit) { hit.top = Math.min(hit.top, top); hit.bottom = Math.max(hit.bottom, bottom); }
-        else bands.push({ top, bottom });
+    const measureBands = () => {
+      const baseTop = wordsEl.getBoundingClientRect().top;
+      const lh = parseFloat(getComputedStyle(wordsEl).lineHeight) || 24;
+      const range = document.createRange();
+      const walk = document.createTreeWalker(wordsEl, NodeFilter.SHOW_TEXT);
+      const out = [];
+      for (let node; (node = walk.nextNode());) {
+        if (!node.nodeValue || !node.nodeValue.trim()) continue;
+        range.selectNodeContents(node);
+        for (const r of range.getClientRects()) {
+          if (r.width < 0.5 || r.height < 0.5) continue;
+          const top = r.top - baseTop, bottom = r.bottom - baseTop, mid = (top + bottom) / 2;
+          const hit = out.find(b => Math.abs(mid - (b.top + b.bottom) / 2) < lh * 0.45);
+          if (hit) { hit.top = Math.min(hit.top, top); hit.bottom = Math.max(hit.bottom, bottom); }
+          else out.push({ top, bottom });
+        }
       }
-    }
+      out.sort((a, b) => a.top - b.top);
+      return out;
+    };
+    let bands = measureBands();
     if (!bands.length) return;
-    bands.sort((a, b) => a.top - b.top);
+    // In a very low window or at large type sizes, scale the sample just enough that at least one line stands whole.
+    if (bands[0].bottom > avail + 0.5) {
+      const curSize = parseFloat(getComputedStyle(wordsEl).fontSize) || 16;
+      const ratio = Math.max(0.5, (avail - 1) / bands[0].bottom);
+      wordsEl.style.fontSize = Math.max(10, Math.floor(curSize * ratio * 10) / 10) + 'px';
+      bands = measureBands();
+      if (!bands.length) return;
+    }
     let lastFit = -1;
     for (let i = 0; i < bands.length; i++) {
       if (bands[i].bottom <= avail + 0.5) lastFit = i;
@@ -332,11 +345,13 @@ function look(host) {
     const nextTop = Math.floor(next.top);
     const cut = Math.max(0, Math.min(avail, nextTop >= safeBottom ? safeBottom + Math.min(2, Math.floor((nextTop - safeBottom) / 2)) : nextTop));
     wordsEl.style.maxHeight = cut + 'px';
-    const fadeStart = Math.max(0, Math.floor(last.top - 1));
-    const fadeEnd = Math.max(fadeStart + 4, cut);
-    const mask = `linear-gradient(to bottom, #000 0px, #000 ${fadeStart}px, rgba(0, 0, 0, 0.14) ${fadeEnd}px)`;
-    wordsEl.style.webkitMaskImage = mask;
-    wordsEl.style.maskImage = mask;
+    if (lastFit >= 1) {
+      const fadeStart = Math.max(0, Math.floor(last.top - 1));
+      const fadeEnd = Math.max(fadeStart + 4, cut);
+      const mask = `linear-gradient(to bottom, #000 0px, #000 ${fadeStart}px, rgba(0, 0, 0, 0.14) ${fadeEnd}px)`;
+      wordsEl.style.webkitMaskImage = mask;
+      wordsEl.style.maskImage = mask;
+    }
   };
   const drawLecternOpening = () => {
     if (!lecternOpens.isConnected || !lecternHead.clientWidth || !lecternTitle.textContent) return;
@@ -502,20 +517,23 @@ function look(host) {
   const graphBand = h('div', { class: 'set-graph-band' }, plate, graphRow);
   const graphBlock = h('div', { class: 'set-graph-block' }, h('span', { class: 'set-name' }, 'Graph'), graphBand);
   const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'System']], '', light => chooseLight(light, turn));
-  const type = fit(store.get('type', {}));
+  const type = readingType(store, A);
   row.style.setProperty('--sample-leading', type.leading);
   const sizeSlot = h('span', { class: 'set-size' });
   const drawSize = () => {
     const focused = sizeSlot.contains(document.activeElement);
-    const cur = fit(store.get('type', {}));
+    const cur = readingType(store, A);
     row.style.setProperty('--sample-size', cur.size);
     sizeSlot.replaceChildren(makeDial({
       name: 'Type size',
       key: 'size',
       labeled: false,
-      get: () => fit(store.get('type', {})),
+      get: () => readingType(store, A),
       change: (patch) => {
-        store.set('type', fit({ ...store.get('type', {}), ...patch }));
+        const prev = store.get('type', {});
+        const next = fit({ ...readingType(store, A), ...patch });
+        if (typeof prev?.turned !== 'boolean') delete next.turned;
+        store.set('type', next);
         drawSize();
         scheduleLectern();
       },
@@ -615,10 +633,17 @@ function look(host) {
     store.set('studio.selectionBar', id === 'on');
     markChoice(bar, id);
   });
-  host.append(slot, row, graphBlock, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Type size', sizeSlot), line('Navigation', nav), line('Bar beside chosen words', bar))));
+  // Two columns of one index: on the left how the page looks, on the right how the app stands round it.
+  const index = (...kids) => h('div', { class: 'set-together set-index' }, kids);
+  const [reading, writing_, names] = choices;
+  host.append(slot, row, graphBlock, lines(index(line('Light', light), line('Read', mode), line('Type size', sizeSlot), reading, writing_), index(names, line('Navigation', nav), line('Bar beside chosen words', bar), line('Opens at', opens))));
   draw();
   const stop = on('theme', draw);
-  const leave = () => { if (lineRaf) cancelAnimationFrame(lineRaf); if (plateRaf) cancelAnimationFrame(plateRaf); if (fitRaf) cancelAnimationFrame(fitRaf); clearOpening(lecternOpens); lecternSized.disconnect(); plateSized.disconnect(); window.removeEventListener('keydown', onStepBack, true); list?.destroy(); stop(); };
+  const stopState = on('state:changed', () => {
+    markChoice(mode, readingType(store, A).turned ? 'turn' : 'scroll');
+    drawSize();
+  });
+  const leave = () => { if (lineRaf) cancelAnimationFrame(lineRaf); if (plateRaf) cancelAnimationFrame(plateRaf); if (fitRaf) cancelAnimationFrame(fitRaf); clearOpening(lecternOpens); lecternSized.disconnect(); plateSized.disconnect(); window.removeEventListener('keydown', onStepBack, true); list?.destroy(); stop(); stopState(); };
   leave.closeOne = () => { if (!list) return false; list.close(); return true; };
   return leave;
 }
@@ -664,7 +689,8 @@ function agents(host) {
       if (a.installed === true) {
         const ver = (String(a.version || '').match(/\d+(\.\d+)+/) || [probed && !probeFailed ? 'Installed' : ''])[0];
         const todayText = onNow && a.today?.label ? a.today.label.replace(/\bquestions?\b/, '$& today') : '';
-        const notes = [todayText, isNew && 'New', a.signedIn === false && 'Not signed in', a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning, probeFailed && 'Could not check'].filter(Boolean).join('. ');
+        const signInNote = a.signedIn === false && (SIGN_IN_CMD[id] ? `Not signed in — run "${SIGN_IN_CMD[id]}" in a terminal to sign in` : 'Not signed in');
+        const notes = [todayText, isNew && 'New', signInNote, a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning, probeFailed && 'Could not check'].filter(Boolean).join('. ');
         said.classList.toggle('has-usage', Boolean(todayText));
         said.textContent = todayText ? (ver ? `${notes} · ${ver}` : notes) : notes ? (ver ? `${ver}. ${notes}` : notes) : ver;
         const label = onNow ? 'Using' : isNew ? 'Add' : 'Use';
@@ -901,7 +927,12 @@ function acceleratorFromEvent(e) {
   const k = e.key;
   if (!k || k === 'Control' || k === 'Shift' || k === 'Alt' || k === 'Meta') return null;
   const mods = [];
-  if (e.metaKey || e.ctrlKey) mods.push('CommandOrControl');
+  if (isMac) {
+    if (e.ctrlKey) mods.push('Control');
+    if (e.metaKey) mods.push('Command');
+  } else if (e.metaKey || e.ctrlKey) {
+    mods.push('CommandOrControl');
+  }
   if (e.altKey) mods.push('Alt');
   if (e.shiftKey) mods.push('Shift');
   if (!mods.length || (mods.length === 1 && mods[0] === 'Shift')) return null;
@@ -1019,7 +1050,7 @@ function shortcuts() {
     chapters.append(g.pick);
     g.heading = h('h3', null, g.name);
     g.rows = g.rows.map(([key, what]) => {
-      const label = keyLabel(key), one = /^.$/u.test(label) && !/^[ -~]$/.test(label);
+      const label = keyLabel(key), one = /^[ -~]$/.test(label);
       const keys = label.split(/ {2,}/).flatMap((k, i) => [i ? h('span', { class: 'sr-only' }, ' ') : null, h('i', null, k.split(/([←→↑↓]+)/).map((s, j) => j % 2 ? h('span', { class: 'set-arrow' }, s) : s))]);
       const row = h('div', null, h('dt', null, what), h('dd', { class: one ? 'one' : null }, keys));
       const aliases = [

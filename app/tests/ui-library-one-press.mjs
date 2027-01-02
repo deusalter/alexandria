@@ -100,6 +100,26 @@ try {
   page.setDefaultTimeout(20000);
   page.on('pageerror', (e) => errors.push(e.message));
 
+  const bringBook = async (id) => {
+    const loc = page.locator(`#book-${id}`);
+    if (await loc.isVisible().catch(() => false)) return loc;
+    const found = await page.evaluate((bookId) => {
+      const shelf = document.querySelector('.shelf');
+      if (!shelf) return false;
+      const rowsInfo = shelf._rows?.();
+      const rows = rowsInfo?.p?.rows || [];
+      const rowIdx = rows.findIndex(r => r.books.some(b => b.id === bookId));
+      if (rowIdx >= 0 && rowsInfo.p.rowH) {
+        shelf.scrollTop = Math.max(0, (rowsInfo.p.over || 0) + rowIdx * rowsInfo.p.rowH);
+        shelf.dispatchEvent(new Event('scroll'));
+        return true;
+      }
+      return false;
+    }, id);
+    if (found) await loc.waitFor({ state: 'visible', timeout: 8000 });
+    return loc;
+  };
+
   await runner.check('first press shows the details flap without leaving Library; second press opens at your place; returning keeps it chosen', async () => {
     // Read partway into Walden so there is a stopped place to resume.
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#reader/t-${WALDEN}-2`, { waitUntil: 'load' });
@@ -129,21 +149,37 @@ try {
     assert.ok((await page.evaluate(() => location.hash)).startsWith('#library'), 'first press stays in Library');
     assert.ok((await page.locator('.lib-flap-title').innerText()).includes('Moby'), 'flap shows Moby-Dick');
 
-    // Switching to Walden updates the flap softly without moving the shelf by a pixel.
+    // Switching to another visible book updates the flap softly without moving the shelf by a pixel.
     const beforeBoxes = await page.evaluate(() => [...document.querySelectorAll('.shelf [role=option]')].slice(0, 6).map(el => {
       const r = el.getBoundingClientRect();
       return [el.id, Math.round(r.left), Math.round(r.top)];
     }));
-    await page.locator(`#book-w-${WALDEN}`).click();
-    await page.waitForFunction(() => /Walden/i.test(document.querySelector('.lib-flap-title')?.textContent || ''));
+    const otherVisible = await page.evaluate((mobyId) => {
+      const shelf = document.querySelector('.shelf'), sr = shelf.getBoundingClientRect();
+      const hit = [...shelf.querySelectorAll('[role=option]')].find(el => {
+        if (el.id === 'book-w-' + mobyId) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 10 && r.height > 10 && r.top >= sr.top + 2 && r.bottom <= sr.bottom - 2;
+      });
+      return hit ? hit.id : null;
+    }, MOBY);
+    assert.ok(otherVisible, 'expected another visible book beside Moby-Dick');
+    await page.mouse.move(10, 10);
+    await page.locator(`#${otherVisible}`).click();
+    await page.waitForFunction((id) => document.querySelector('.shelf [aria-selected=true]')?.id === id, otherVisible);
     const afterBoxes = await page.evaluate(() => [...document.querySelectorAll('.shelf [role=option]')].slice(0, 6).map(el => {
       const r = el.getBoundingClientRect();
       return [el.id, Math.round(r.left), Math.round(r.top)];
     }));
     assert.deepEqual(afterBoxes, beforeBoxes, 'switching books in the flap must not move the shelf');
 
-    // Second press on the same book opens it where you stopped.
-    await page.locator(`#book-w-${WALDEN}`).click();
+    // Bring Walden into view, select it if not already chosen, and verify second press on the same book opens it where you stopped.
+    const waldenLoc = await bringBook(`w-${WALDEN}`);
+    if (otherVisible !== `book-w-${WALDEN}`) {
+      await waldenLoc.click();
+      await page.waitForFunction(() => /Walden/i.test(document.querySelector('.lib-flap-title')?.textContent || ''));
+    }
+    await waldenLoc.click();
     await page.waitForFunction((s) => AX.state.page?.id === s.textId && AX.state.page?.flow?.place()?.block === s.block, stopped);
 
     // Rail Continue stays one press from another place.
@@ -350,7 +386,7 @@ try {
     await page.waitForTimeout(150);
 
     // A regular book without a picture also shows Proof's drawn plate in the details (not a plain board).
-    await page.locator(`#book-${noDescWork.id}`).click();
+    await (await bringBook(noDescWork.id)).click();
     await page.waitForFunction(() => /Plain Soundings/.test(document.querySelector('.lib-flap-title')?.textContent || ''));
     await page.waitForSelector('.lib-flap .p-plate');
     await page.waitForTimeout(200);
@@ -649,13 +685,13 @@ try {
     await p2.close();
   });
 
-  await runner.check('flap links and buttons keep their press once double-press window passes, while < 400 ms still opens the book', async () => {
+  await runner.check('still-hand second press opens the shown book even over a flap link, and moving away ends that so the link works', async () => {
     const p3 = await ctx.newPage();
     await p3.setViewportSize({ width: 1920, height: 1080 });
     p3.on('pageerror', e => errors.push('flap-still: ' + e.message));
     const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
     const hundred = corpus + `;(() => { const A = ALEXANDRIA, one = A.works.find(w => w.id === 'w-${WALDEN}') || A.works[0], get = A.get;
-      const more = Array.from({ length: 95 }, (_, i) => ({ ...one, id: 'h-' + i, title: 'Harbour Soundings Volume ' + i, short: '', author: 'Author ' + (i % 18), authorSort: 'Author ' + (i % 18), year: 1850 + i, progress: 0, status: 'unread', lastOpened: null, timesRead: 0, acquired: '2025-01-01' }));
+      const more = Array.from({ length: 95 }, (_, i) => ({ ...one, id: 'h-' + i, title: 'Harbour Soundings Volume ' + i, short: '', author: 'Author ' + (i % 18), authorSort: 'Author ' + (i % 18), year: 1850 + i, progress: i < 8 ? 0.25 : 0, status: i < 8 ? 'reading' : 'unread', lastOpened: i < 8 ? '2026-01-01T00:00:00Z' : null, timesRead: 0, acquired: '2025-01-01' }));
       A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id); })();`;
     await p3.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: hundred }));
 
@@ -672,10 +708,8 @@ try {
     await p3.waitForSelector('.page.library .shelf [role=option]');
     await p3.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     const spot = await p3.evaluate((tb) => {
-      const xs = [tb.x + tb.width * 0.25, tb.x + tb.width * 0.5, tb.x + tb.width * 0.75];
-      const ys = [tb.y + tb.height * 0.4, tb.y + tb.height * 0.6];
-      for (const x of xs) {
-        for (const y of ys) {
+      for (let x = tb.x + 6; x <= tb.x + tb.width - 6; x += 14) {
+        for (const y of [tb.y + 8, tb.y + tb.height * 0.5, tb.y + tb.height - 8]) {
           const opt = document.elementFromPoint(x, y)?.closest?.('.shelf [role=option]');
           if (opt && !opt.id.startsWith('book-ms-')) return { id: opt.id.slice(5), x, y };
         }
@@ -684,22 +718,39 @@ try {
     }, titleBox);
     assert.ok(spot?.id, `expected a right-hand book behind the flap title area (${JSON.stringify(titleBox)})`);
 
-    // 1. Wait 3 seconds with still pointer over the flap's title link -> About page opens.
+    // 1. Wait 1.2s with still pointer (even over where the flap's title link slid in) -> still opens the shown book.
+    await p3.mouse.move(spot.x, spot.y);
     await p3.mouse.click(spot.x, spot.y);
     await p3.waitForSelector('.lib-flap:not([hidden]) .lib-flap-name');
-    const underAfterOpen = await p3.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest?.('.lib-flap-name')), spot);
-    assert.equal(underAfterOpen, true, 'flap title link must stand under the still pointer after press 1');
-    await p3.waitForTimeout(3000);
+    await p3.waitForTimeout(1200);
+    await p3.mouse.click(spot.x + 3, spot.y - 2);
+    try {
+      await p3.waitForFunction(() => location.hash.startsWith('#reader/'), null, { timeout: 8000 });
+    } catch (err) {
+      throw new Error(`1.2s still press expected #reader/, got ${await p3.evaluate(() => location.hash)}: ${err.message}`);
+    }
+
+    // 2. Moving the pointer away ends the still-press hold, so returning onto the flap title link opens About.
+    await p3.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night&s=2#library`, { waitUntil: 'load' });
+    await p3.waitForSelector('.page.library .shelf [role=option]');
+    await p3.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await p3.mouse.move(spot.x, spot.y);
+    await p3.mouse.click(spot.x, spot.y);
+    await p3.waitForSelector('.lib-flap:not([hidden]) .lib-flap-name');
+    await p3.mouse.move(spot.x - 40, spot.y);
+    await p3.mouse.move(spot.x, spot.y);
+    const underAfterMove = await p3.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest?.('.lib-flap-name')), spot);
+    assert.equal(underAfterMove, true, 'after moving away, flap title link must be directly under the pointer');
     await p3.mouse.click(spot.x, spot.y);
     try {
       await p3.waitForFunction((id) => location.hash === `#library/${id}/details`, spot.id, { timeout: 8000 });
     } catch (err) {
-      throw new Error(`3s press expected #library/${spot.id}/details, got ${await p3.evaluate(() => location.hash)}: ${err.message}`);
+      throw new Error(`click after move expected #library/${spot.id}/details, got ${await p3.evaluate(() => location.hash)}: ${err.message}`);
     }
     await p3.waitForSelector('.page.book-sheet');
 
-    // 2. Press within 400 ms at the exact same spot -> the book opens in Reader.
-    await p3.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night&s=2#library`, { waitUntil: 'load' });
+    // 3. Quick press within 150 ms at the exact same spot -> the book opens in Reader.
+    await p3.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night&s=3#library`, { waitUntil: 'load' });
     await p3.waitForSelector('.page.library .shelf [role=option]');
     await p3.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     await p3.mouse.click(spot.x, spot.y);
@@ -872,6 +923,32 @@ try {
       assert.equal(box.titleOk, true, `${w}×${h}: flap title must fit cleanly: ${JSON.stringify(box)}`);
       await c.close();
     }
+  });
+
+  await runner.check('activating Still reading by keyboard moves focus to the Continue button that takes its place', async () => {
+    const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(c, srv);
+    const p = await c.newPage();
+    p.on('pageerror', e => errors.push('still-reading: ' + e.message));
+    await p.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#library`, { waitUntil: 'load' });
+    await p.waitForSelector('.page.library .shelf [role=option]');
+    await p.evaluate(async (id) => {
+      const { store } = await import('/ui/js/store.js');
+      store.set('place.' + id, { book: 1 });
+      store.set('said.' + id, { status: 'read', fromLastLine: true, at: 1 });
+    }, 'w-' + WALDEN);
+    await p.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=proof&light=night#library/w-${WALDEN}`, { waitUntil: 'load' });
+    await p.waitForSelector('.lib-flap button.still-reading');
+    await p.locator('.lib-flap button.still-reading').focus();
+    await p.keyboard.press('Enter');
+    await p.waitForFunction(() => document.querySelectorAll('.lib-flap button.still-reading').length === 0);
+    const active = await p.evaluate(() => ({
+      tag: document.activeElement?.tagName,
+      isOpenBtn: Boolean(document.activeElement?.matches('.lib-flap .lib-flap-open')),
+      text: document.activeElement?.textContent?.trim() || '',
+    }));
+    assert.equal(active.isOpenBtn, true, `expected focus on replacement Continue button, got ${JSON.stringify(active)}`);
+    await c.close();
   });
 
   await runner.check('zero uncaught page errors', () => assert.deepEqual(errors, []));

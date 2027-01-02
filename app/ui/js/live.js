@@ -112,16 +112,22 @@ function reading(count) {
   // notes:changed below already asks Search for the final results.
   emit('search:reading', { active: !!count, counted: !slot.hidden, done: done || 0, total: total || 0 });
   if (!total) {
-    if (slot.hidden) return;
-    slot.hidden = true;
-    slot.textContent = '';
-    document.querySelector('#finder .reading-files')?.remove();
-    emit('notes:changed', { words: false });
-    emit('reading:done');
+    if (!slot.hidden) {
+      slot.hidden = true;
+      slot.removeAttribute('data-done');
+      slot.textContent = '';
+      document.querySelector('#finder .reading-files')?.remove();
+      emit('notes:changed', { words: false });
+      emit('reading:done');
+    } else {
+      emit('reading:idle');
+    }
     return;
   }
   const name = count.files != null ? 'Reading files' : 'Reading notes';
   slot.hidden = false;
+  if (done >= total) slot.dataset.done = 'true';
+  else slot.removeAttribute('data-done');
   slot.setAttribute('role', 'progressbar');
   slot.setAttribute('aria-label', name);
   slot.setAttribute('aria-valuenow', done);
@@ -141,17 +147,44 @@ function showReading() {
   if (!copy.isConnected) field.querySelector('input').after(copy);
 }
 
+let activeStream = null, reconnectTimer = 0, listening = false, listenGen = 0;
+
 /** Listens, and goes on listening: each ticket opens the stream once, so a new one is asked for when it breaks off,
     and the server is told what was heard last, to tell what was missed. */
 export async function listen() {
-  const again = () => { setTimeout(listen, pause); pause = Math.min(pause * 2, 15000); };
+  const gen = ++listenGen;
+  listening = true;
+  clearTimeout(reconnectTimer);
+  reconnectTimer = 0;
+  if (activeStream) { try { activeStream.close(); } catch {} activeStream = null; }
+  const again = () => {
+    if (gen !== listenGen) return;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(listen, pause);
+    pause = Math.min(pause * 2, 15000);
+  };
+  let ticket;
+  try {
+    ({ ticket } = await api('POST', '/api/session/ticket?target=events'));
+  } catch (e) { again(); return; }
+  if (gen !== listenGen) return;
+  if (activeStream) { try { activeStream.close(); } catch {} activeStream = null; }
   let stream;
   try {
-    const { ticket } = await api('POST', '/api/session/ticket?target=events');
     stream = new EventSource('/api/events?ticket=' + encodeURIComponent(ticket) + (heard === null ? '' : '&lastEventId=' + encodeURIComponent(heard)));
   } catch (e) { again(); return; }
-  stream.onerror = () => { reached = false; stream.close(); again(); };
-  const told = (name, fn) => stream.addEventListener(name, e => fn(JSON.parse(e.data), e.lastEventId));
+  activeStream = stream;
+  stream.onerror = () => {
+    if (activeStream !== stream) { try { stream.close(); } catch {} return; }
+    reached = false;
+    stream.close();
+    activeStream = null;
+    again();
+  };
+  const told = (name, fn) => stream.addEventListener(name, e => {
+    if (activeStream !== stream) return;
+    fn(JSON.parse(e.data), e.lastEventId);
+  });
   const refreshState = () => { store.refresh().then(changed => { if (changed) emit('state:changed'); }).catch(() => {}); };
   told('ready', (r, id) => {
     reading(r.reading);
@@ -178,3 +211,11 @@ export async function listen() {
   });
   told('reset', (r, id) => { heard = id; all = true; soon(); refreshState(); emit('elsewhere', { changes: null }); emit('errands:changed'); emit('two:changed'); emit('proposed:changed'); });
 }
+
+// After a laptop sleeps, a standing EventSource can stall silently until TCP times out. Reconnect on wake and catch up.
+window.addEventListener?.('alexandria:wake', () => {
+  if (!listening) return;
+  pause = 1000;
+  all = true;
+  void listen();
+});

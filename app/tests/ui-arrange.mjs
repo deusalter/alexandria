@@ -336,7 +336,7 @@ try {
 
     try {
       await page.goto(graphUrl, { waitUntil: 'load' });
-      await page.waitForSelector('.page.graph .gfoot', { timeout: 8000 });
+      await page.waitForSelector('.gfoot', { timeout: 8000 });
       await nav.graph(page, 'Uranographia');
 
       await page.waitForFunction(

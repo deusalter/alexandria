@@ -7,7 +7,7 @@ import { A, agentName, api, canOpen, defaultText, isChapter, keepChapter, openBo
 import { askOnTurn, askOpen, closeAsk, openAsk, openQuestionHere } from '../ask.js';
 import { closeExplain, explainActiveId, explainGloss, explainKey, explainOpen, explainPassageSel, openExplain } from '../explain.js';
 import { on } from '../bus.js';
-import { h, lead, looks } from '../dom.js';
+import { h, looks } from '../dom.js';
 import { takenBeside } from '../errands.js';
 import { hand } from '../hand.js';
 import { fold, refold } from '../mind/fold.js';
@@ -41,8 +41,8 @@ if (typeof window !== 'undefined') window.addEventListener('pagehide', () => tel
     stands beside the name, so that it is seen when the margin is folded too, and the objection hangs from it. An
     objection you took says whom it is against, and what it was said of hangs from it. */
 function takenNote(x) {
-  const { lead: text, rest } = lead(x.text, 34), other = x.disputed || x.against;
-  const el = agentGloss(x.agent, { kind: x.disputed ? agentName(other.agent) + ' disagrees' : other ? 'against ' + agentName(other.agent) : '', text, fullText: rest ? x.text : null,
+  const other = x.disputed || x.against;
+  const el = agentGloss(x.agent, { kind: x.disputed ? agentName(other.agent) + ' disagrees' : other ? 'against ' + agentName(other.agent) : '', text: x.text, expandable: true,
     foot: !x.from ? h('a', { href: '#proposed/' + x.id }, 'a note it proposed') : /^s-/.test(x.from) ? h('a', { href: `#two/${x.from}?note=${x.id}` }, A.get(x.from)?.two?.length > 2 ? 'asked of three agents' : 'asked of two agents') : h('a', { href: `#errands/${x.from}?note=${x.id}` }, 'from a reading report') });
   el.says = said(el.says, other?.agent, other?.note);
   if (other) el.append(h('div', { class: 'gx-other mk-agent', 'data-agent': other.agent }, h('b', { class: 'mk-name' }, agentName(other.agent)), ' ', other.note)); // in its own colour and letters, hanging from the claim
@@ -89,6 +89,10 @@ function bookStamp(workId) {
     }),
   ].join('\x1e');
 }
+
+on('state:changed', () => {
+  now?.reader?.syncPlace?.();
+});
 
 on('archive:changed', ({ changes } = {}) => {
   if (now?.suspended) {
@@ -152,7 +156,10 @@ const evidence = createEvidencePicker({ A, api, store, go });
 const trialStore = {
   get: (key, fallback) => store.get(key, fallback),
   when: (key) => store.when(key),
+  seq: (key) => store.seq(key),
   hasPlace: (textId) => store.hasPlace(textId),
+  hasReadingHistory: () => store.hasReadingHistory(),
+  ignoresDiskHistory: () => store.ignoresDiskHistory(),
   set: () => {},
   change: () => Promise.resolve(),
   settled: () => Promise.resolve(),
@@ -165,7 +172,7 @@ const context = (shell, { trial = false } = {}) => ({
       selection.removeAllRanges();
       selection.addRange(sel.range);
     }
-    openQuickAsk();
+    openQuickAsk({ unchosen: Boolean(sel?.unchosen) });
   },
   A, store: trial ? trialStore : store, trial, api, voice, chapter: id => openChapter(id).catch(e => missing(id, e)), stuck, announce, remember, glosses: P => { fold(P, lay); return saidBeside(P); }, go, original, local: window.localStorage, unsaved,
   scale: () => { fitScale(); return scale * textZoom(); },
@@ -211,6 +218,7 @@ const context = (shell, { trial = false } = {}) => ({
   replace: (address, more) => { if (trial || state.route.surface !== 'reader') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
   push: (address, more) => { if (trial || state.route.surface !== 'reader') return; shell.push(address, more); if (now) now.arg = state.route.arg; },
   back: () => shell.back(),
+  canGoBack: () => Boolean(behind()),
   canStepBack: (textId) => { const p = behind(); return Boolean(p && p.hash === '#reader/' + textId); },
   readOn: trial ? () => null : readOn,
   readThrough: trial ? () => {} : readThrough,
@@ -268,7 +276,16 @@ const returns = (r, to) => {
 export function mount(main, route, shell) {
   const isTrial = Boolean(route.trial);
   const wantsStateBlock = (r, to) => Boolean(to.state && 'block' in to.state && (r.at?.block !== to.state.block || (to.state.at != null && r.at?.at !== to.state.at)));
-  const sameView = (r, to) => !returns(r, to) && !wantsStateBlock(r, to) && !(r.visiting && to.arg === r.work) /* the book itself, while you look something up in it: where you were reading */ && (!to.query.get('at') && !to.query.get('from') && (now.arg === to.arg || (!to.arg && !A.get(r.work)?.guide /* from the guide, the Reader is your own book */) || r.work === to.arg || r.flow.active?.id === to.arg));
+  const awayFromPlace = (r, to) => {
+    if (to.restored || to.query.get('at') || to.query.get('from')) return false;
+    const askingBook = to.arg === r.work || (!to.arg && !r.visiting && !A.get(r.work)?.guide);
+    if (!askingBook) return false;
+    const saved = store.get('place.' + r.work, null);
+    if (!saved?.textId) return false;
+    const cur = r.at || r.flow?.place?.();
+    return Boolean(cur && (cur.textId !== saved.textId || (saved.block != null && cur.block !== saved.block)));
+  };
+  const sameView = (r, to) => !returns(r, to) && !wantsStateBlock(r, to) && !awayFromPlace(r, to) && !(r.visiting && to.arg === r.work) /* the book itself, while you look something up in it: where you were reading */ && (!to.query.get('at') && !to.query.get('from') && (now.arg === to.arg || (!to.arg && !A.get(r.work)?.guide /* from the guide, the Reader is your own book */) || r.work === to.arg || r.flow.active?.id === to.arg));
   if (now && Boolean(now.trial) !== isTrial) close();
   if (now) {
     clearTimeout(now.leaving);
@@ -318,6 +335,7 @@ export function mount(main, route, shell) {
   return {
     arriving: it.arriving,
     get page() { return it.page; },
+    get work() { return it.reader?.work || null; },
     follow: () => it.reader?.follow?.(),
     explainSaved: saved => it.reader?.explainSaved?.(saved),
     pageLabelFor: place => it.reader?.pageLabelFor?.(place) || '',

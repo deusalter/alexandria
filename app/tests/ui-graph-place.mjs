@@ -662,6 +662,95 @@ try {
     must(markedIdx >= 0 && markedIdx < firstChapterIdx, `marked passage should appear above chapter 1: ${JSON.stringify(rows)}`);
   });
 
+  await runner.check('closing a card after resizing fits anew when untouched, keeps exact view when size is unchanged, and Atlas keeps auto-fitting', async () => {
+    const graphView = () => page.evaluate(() => document.querySelector('#graph-host iframe:not([hidden])')?.contentWindow.graph?.view?.() ?? null);
+    const waitRest = async () => {
+      await page.waitForTimeout(120);
+      await page.waitForFunction(() => {
+        const g = document.querySelector('#graph-host iframe:not([hidden])')?.contentWindow.graph;
+        return Boolean(g?.resting?.() && !g.atlas?.travels && !g.atlas?.moving);
+      });
+    };
+    const openBookCard = async () => {
+      await page.evaluate(async id => {
+        const { graphHost } = await import('/ui/js/places/graph.js');
+        graphHost.post({ type: 'graph.control', op: 'go', id });
+      }, book.id);
+      await card.waitFor();
+      await waitRest();
+    };
+    const closeCard = async () => {
+      await key('Escape');
+      await card.waitFor({ state: 'hidden' });
+      await waitRest();
+    };
+
+    // 1. Uranographia: same size restores exact scale; smaller window while card is open fits anew instead of clipping outer rings.
+    await page.setViewportSize({ width: 900, height: 560 });
+    await at('graph');
+    await nav.graph(page, 'Uranographia');
+    await page.waitForSelector('#graph-host[data-graph=celestial][data-state=ready]', { state: 'attached' });
+    await waitRest();
+    const sOf = v => v?.books?.s ?? v?.s;
+    const s900 = sOf(await graphView());
+    await openBookCard();
+    await closeCard();
+    const sSame = sOf(await graphView());
+    must(Math.abs(sSame - s900) < s900 * 0.02, `same-size back did not return to initial scale (${s900} -> ${sSame})`);
+
+    await openBookCard();
+    await page.setViewportSize({ width: 640, height: 420 });
+    await waitRest();
+    await closeCard();
+    const sSmall = sOf(await graphView());
+    must(sSmall < s900 * 0.9, `resized back kept old zoom (${s900} -> ${sSmall})`);
+
+    // 2. Atlas: closing card after resize fits anew and keeps auto-fitting on subsequent resizes; same-size close also keeps auto-fitting; manual zoom stays.
+    await page.setViewportSize({ width: 900, height: 560 });
+    await nav.graph(page, 'Atlas');
+    await page.waitForSelector('#graph-host[data-graph=atlas][data-state=ready]', { state: 'attached' });
+    await waitRest();
+    const k900 = (await graphView()).k;
+
+    await openBookCard();
+    await page.setViewportSize({ width: 640, height: 420 });
+    await waitRest();
+    await closeCard();
+    const k640 = (await graphView()).k;
+    must(k640 < k900 * 0.95, `Atlas did not fit smaller window after closing card (${k900} -> ${k640})`);
+
+    await page.setViewportSize({ width: 1080, height: 700 });
+    await waitRest();
+    const k1080 = (await graphView()).k;
+    must(k1080 > k640 * 1.15, `Atlas stopped auto-fitting after resized back (${k640} -> ${k1080})`);
+
+    await openBookCard();
+    await closeCard();
+    const kSameAtlas = (await graphView()).k;
+    must(Math.abs(kSameAtlas - k1080) < k1080 * 0.02, `Atlas same-size back changed zoom (${k1080} -> ${kSameAtlas})`);
+
+    await page.setViewportSize({ width: 600, height: 380 });
+    await waitRest();
+    const k600 = (await graphView()).k;
+    must(k600 < k1080 * 0.9, `Atlas stopped auto-fitting after same-size back (${k1080} -> ${k600})`);
+
+    // If the person moved/zoomed the map themselves, going back keeps their zoom even after a resize.
+    await page.evaluate(async () => {
+      const { graphHost } = await import('/ui/js/places/graph.js');
+      graphHost.post({ type: 'graph.control', op: 'nearer' });
+      graphHost.post({ type: 'graph.control', op: 'nearer' });
+    });
+    await waitRest();
+    const kMoved = (await graphView()).k;
+    must(kMoved > k600 * 1.4, `manual zoom did not move Atlas (${k600} -> ${kMoved})`);
+    await openBookCard();
+    await page.setViewportSize({ width: 900, height: 560 });
+    await waitRest();
+    await closeCard();
+    const kAfterMoved = (await graphView()).k;
+    must(Math.abs(kAfterMoved - kMoved) < kMoved * 0.05, `moved Atlas lost manual zoom on resized back (${kMoved} -> ${kAfterMoved})`);
+  });
+
   await runner.check('no errors in the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

@@ -454,7 +454,8 @@ export function inline(text, ctx, top = false) {
     else if (g.embed) out.push(ctx.embed(g.embed));
     else if (g.wiki) {
       const [target, ...shown] = g.wiki.split('|');
-      out.push(ctx.link(target.trim(), shown.join('|') || target.replace(/^.*\//, '').replace(/#\^?/, ' › ').replace(/^ › /, '')));
+      const alias = shown.join('|');
+      out.push(ctx.link(target.trim(), (shown.length && /[*_=]|<u>/i.test(alias) ? inline(alias, ctx) : alias) || target.replace(/^.*\//, '').replace(/#\^?/, ' › ').replace(/^ › /, '')));
     } else if (g.img != null) out.push(ctx.embed(led(g.img), g.alt));
     else if (g.href) {
       const to = led(g.href);
@@ -803,6 +804,50 @@ function front(src, ctx) {
     cur.value = (blockMode === '>' ? cur.blockLines.join(' ') : cur.blockLines.join('\n')).trim();
   }
 
+  const headingNorm = ctx.quietFront
+    ? String(typeof ctx.heading === 'function' ? ctx.heading() : ctx.heading || '').trim().normalize('NFC').toLowerCase()
+    : '';
+  const bodyTags = ctx.quietFront && ctx.bodyTags instanceof Set ? ctx.bodyTags : null;
+  const fileDates = ctx.quietFront && ctx.fileDates ? (typeof ctx.fileDates === 'function' ? ctx.fileDates() : ctx.fileDates) : null;
+  const PLAIN_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+  const ymdLocal = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const sameFileDate = (val, ms) => {
+    if (!Number.isFinite(ms) || ms <= 0) return false;
+    const s = String(val || '').trim();
+    const m = PLAIN_DATE_RE.exec(s);
+    if (!m) return false;
+    const y = +m[1], mo = +m[2], da = +m[3];
+    const check = new Date(Date.UTC(y, mo - 1, da));
+    if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== da) return false;
+    const fd = new Date(ms);
+    const localDay = ymdLocal(fd), utcDay = fd.toISOString().slice(0, 10);
+    if (!m[4]) return `${m[1]}-${m[2]}-${m[3]}` === localDay || `${m[1]}-${m[2]}-${m[3]}` === utcDay;
+    const parsed = Date.parse(s.replace(' ', 'T'));
+    if (!Number.isFinite(parsed)) return false;
+    const pd = new Date(parsed);
+    return ymdLocal(pd) === localDay || pd.toISOString().slice(0, 10) === utcDay;
+  };
+  const isQuiet = (item, type, tagList) => {
+    if (!ctx.quietFront) return false;
+    const k = item.key.trim().toLowerCase();
+    if (k === 'title' && !item.nested.length && !item.list.length && headingNorm) {
+      return item.value.trim().normalize('NFC').toLowerCase() === headingNorm;
+    }
+    if ((k === 'updated' || k === 'created') && !item.nested.length && !item.list.length && fileDates) {
+      const mtimeMs = Number(fileDates.updated);
+      const bornMs = Number(fileDates.created);
+      const targetMs = k === 'updated'
+        ? mtimeMs
+        : (Number.isFinite(bornMs) && bornMs > 0 && (!Number.isFinite(mtimeMs) || mtimeMs <= 0 || bornMs <= mtimeMs + 60_000) ? bornMs : mtimeMs);
+      return sameFileDate(item.value, targetMs);
+    }
+    if (type === 'tags' && tagList?.length && bodyTags?.size) {
+      return tagList.every(t => bodyTags.has(t.replace(/^#/, '').toLowerCase()));
+    }
+    return false;
+  };
+  let hiddenProps = 0;
+
   // One without a value yet waits for it on a page that you can write on.
   const blank = item => (ctx.blanks ? h('span', { class: 'md-prop', 'data-prop-key': item.key }, h('i', { class: 'md-prop-key' }, item.key)) : null);
   const rows = props
@@ -814,6 +859,7 @@ function front(src, ctx) {
           : item.value
             ? item.value.split(/[,\s]+/).filter(Boolean)
             : [];
+        if (isQuiet(item, type, tagList)) { hiddenProps++; return null; }
         if (!tagList.length) return blank(item);
         return h(
           'span',
@@ -826,6 +872,7 @@ function front(src, ctx) {
           ),
         );
       }
+      if (isQuiet(item, type)) { hiddenProps++; return null; }
       if (item.nested.length) {
         return h(
           'span',
@@ -852,7 +899,7 @@ function front(src, ctx) {
     })
     .filter(Boolean);
 
-  return h('div', { class: 'md-front md-props', hidden: rows.length === 0 ? true : null }, rows);
+  return h('div', { class: 'md-front md-props', hidden: rows.length === 0 ? true : null, 'data-hidden-props': hiddenProps ? String(hiddenProps) : null }, rows);
 }
 
 /** Draws one block, running the way of its first letter. What has none runs as what is before or around it. */
@@ -1140,4 +1187,303 @@ export function ended(before, after, n) {
   // Straight after bold words, once more: you go on with them.
   const i = shut.findIndex(fits);
   return i >= 0 && !/^[\p{L}\p{N}]/u.test(after) && (!close || open.length) ? { back: 0, ahead: 0, insert: '', caret: -Math.min(n, shut[i]) - sum(shut.slice(i + 1)) } : null;
+}
+
+// ---------- stretches of source drawn as running words (used by formatting in Notes) ----------
+function scanCommentsAndCode(s) {
+  const comments = [], codes = [];
+  for (let i = 0; i < s.length; ) {
+    const c = s[i];
+    if (c === '\\' && i + 1 < s.length) {
+      i += 2;
+    } else if (c === '`') {
+      let k = 1;
+      while (s[i + k] === '`') k++;
+      const end = s.indexOf('`'.repeat(k), i + k);
+      if (end >= 0) {
+        codes.push({ a: i, b: end + k });
+        i = end + k;
+      } else {
+        i += k;
+      }
+    } else if (c === '%' && s[i + 1] === '%') {
+      const end = s.indexOf('%%', i + 2);
+      if (end >= 0) {
+        comments.push({ a: i, b: end + 2, multi: s.slice(i, end + 2).includes('\n'), unclosed: false });
+        i = end + 2;
+      } else {
+        comments.push({ a: i, b: s.length, multi: true, unclosed: true });
+        break;
+      }
+    } else if (c === '<' && s.startsWith('<!--', i)) {
+      const end = s.indexOf('-->', i + 4);
+      if (end >= 0) {
+        comments.push({ a: i, b: end + 3, multi: s.slice(i, end + 3).includes('\n'), unclosed: false });
+        i = end + 3;
+      } else {
+        comments.push({ a: i, b: s.length, multi: true, unclosed: true });
+        break;
+      }
+    } else {
+      i++;
+    }
+  }
+  return { comments, codes };
+}
+
+function insideAny(spans, pos) {
+  return spans.some(x => pos >= x.a && pos < x.b);
+}
+
+function emitProseLines(text, mapAt, kind, out, { fragment = false, singleLine = false } = {}) {
+  if (!text.length) {
+    out.push({ from: mapAt(0), to: mapAt(0), kind, fragment: true });
+    return;
+  }
+  if (/^\s*\^[A-Za-z0-9_-]+\s*$/.test(text)) return;
+  if (!singleLine && text.split('\n').every(l => LINK_DEF.test(l.replace(/\r$/, '')))) return;
+  const { comments, codes } = scanCommentsAndCode(text);
+  const excluded = comments.filter(c => {
+    if (c.multi || c.unclosed) return true;
+    const inner = text.slice(c.a + (text[c.a] === '%' ? 2 : 4), c.b - (text[c.a] === '%' ? 2 : 3));
+    return /[*=_<]/.test(inner);
+  });
+  for (let lineLo = 0; lineLo <= text.length; ) {
+    const nl = text.indexOf('\n', lineLo);
+    const rawHi = nl < 0 ? text.length : nl;
+    const lineHi = rawHi > lineLo && text[rawHi - 1] === '\r' ? rawHi - 1 : rawHi;
+    const lineText = text.slice(lineLo, lineHi);
+    const skipLine = !singleLine && (LINK_DEF.test(lineText) || /^\s*\^[A-Za-z0-9_-]+\s*$/.test(lineText));
+    if (!skipLine) {
+      let effHi = lineHi;
+      const idM = /[ \t]\^[A-Za-z0-9_-]+[ \t]*$/.exec(lineText);
+      if (idM && !insideAny(codes, lineLo + idM.index) && !insideAny(comments, lineLo + idM.index)) {
+        effHi = lineLo + idM.index;
+      }
+      // Subtract excluded comment spans from [lineLo, effHi).
+      const subs = [];
+      let cur = lineLo;
+      for (const c of excluded) {
+        if (c.b <= cur) continue;
+        if (c.a >= effHi) break;
+        if (c.a > cur) subs.push([cur, Math.min(c.a, effHi)]);
+        cur = Math.max(cur, c.b);
+      }
+      if (cur < effHi) subs.push([cur, effHi]);
+      else if (!lineText.length && !excluded.some(c => lineLo >= c.a && lineLo < c.b)) subs.push([lineLo, lineLo]);
+      for (const [a, b] of subs) {
+        if (a === b) {
+          out.push({ from: mapAt(a), to: mapAt(a), kind, fragment: true });
+          continue;
+        }
+        if (!stripClosedComments(text.slice(a, b)).trim()) continue;
+        out.push({
+          from: mapAt(a),
+          to: mapAt(b - 1) + 1,
+          kind,
+          fragment: fragment || a > lineLo || b < lineHi,
+        });
+      }
+    }
+    if (nl < 0) break;
+    lineLo = nl + 1;
+  }
+}
+
+function walkListRuns(src, base, mapAt, out) {
+  const root = { depth: -1, parts: [] };
+  let stack = [root], at = 0, code = null, gap = false;
+  const say = (item, text, from) => {
+    if (!item.parts.at(-1)?.lines) item.parts.push({ lines: [] });
+    item.parts.at(-1).lines.push({ text, from });
+  };
+  const rawLines = src.split('\n');
+  const rows = rawLines.map(x => x.replace(/\r$/, ''));
+  const opens = (i, text, deep) => {
+    const m = FENCE.exec(text);
+    if (m && rows.slice(i + 1).some(x => shuts(x, m[1]))) code = { fence: m[1], deep };
+  };
+  rawLines.forEach((whole, i) => {
+    const line = rows[i], from = base + at, last = stack.at(-1), m = !code && ITEM.exec(line);
+    at += whole.length + 1;
+    if (m) {
+      const depth = m[1].replaceAll('\t', '    ').length;
+      while (stack.length > 1 && stack.at(-1).depth >= depth) stack.pop();
+      let text = line.slice(m[0].length);
+      const t = TASK_MARK.exec(text);
+      if (t) text = text.slice(t[0].length);
+      const over = stack.at(-1), item = { depth, parts: [] };
+      say(item, text, from + line.length - text.length);
+      if (!over.parts.at(-1)?.items) over.parts.push({ items: [] });
+      over.parts.at(-1).items.push(item);
+      stack.push(item);
+      gap = false;
+      return opens(i, text, m[0].length);
+    }
+    if (last === root) return;
+    if (code) {
+      const text = line.slice(Math.min(code.deep, /^\s*/.exec(line)[0].length));
+      if (shuts(line, code.fence)) code = null;
+      return say(last, text, from + line.length - text.length);
+    }
+    const text = line.trimStart(), deep = line.length - text.length;
+    if (gap && text) {
+      const far = line.slice(0, deep).replaceAll('\t', '    ').length;
+      const k = stack.findLastIndex(x => x !== root && x.depth < far);
+      if (k > 0) stack = stack.slice(0, k + 1);
+    }
+    gap = !text;
+    say(stack.at(-1), text, from + deep);
+    opens(i, text, deep);
+  });
+  const visitLines = (lines, first) => {
+    if (lines.length === 1 && !lines[0].text.length) {
+      out.push({ from: mapAt(lines[0].from), to: mapAt(lines[0].from), kind: 'p', fragment: true });
+      return;
+    }
+    const body = lines.map(l => l.text).join('\n');
+    const starts = [];
+    let to = 0;
+    for (const l of lines) {
+      starts.push([to, l.from]);
+      to += l.text.length + 1;
+    }
+    const mapItem = off => {
+      const hit = starts.findLast(([a]) => a <= off);
+      return mapAt(hit[1] + (off - hit[0]));
+    };
+    const parseSrc = first && ITEM.test(lines[0].text) ? 'x'.repeat(lines[0].text.length) + body.slice(lines[0].text.length) : body;
+    walkBlocks(body, blocksOf(parseSrc, true), mapItem, out);
+  };
+  const visitItems = items => {
+    for (const it of items) {
+      it.parts.forEach((p, idx) => {
+        if (p.items) visitItems(p.items);
+        else visitLines(p.lines, idx === 0);
+      });
+    }
+  };
+  visitItems(root.parts.flatMap(p => p.items || []));
+}
+
+function walkTableRuns(src, base, mapAt, out) {
+  const rawLines = src.split('\n');
+  let off = base;
+  rawLines.forEach((whole, idx) => {
+    const line = whole.replace(/\r$/, '');
+    const lineStart = off;
+    off += whole.length + 1;
+    if (idx === 1) return; // table alignment divider
+    const pipes = [];
+    let inCode = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '\\' && line[i + 1] === '|') { i++; continue; }
+      if (ch === '`') {
+        if (inCode || line.indexOf('`', i + 1) >= 0) inCode = !inCode;
+        continue;
+      }
+      if (ch === '|' && !inCode) pipes.push(i);
+    }
+    const cuts = [0, ...pipes, line.length];
+    for (let k = 0; k < cuts.length - 1; k++) {
+      const a = k === 0 ? cuts[k] : cuts[k] + 1;
+      const b = cuts[k + 1];
+      if (b <= a) continue;
+      if ((k === 0 || k === cuts.length - 2) && !line.slice(a, b).trim()) continue;
+      emitProseLines(line.slice(a, b), i => mapAt(lineStart + a + i), 'p', out, { fragment: true, singleLine: true });
+    }
+  });
+}
+
+function walkBlocks(src, blocks, mapAt, out, { quote = false } = {}) {
+  for (const b of blocks) {
+    if (b.kind === 'front' || b.kind === 'code' || b.kind === 'indented' || b.kind === 'math' || b.kind === 'comment' || b.kind === 'rule') continue;
+    if (b.kind === 'head') {
+      const raw = src.slice(b.start, b.end);
+      const m = headOf({ start: 0, end: raw.length }, raw);
+      emitProseLines(m.words, i => mapAt(b.start + m.at + i), 'h', out, { fragment: true, singleLine: true });
+    } else if (b.kind === 'table') {
+      walkTableRuns(src.slice(b.start, b.end), b.start, mapAt, out);
+    } else if (b.kind === 'list') {
+      walkListRuns(src.slice(b.start, b.end), b.start, mapAt, out);
+    } else if (b.kind === 'footnote') {
+      const rawBlock = src.slice(b.start, b.end);
+      const rawLines = rawBlock.split('\n');
+      const firstPlain = rawLines[0].replace(/\r$/, '');
+      const m = NOTE_DEF.exec(firstPlain);
+      if (!m) continue;
+      const starts = [];
+      let from = b.start, to = 0;
+      const bodyLines = rawLines.map((rawLine, idx) => {
+        const plain = rawLine.replace(/\r$/, '');
+        const stripped = idx === 0 ? plain.slice(m[0].length) : plain.replace(/^(?: {1,4}|\t)/, '');
+        const prefixLen = plain.length - stripped.length;
+        starts.push([to, from + prefixLen]);
+        to += stripped.length + 1;
+        from += rawLine.length + 1;
+        return stripped;
+      });
+      const bodySrc = bodyLines.join('\n');
+      const mapFoot = off => {
+        const hit = starts.findLast(([a]) => a <= off);
+        return mapAt(hit[1] + (off - hit[0]));
+      };
+      if (bodySrc) walkBlocks(bodySrc, blocksOf(bodySrc, true), mapFoot, out);
+    } else if (b.kind === 'details') {
+      const raw = src.slice(b.start, b.end);
+      const dm = /^(\s*<details([^<>]*)>)([\s\S]*)<\/details\s*>\s*$/i.exec(raw);
+      if (!dm) continue;
+      const openLen = dm[1].length, within = dm[3];
+      const name = /^(\s*<summary[^<>]*>)([\s\S]*?)<\/summary\s*>/i.exec(within);
+      let bodyStart = 0;
+      if (name) {
+        emitProseLines(name[2], i => mapAt(b.start + openLen + name[1].length + i), 'p', out, { fragment: true, singleLine: true });
+        bodyStart = name[0].length;
+      }
+      const body = within.slice(bodyStart);
+      if (body) walkBlocks(body, blocksOf(body, true), i => mapAt(b.start + openLen + bodyStart + i), out);
+    } else if (b.kind === 'quote') {
+      const rawLines = src.slice(b.start, b.end).split('\n');
+      const starts = [];
+      let from = b.start, to = 0;
+      const stripped = rawLines.map(rawLine => {
+        const plain = rawLine.replace(/\r$/, '');
+        const words = plain.replace(/^ {0,3}> ?/, '');
+        starts.push([to, from + plain.length - words.length]);
+        to += words.length + 1;
+        from += rawLine.length + 1;
+        return words;
+      });
+      const inner = stripped.join('\n');
+      const mapInner = off => {
+        const hit = starts.findLast(([a]) => a <= off);
+        return mapAt(hit[1] + (off - hit[0]));
+      };
+      const call = CALL.exec(inner);
+      if (call) {
+        if (call[3]) {
+          const titleIn = call[0].replace(/\n$/, '').length - call[3].length;
+          emitProseLines(call[3], i => mapInner(titleIn + i), 'q', out, { fragment: true, singleLine: true });
+        }
+        const bodyOff = call[0].length, body = inner.slice(bodyOff);
+        if (body) walkBlocks(body, blocksOf(body, true), i => mapInner(bodyOff + i), out, { quote: true });
+      } else if (!inner.length) {
+        out.push({ from: mapInner(0), to: mapInner(0), kind: 'q', fragment: true });
+      } else {
+        walkBlocks(inner, blocksOf(inner, true), mapInner, out, { quote: true });
+      }
+    } else {
+      emitProseLines(src.slice(b.start, b.end), i => mapAt(b.start + i), quote ? 'q' : 'p', out);
+    }
+  }
+}
+
+/** Source stretches that the page draws as running words: [{ from, to, kind, fragment }].
+ *  Everything not drawn as prose (front matter, code, math, comments, rules, link defs, block ids,
+ *  table dividers, structural prefixes, HTML wrapper tags) is excluded. */
+export function proseRuns(src) {
+  const out = [];
+  walkBlocks(src, blocksOf(src), i => i, out);
+  return out;
 }

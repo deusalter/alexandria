@@ -90,7 +90,7 @@ export async function applyPharosMark(mark, { workId = null, isCurrent = () => t
   // Open Moby-Dick directly at Chapter 1 (Loomings) and the marked sentence if the person has not read it yet.
   if (!store.get('place.' + resolvedWorkId, null) && !store.get('last.' + resolvedWorkId, null)) {
     store.set('last.' + resolvedWorkId, ch.textId);
-    store.set('place.' + resolvedWorkId, { textId: ch.textId, block: hit.block.id, at: hit.start });
+    store.set('place.' + resolvedWorkId, { textId: ch.textId, block: hit.block.id, at: hit.start, fromPharos: true });
   }
   let updatedReader = false;
   if (!store.get('last.reader', null)) { store.set('last.reader', ch.textId); updatedReader = true; }

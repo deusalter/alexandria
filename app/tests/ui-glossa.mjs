@@ -16,7 +16,7 @@ try {
   const { manuscript: testMs } = await (await fetch(`${srv.baseUrl}/api/manuscripts`, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Winter Notes', kind: 'essay' }) })).json();
   await fetch(`${srv.baseUrl}/api/manuscripts/${encodeURIComponent(testMs.id)}/chapters/1`, { method: 'PUT', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Opening', text: 'The water held the evening light long after the hills went dark.' }) });
   const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
-  const body = corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get, more = ${JSON.stringify(BOOKS)}.map(([title, author, yearLabel], i) => ({ ...one, id: i ? 'w' + i : 'ms-w0', title, short: '', author, authorSort: author, yearLabel })); A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id); })();`;
+  const body = corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get, more = ${JSON.stringify(BOOKS)}.map(([title, author, yearLabel], i) => ({ ...one, id: i ? 'w' + i : 'ms-w0', title, short: '', author, authorSort: author, yearLabel, status: i === 4 ? 'reading' : 'unread', progress: i === 4 ? 0.42 : 0 })); A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id); })();`;
   const open = async (width, height, at) => {
     const page = await (await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' })).newPage(); await authenticateContext(page.context(), srv); page.on('pageerror', (e) => errors.push(e.message));
     await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body }));
@@ -28,9 +28,15 @@ try {
     const page = await open(width, height, 'library'); await page.waitForSelector('.st-book[data-cursor=true]'); await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
     const okShelf = await page.evaluate(() => {
       const books = [...document.querySelectorAll('.st-book')];
-      return books.length >= 5 && books.every((b) => b.getBoundingClientRect().height > 80 && b.querySelector('.gl-far') && (b.textContent.trim().length > 0 || b.querySelector('img')));
+      const reading = document.getElementById('book-w4');
+      const far = reading?.querySelector('.gl-far');
+      const unreadClean = books.filter((b) => b.id !== 'book-w4').every((b) => !b.querySelector('.gl-far'));
+      return books.length >= 5
+        && books.every((b) => b.getBoundingClientRect().height > 80 && (b.textContent.trim().length > 0 || b.querySelector('img')))
+        && Boolean(far && far.getBoundingClientRect().width > 0)
+        && unreadClean;
     });
-    equal(okShelf, true, 'standing folio bindings with readable titles and progress rules');
+    equal(okShelf, true, 'standing folio bindings with readable titles, progress rule on active book, and none on unread books');
     // First press chooses the book and opens its details flap without leaving Library.
     await page.locator('.st-book').first().click();
     await page.waitForSelector('.st-book[aria-selected=true]');
@@ -94,8 +100,8 @@ try {
       await wear(page, 'glossa');
 
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=glossa&light=day&nohint#studio/${testMs.id}/table`);
-      await page.waitForSelector('.tb-open-sheet');
-      const studioSels = ['.tb-title-text', '.tb-stats', '.tb-open-title', '.tb-open-prose', '.tb-sheet-no', '.tb-sheet-title', '.tb-sheet-excerpt', '.tb-ledger-h', '.tb-going-line'];
+      await page.waitForSelector('.sf-sheet');
+      const studioSels = ['.sf-title', '.sf-ch-no', '.sf-ch-title', '.sf-prose', '.sf-gait-echo'];
       const gStudio = await measurePage(page, studioSels);
       await wear(page, 'mordant');
       const mStudio = await measurePage(page, studioSels);
@@ -119,7 +125,7 @@ try {
         }
       }
       if (!(gBook['.bs-focus-quote'] > gBook['.bs-focus-note'] + 4)) bad.push(`${w}×${h} book central quote not larger than gloss`);
-      if (!(gStudio['.tb-open-prose'] > (gStudio['.tb-going-line'] || 15) + 2)) bad.push(`${w}×${h} studio central prose not larger than gloss`);
+      if (!(gStudio['.sf-prose'] > (gStudio['.sf-gait-echo'] || 15) + 2)) bad.push(`${w}×${h} studio central prose not larger than gloss`);
       equal(bad, [], `Glossa readable gloss sizes at ${w}×${h}`);
       await page.context().close();
     }

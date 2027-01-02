@@ -5,7 +5,7 @@ import { withArchiveIndex } from '../archive.mjs';
 import { ISO3_TO_ISO1 } from '../import/calibre.mjs';
 import { LANG_MAP } from '../import/common.mjs';
 import { searchArchive } from '../search.mjs';
-import { isMidSentenceName, knowsWord, lookup } from './english.mjs';
+import { isMidSentenceName, knowsWord, lookup, warmBook } from './english.mjs';
 import { isLatin } from './latin.mjs';
 import { keyOf, lookupYours } from './yours.mjs';
 
@@ -206,12 +206,19 @@ async function placesOf(archiveDir, forms, here, all, outside, horizon = null) {
  */
 const codesFor = ({ code }) => (code === 'el' ? ['el', 'grc'] : code ? [code] : []);
 
-/** Reads the book's publication year from meta.json when present (e.g. 1851 for Moby-Dick). */
-async function bookYear(archiveDir, workId) {
+/** Reads book metadata from meta.json for historical era and domain context (year, author, translator, title, subjects). */
+async function bookMeta(archiveDir, workId) {
   if (!workId || !ID.test(workId)) return null;
   const meta = await readJson(safeResolve(archiveDir, 'books', workId, 'meta.json'));
-  const y = meta?.year;
-  return y != null && y !== '' && Number.isFinite(Number(y)) ? Number(y) : null;
+  if (!meta || typeof meta !== 'object') return null;
+  const y = meta.year;
+  return {
+    year: y != null && y !== '' && Number.isFinite(Number(y)) ? Number(y) : null,
+    author: typeof meta.author === 'string' ? meta.author : null,
+    translator: typeof meta.translator === 'string' ? meta.translator : null,
+    title: typeof meta.title === 'string' ? meta.title : null,
+    subjects: Array.isArray(meta.subjects) ? meta.subjects : null,
+  };
 }
 
 const LATIN_CLUE = new Set('ego est sunt non cum ad ut sed et si de qui quae quod quorum fui esse facit saltum beati scias primum motum'.split(' '));
@@ -235,14 +242,27 @@ function inLatinClause(plainWord, before, after) {
 }
 
 export async function lookUp(archiveDir, asked) {
-  let language = await passageLanguage(archiveDir, asked);
+  const [resolvedLang, meta] = await Promise.all([
+    passageLanguage(archiveDir, asked),
+    bookMeta(archiveDir, asked.workId),
+    warmBook().catch(() => null),
+  ]);
+  let language = resolvedLang;
   const year = asked.year != null && asked.year !== '' && Number.isFinite(Number(asked.year))
     ? Number(asked.year)
-    : await bookYear(archiveDir, asked.workId);
+    : (meta?.year ?? null);
+  const author = meta?.author || null;
+  const translator = meta?.translator || null;
+  const title = meta?.title || null;
+  const subjects = meta?.subjects || null;
   const opts = {
     before: asked.before || '',
     after: asked.after || '',
     ...(year != null ? { year } : {}),
+    ...(author ? { author } : {}),
+    ...(translator ? { translator } : {}),
+    ...(title ? { title } : {}),
+    ...(subjects ? { subjects } : {}),
   };
   const [joined, hyphened] = spellings(asked.word);
   let builtIn = language.code === 'en';

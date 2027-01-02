@@ -1,8 +1,12 @@
-// All Projects page (#studio/projects):
-// - 1 project passes directly into Studio Home (and ungrouped prologue aligns with named Part 1)
-// - 3 projects: full-width hero sheets, no "Studio · N projects" bar, thread names at each tail,
-//   works in project order with live tab switching, active leaves with no micro-bars, pinned thought slip
-// - 10 projects: resting and finished projects appear in the calm hairline ledger with micro strips
+// All projects (#studio/projects):
+// - one project alone passes through to its front page
+// - several are each their name, the last words you wrote in it and the whole work in strokes, all to one scale
+// - a press on the strokes, or Left, Right and Enter, opens that chapter
+// - what rests and what is finished lies folded beneath, and unfolded where there is nothing else
+// - with no project at all it is the Studio’s blank first page
+import fs from 'node:fs';
+import path from 'node:path';
+import { anchor } from '../ui/desk/passage.js';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 
 const t = await openStudio();
@@ -16,7 +20,7 @@ async function open(a, hash = '#studio/projects', theme = 'mordant') {
   return p;
 }
 
-await check('1 project opens the dashboard with the prologue, Part 1 and its notes', async () => {
+await check('1 project passes through to the front page showing the stopped chapter and whole book strip', async () => {
   const a = await t.archive({
     title: 'Volume I · Low Water',
     parts: [{ n: 1, title: 'Low Water' }],
@@ -31,76 +35,65 @@ await check('1 project opens the dashboard with the prologue, Part 1 and its not
   await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: ['Volume I · Low Water'], showFirst: false });
 
   const p = await open(a, '#studio/projects');
-  await p.waitForSelector('.tb-folio h3');
-  equal(await p.locator('.tb-part-tab').count(), 2, 'the prologue and Part 1 both have tabs');
-  equal(await p.locator('.tb-folio h3 small').textContent(), '40', 'all research notes counted');
-  const shownNotes = await p.locator('.tb-folio > a:visible').count();
-  ok(shownNotes >= 2 && shownNotes <= 5, `newest notes shown within room (${shownNotes})`);
+  await p.waitForSelector('.page.studio-front .sf-sheet');
+  equal(await p.locator('.sf-title').textContent(), 'Volume I · Low Water', 'single project passes through to its front page');
+  equal(await p.locator('.sf-gait-options [role="option"]').count(), 2, 'both prologue and Part 1 chapter stand in the gait strip');
+  ok((await p.locator('.sf-page-now .sf-prose').textContent()).includes('Ines stood beside the low-water stake.'), 'stopped chapter prose shown on the right page');
   await p.close();
 });
 
-await check('3 and 10 projects render hero sheets with tail thread labels, ordered work tabs, active leaves, thought slip, and quiet ledger', async () => {
+await check('several projects are a line each with the last words you wrote, resting and finished ones folded, readable in all 11 themes, long titles wrapping', async () => {
+  const LONG = 'Superlongunbrokenmanuscripttitlewithoutanyspacesatall'.repeat(2);
   const a = await t.archive({
     title: 'Volume I · Low Water',
     chapters: [
-      { n: 1, title: 'The Quay', text: 'Ines stood at the quay while Hale tallied the barrels beside Corviston.' },
-      { n: 2, title: 'White Ground', text: 'White ground stretched to the low-water stake where Ines measured the ditch.' },
-      { n: 3, title: 'The Tally', text: '' },
+      { n: 1, title: 'The Quay', text: 'Ines stood at the quay while Hale tallied the barrels.' },
+      { n: 2, title: 'White Ground', text: 'White ground stretched to the *low-water stake* where Ines measured the ditch. <!-- ask Does Hale arrive before dusk? -->' },
     ],
   });
-  await a.api('POST', '/api/notes/file', { folder: 'The Salt Assize', title: 'Ines', content: '# Ines\n\nDeputy assessor.' });
-  await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: ['The Salt Assize'], showFirst: false });
-  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/3`, { status: 'planned', plan: 'Ines opens the locked press.' });
-
-  async function addWork({ title, kind = 'novel', folder = null, stage = 'active', chTitle = 'One', text = '', plan = null }) {
+  async function addWork({ title, kind = 'novel', stage = 'active', text = '' }) {
     const id = (await a.api('POST', '/api/manuscripts', { title, kind })).manuscript.id;
     const d0 = await a.api('GET', `/api/manuscripts/${id}/draft`);
     const base = Object.fromEntries(Object.entries(d0.texts || {}).map(([k, v]) => [k, v.rev]));
-    await a.api('PUT', `/api/manuscripts/${id}/draft`, { base, orderRev: d0.orderRev, order: [{ n: 1, title: chTitle }], texts: { '01': text } });
-    if (plan) await a.api('PUT', `/api/manuscripts/${id}/plans/1`, plan);
-    if (folder) await a.api('PUT', `/api/manuscripts/${id}/belongs`, { folders: [folder], showFirst: false });
+    await a.api('PUT', `/api/manuscripts/${id}/draft`, { base, orderRev: d0.orderRev, order: [{ n: 1, title: 'One' }], texts: { '01': text } });
     if (stage !== 'active') await a.api('PATCH', `/api/manuscripts/${id}`, { stage });
     return id;
   }
+  await addWork({ title: LONG, text: 'So the notebooks that lasted were rooms you could walk back into in the dark.' });
+  await addWork({ title: 'Winter Ferry' });
+  await addWork({ title: 'Old Harbour', stage: 'resting', text: 'The harbour slept under the frost.' });
+  await addWork({ title: 'Salt Letters', stage: 'finished', text: 'And that was the last of the letters.' });
 
-  await addWork({ title: 'Volume II · Spring Tide', kind: 'novel', folder: 'The Salt Assize', chTitle: 'The Melt', plan: { status: 'planned', plan: 'Ines returns.' } });
-  await addWork({ title: 'The Salt Assize (Film)', kind: 'screenplay', folder: 'The Salt Assize', chTitle: 'Act I', text: 'EXT. QUAY. Ines watches the barge.' });
-  await addWork({ title: 'Against Frictionless Reading', kind: 'essay', chTitle: 'Memory as Geography', text: 'So the notebooks that lasted were rooms you could walk back into in the dark' });
-  await addWork({ title: 'Winter Ferry', kind: 'novel', chTitle: '', plan: { status: 'thought', questions: ['What stays on the pier when the last winter ferry leaves?'] } });
+  const p = await open(a, '#studio/projects', 'proof');
+  await p.waitForSelector('.page.studio-projects .sp-list .sp-row');
+  const names = () => p.locator('.page.studio-projects > .sp-list .sp-name').allTextContents();
+  equal((await names()).length, 3, `three active projects, a line each: ${await names()}`);
+  const words = await p.locator('.sp-row', { hasText: 'Volume I' }).locator('.sp-words').textContent();
+  ok(words.includes('measured the ditch') && !/ask|<!--|\*/.test(words), `last words of the chapter you were in, as you would read them: ${words}`);
+  ok((await p.locator('.sp-row', { hasText: 'Superlong' }).locator('.sp-words').textContent()).includes('in the dark.'), 'each line ends where your writing ends');
+  equal(await p.locator('.sp-bar a[href="#studio/new"]').textContent(), 'New');
+  equal(await p.locator('.sp-bar a[href="#bring-in"]').textContent(), 'Bring in');
 
-  // Touch Volume I last so The Salt Assize is the leading project and its threads are built
-  const v1 = await a.api('GET', `/api/manuscripts/${t.MS}/draft`);
-  const v1Base = Object.fromEntries(Object.entries(v1.texts || {}).map(([k, v]) => [k, v.rev]));
-  await a.api('PUT', `/api/manuscripts/${t.MS}/draft`, {
-    base: v1Base,
-    orderRev: v1.orderRev,
-    order: v1.manuscript.chapters.map((c) => ({ n: c.n, title: c.title })),
-    texts: { '02': 'White ground stretched to the low-water stake where Ines and Hale measured the ditch beside Corviston.' },
+  // Folded: shut until you open it, and it stays open when the page is drawn again
+  const fold = p.locator('.sp-quiet > summary');
+  equal(await fold.textContent(), 'Resting and finished');
+  equal(await p.locator('.sp-quiet .sp-row:visible').count(), 0, 'resting and finished lie folded');
+  await fold.focus();
+  await p.keyboard.press('Enter');
+  equal(await p.locator('.sp-quiet .sp-row:visible').count(), 2, 'the keyboard opens the fold');
+  await p.click('.sp-divider-thought');
+  await p.waitForSelector('.sp-quick-form');
+  equal(await p.locator('.sp-quiet .sp-row:visible').count(), 2, 'what you unfolded stays unfolded');
+  await p.click('.sp-quick-cancel');
+
+  const wide = await p.evaluate(() => {
+    const page = document.querySelector('.page.studio-projects');
+    const name = [...page.querySelectorAll('.sp-row')].find((r) => r.textContent.includes('Superlong'));
+    return { over: page.scrollWidth - page.clientWidth, right: name.querySelector('.sp-name').getBoundingClientRect().right, next: name.querySelector('.sp-words').getBoundingClientRect().left };
   });
-  await a.api('GET', `/api/manuscripts/${t.MS}/people?now=1`);
+  ok(wide.over <= 1 && wide.right <= wide.next, `an unbroken title wraps in its own column: ${JSON.stringify(wide)}`);
 
-  const p = await open(a, '#studio/projects');
-  await p.waitForSelector('.page.studio.studio-projects .sp-hero');
-  await p.waitForSelector('.sp-sew-name');
-
-  equal(await p.locator('.sp-head').count(), 0, 'no redundant Studio · N projects header');
-  equal(await p.locator('.sp-hero-threads-key').count(), 0, 'no separate thread key');
-  ok((await p.locator('.sp-divider-new').textContent()).includes('New project'), 'New project sits on divider line');
-  ok((await p.locator('.sp-sew-name').count()) >= 1, 'thread names stand at the end of their own threads');
-
-  const tabs = await p.locator('.sp-work-tab').allTextContents();
-  equal(tabs.length, 3, 'all 3 works of shared project shown');
-  ok(tabs[0].includes('Volume I') && tabs[1].includes('Volume II') && tabs[1].includes('planned') && tabs[2].includes('Film'), `works keep project order with honest labels: ${tabs.join(' | ')}`);
-
-  // Clicking Volume II switches the hero sheets live, then return to Volume I (drafted sheets + sewn threads)
-  await p.locator('.sp-work-tab').nth(1).click();
-  ok((await p.locator('.sp-hero-strip').textContent()).includes('The Melt'), 'clicking a work tab switches hero sheets');
-  await p.locator('.sp-work-tab').nth(0).click();
-  await p.waitForSelector('.sp-sheet.form-draft .sp-stopped-mark');
-  await p.waitForSelector('.sp-sew-name.is-first');
-
-  // Contrast check across all 11 themes, day and night: leaf-paper words and first sewn thread name >= 4.5:1
-  const { checked: contrastChecked, bad: contrastFailures } = await p.evaluate(async () => {
+  const { checked, bad } = await p.evaluate(async () => {
     const { dress } = await import('/ui/js/loader.js');
     const themes = [...document.querySelectorAll('link[data-lazy^="themes/"], link[href^="themes/"]')]
       .map((l) => /themes\/([\w-]+)\//.exec(l.getAttribute('href') || l.dataset.lazy || '')?.[1])
@@ -117,47 +110,165 @@ await check('3 and 10 projects render hero sheets with tail thread labels, order
       for (const lt of ['day', 'night']) {
         document.documentElement.dataset.theme = th;
         document.documentElement.dataset.light = lt;
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await new Promise((r) => setTimeout(r, 250));
         const ground = getComputedStyle(document.body).backgroundColor;
-        const checks = [
-          ['draft-body', '.sp-sheet.form-draft .sp-sheet-body', '.sp-sheet.form-draft', 'color'],
-          ['draft-foot', '.sp-sheet.form-draft .sp-sheet-foot', '.sp-sheet.form-draft', 'color'],
-          ['draft-here', '.sp-sheet.form-draft .sp-stopped-mark', '.sp-sheet.form-draft', 'color'],
-          ['leaf-prose', '.sp-leaf-prose', '.sp-leaf-front', 'color'],
-          ['thought-text', '.sp-thought-text', '.sp-thought-slip', 'color'],
-          ['sew-first', '.sp-sew-name.is-first', null, 'fill'],
-        ];
-        for (const [name, fgSel, bgSel, prop] of checks) {
-          const fgEl = document.querySelector(fgSel), bgEl = bgSel ? document.querySelector(bgSel) : null;
-          if (!fgEl) { bad.push(`${th}/${lt} missing ${name}`); continue; }
-          const fg = getComputedStyle(fgEl)[prop];
-          const bg = bgEl ? getComputedStyle(bgEl).backgroundColor : ground;
+        for (const sel of ['.sp-name', '.sp-words', '.sp-quiet > summary', '.sp-quiet .sp-name', '.sp-bar-btn']) {
+          const el = document.querySelector(sel);
+          if (!el) { bad.push(`${th}/${lt} missing ${sel}`); continue; }
           checked++;
-          const cr = ratio(fg, bg);
-          if (cr < 4.5) bad.push(`${th}/${lt} ${name}: ${cr.toFixed(2)} (${fg} on ${bg})`);
+          const cr = ratio(getComputedStyle(el).color, ground);
+          if (cr < 4.5) bad.push(`${th}/${lt} ${sel}: ${cr.toFixed(2)}`);
         }
       }
     }
-    document.documentElement.dataset.theme = 'mordant';
-    document.documentElement.dataset.light = 'day';
     return { checked, bad };
   });
-  ok(contrastChecked >= 132, `checked all 11 themes x day/night x 6 surfaces (${contrastChecked})`);
-  equal(contrastFailures.length, 0, `all 11 themes day/night meet 4.5:1 contrast: ${contrastFailures.join('; ')}`);
+  ok(checked >= 110, `checked all 11 themes, day and night (${checked})`);
+  equal(bad.length, 0, `4.5:1 everywhere: ${bad.join('; ')}`);
 
-  // Active projects below: no micro-bars, real leaf prose, pinned thought slip
-  equal(await p.locator('.sp-active-grid .sp-micro').count(), 0, 'no tiny micro-bars under active project titles');
-  ok((await p.locator('.sp-leaf-prose').textContent()).includes('walk back into'), 'active leaf shows real last sentences');
-  ok((await p.locator('.sp-thought-text').textContent()).includes('winter ferry'), 'thought-only project shows pinned thought slip');
+  // A line leads to that project's page
+  await p.locator('.sp-row', { hasText: 'Winter Ferry' }).focus();
+  await p.keyboard.press('Enter');
+  await p.waitForSelector('.page.studio-front .sf-title');
+  equal(await p.locator('.sf-title').textContent(), 'Winter Ferry');
+  await p.close();
+});
 
-  // Add 7 resting/finished projects to verify 10-project quiet ledger
-  for (let i = 1; i <= 7; i++) {
-    await addWork({ title: `Archive Piece ${i}`, kind: 'essay', stage: i <= 3 ? 'resting' : 'finished', text: 'Quiet archive text.' });
-  }
-  await p.evaluate(() => { location.hash = '#studio/projects?s=10'; });
-  await p.waitForSelector('.sp-quiet-row');
-  equal(await p.locator('.sp-quiet-row').count(), 7, '7 resting and finished rows in quiet ledger');
-  equal(await p.locator('.sp-quiet-row .sp-micro').count(), 7, 'micro strips stay in Resting and finished ledger');
+await check('strokes stand to one scale under a title where the front page has its own, and lead to their chapter', async () => {
+  const text = (n) => Array.from({ length: n }, (_, i) => `The tide came ${'in and '.repeat(i % 4)}in.`).join(' ');
+  const a = await t.archive({ title: 'Long Work', chapters: [{ n: 1, title: 'The Quay', text: text(1100) }, { n: 2, title: 'White Ground', text: text(1100) }, { n: 3, title: 'Later', text: '' }] });
+  const id = (await a.api('POST', '/api/manuscripts', { title: 'Short Essay', kind: 'essay' })).manuscript.id;
+  const d0 = await a.api('GET', `/api/manuscripts/${id}/draft`);
+  await a.api('PUT', `/api/manuscripts/${id}/draft`, { base: Object.fromEntries(Object.entries(d0.texts || {}).map(([k, v]) => [k, v.rev])), orderRev: d0.orderRev, order: [{ n: 1, title: 'One' }], texts: { '01': text(20) } });
+
+  const p = await open(a, `#studio/${t.MS}/home`, 'proof');
+  const box = (sel) => p.locator(sel).first().boundingBox();
+  await p.waitForSelector('.page.studio-front .sf-title');
+  const there = await box('.page.studio-front .sf-title');
+  await p.evaluate(() => { location.hash = '#studio/projects'; });
+  await p.waitForSelector('.sp-item[data-drawn="strokes"]');
+  const here = await box('.page.studio-projects .sf-title');
+  equal(await p.locator('.page.studio-projects .sf-title').textContent(), 'Projects');
+  ok(Math.abs(here.x - there.x) < 1.5 && Math.abs(here.y - there.y) < 1.5, `the title stands where the front page’s does: ${JSON.stringify([here, there])}`);
+
+  // How far each canvas is painted: the long work fills the width, the essay is a small part of it.
+  await p.waitForFunction(() => document.querySelectorAll('.sp-item[data-drawn="strokes"]').length === 2);
+  const reach = await p.evaluate(() => [...document.querySelectorAll('.sp-item')].map((li) => {
+    const c = li.querySelector('canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let far = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i]) far = Math.max(far, ((i - 3) / 4) % c.width);
+    return { name: li.querySelector('.sp-name').textContent, far: far / c.width };
+  }));
+  const of = (name) => reach.find((r) => r.name === name).far;
+  ok(of('Long Work') > 0.9 && of('Short Essay') < 0.15, `one scale: ${JSON.stringify(reach)}`);
+
+  const long = p.locator('.sp-item', { hasText: 'Long Work' });
+  const strip = await long.locator('.sp-strokes').boundingBox();
+  await p.mouse.move(strip.x + 8, strip.y + strip.height / 2);
+  equal(await long.locator('.sp-words').textContent(), '1 · The Quay');
+  await p.mouse.click(strip.x + 8, strip.y + strip.height / 2);
+  await p.waitForSelector('.writing-page .cm-content');
+  await p.waitForFunction((h) => location.hash === h, `#studio/${t.MS}/01`);
+
+  await p.evaluate(() => { location.hash = '#studio/projects'; });
+  await p.waitForSelector('.sp-item[data-drawn="strokes"]');
+  await long.locator('.sp-row').focus();
+  await p.keyboard.press('ArrowRight');
+  await p.keyboard.press('ArrowRight');
+  await p.keyboard.press('ArrowRight');
+  equal(await long.locator('.sp-words').textContent(), '3 · Later', 'Right goes along the chapters and stops at the last');
+  await p.keyboard.press('ArrowLeft');
+  await p.keyboard.press('Enter');
+  await p.waitForFunction((h) => location.hash === h, `#studio/${t.MS}/02`);
+  await p.close();
+});
+
+await check('with only resting and finished ones they are unfolded, and with none it is the blank first page', async () => {
+  const a = await t.archive({ title: 'Old Harbour', chapters: [{ n: 1, title: 'One', text: 'The harbour slept.' }] });
+  await a.api('PATCH', `/api/manuscripts/${t.MS}`, { stage: 'resting' });
+  const id = (await a.api('POST', '/api/manuscripts', { title: 'Salt Letters', kind: 'novel' })).manuscript.id;
+  await a.api('PATCH', `/api/manuscripts/${id}`, { stage: 'finished' });
+  const p = await open(a);
+  await p.waitForSelector('.sp-quiet .sp-row:visible');
+  equal(await p.locator('.sp-quiet .sp-row:visible').count(), 2, 'nothing else to show, so they are open');
+  await p.close();
+
+  const empty = await t.archive(null);
+  const q = await open(empty);
+  await q.waitForSelector('.blank-sheet');
+  equal(await q.evaluate(() => location.hash), '#studio');
+  equal(await q.locator('.page.studio-projects').count(), 0);
+  await q.close();
+});
+
+// A second work beside the archive's own, with these chapters' texts.
+async function another(a, title, texts) {
+  const id = (await a.api('POST', '/api/manuscripts', { title })).manuscript.id;
+  const d0 = await a.api('GET', `/api/manuscripts/${id}/draft`);
+  await a.api('PUT', `/api/manuscripts/${id}/draft`, { base: Object.fromEntries(Object.entries(d0.texts || {}).map(([k, v]) => [k, v.rev])), orderRev: d0.orderRev, order: texts.map((_, i) => ({ n: i + 1, title: `Chapter ${i + 1}` })), texts: Object.fromEntries(texts.map((x, i) => [String(i + 1).padStart(2, '0'), x])) });
+  return id;
+}
+const sentences = (n) => Array.from({ length: n }, (_, i) => `The tide came ${'in and '.repeat(i % 4)}in.`).join(' ');
+// What is painted in a work's canvas: how far right and how far down it begins, in the page's pixels.
+const painted = (p, title) => p.locator('.sp-item', { hasText: title }).evaluate((li) => {
+  const c = li.querySelector('canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, dpr = c.width / c.clientWidth;
+  let far = 0, top = c.height;
+  for (let i = 3; i < d.length; i += 4) if (d[i]) { far = Math.max(far, ((i - 3) / 4) % c.width); top = Math.min(top, Math.floor((i - 3) / 4 / c.width)); }
+  const strip = li.querySelector('.sp-strokes').getBoundingClientRect(), name = li.querySelector('.sp-row').getBoundingClientRect();
+  return { wide: (far + 1) / dpr - 12, far: far / c.width, gap: strip.top + top / dpr - name.bottom, height: strip.height };
+});
+
+await check('the strokes of a very short work stand under its own title, not at the foot of a tall strip', async () => {
+  const a = await t.archive({ title: 'Long Work', chapters: [{ n: 1, title: 'The Quay', text: sentences(900) }] });
+  await another(a, 'Short Essay', ['One sentence.']);
+  const p = await open(a);
+  await p.waitForFunction(() => document.querySelectorAll('.sp-item[data-drawn="strokes"]').length === 2);
+  const essay = await painted(p, 'Short Essay'), long = await painted(p, 'Long Work');
+  ok(essay.gap >= 0 && essay.gap < 16 && essay.height < 40 && essay.wide >= 8, `the essay: ${JSON.stringify(essay)}`);
+  ok(long.gap >= 0 && long.gap < 16 && long.height > 120, `the long one keeps its height: ${JSON.stringify(long)}`);
+  await p.close();
+});
+
+await check('a letter’s new remarks show on the page without a change to the text, while it stands and on coming back', async () => {
+  const a = await t.archive({ title: 'Long Work', chapters: [{ n: 1, title: 'The Quay', text: 'Ines counted the barrels twice. Hale did not wait for her.' }] });
+  await another(a, 'Winter Ferry', ['The ferry was late.']);
+  const p = await open(a);
+  // A remark's mark is the only bar seven pixels high.
+  await p.evaluate(() => {
+    const proto = Object.getPrototypeOf(document.createElement('canvas').getContext('2d')), fill = proto.fillRect;
+    window.marks = new Set();
+    proto.fillRect = function (x, y, w, h) { if (h === 7) window.marks.add(this.canvas.closest('.sp-item').querySelector('.sp-name').textContent); return fill.call(this, x, y, w, h); };
+  });
+  await p.waitForFunction(() => document.querySelectorAll('.sp-item[data-drawn="strokes"]').length === 2);
+  equal(await p.evaluate(() => window.marks.size), 0, 'no letter yet');
+  const letter = (id) => {
+    fs.mkdirSync(path.join(a.at, 'letters'), { recursive: true });
+    const raw = fs.readFileSync(a.file(1), 'utf8');
+    fs.writeFileSync(path.join(a.at, 'letters', `${id}.json`), JSON.stringify({ id, date: id.slice(2, 12), at: new Date().toISOString(), ended: new Date().toISOString(), agent: 'claude', state: 'done', about: { chapters: [1] }, cold: false, seen: true, letter: 'The count is right.', read: {}, reading: { remarks: [{ id: 'r1', kind: 'fails', state: 'open', says: 'Twice?', n: 1, place: anchor(raw, 0, 5, false) }], laws: [], dropped: [] } }));
+  };
+  letter('l-2026-12-30-1a2b3c');
+  await p.waitForFunction(() => window.marks.has('Long Work'));
+  await p.evaluate(() => { location.hash = '#studio/new'; });
+  await p.waitForSelector('.page.studio-projects', { state: 'detached' });
+  await p.evaluate(() => { window.marks.clear(); location.hash = '#studio/projects'; });
+  await p.waitForFunction(() => window.marks.has('Long Work'));
+  await p.close();
+});
+
+await check('a work of three hundred chapters gives up its gaps, and does not press the others to nothing', async () => {
+  const a = await t.archive({ title: 'Many Small', chapters: Array.from({ length: 300 }, (_, i) => ({ n: i + 1, title: `${i + 1}`, text: sentences(12) })) });
+  await another(a, 'A Normal Novel', Array.from({ length: 5 }, () => sentences(600)));
+  const p = await open(a);
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await p.waitForFunction(() => document.querySelectorAll('.sp-item[data-drawn="strokes"]').length === 2, null, { timeout: 30000 });
+  const many = await painted(p, 'Many Small'), normal = await painted(p, 'A Normal Novel');
+  ok(normal.far > 0.5, `the novel keeps its length: ${JSON.stringify(normal)}`);
+  ok(many.far > 0.5 && many.far <= 1, `the three hundred fit: ${JSON.stringify(many)}`);
+  // The last chapter is drawn inside the page, not past its edge.
+  await p.locator(".sp-item", { hasText: "Many Small" }).locator(".sp-row").focus();
+  for (let i = 0; i < 300; i += 1) await p.keyboard.press('ArrowRight');
+  equal(await p.locator('.sp-item', { hasText: 'Many Small' }).locator('.sp-words').textContent(), '300 · 300');
+  ok((await p.evaluate(() => { const r = document.querySelector('.page.studio-projects'); return r.scrollWidth - r.clientWidth; })) <= 1, 'no sideways scroll');
   await p.close();
 });
 

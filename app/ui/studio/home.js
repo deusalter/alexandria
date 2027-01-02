@@ -3,10 +3,12 @@ import { dec, enc } from '../js/address.js';
 import { altKey } from '../js/commands.js';
 import { h, shape } from '../js/dom.js';
 import { folderTier, isOldPaper } from './living.js';
+import { classifyLooseNote, LOOSE_GROUP_LABELS } from './loose-groups.js';
 import { planKeeper } from './plan-keeper.js';
 import { projectHref } from './switcher.js';
 import { makeQuickThoughtBar } from './thought.js';
 import { UNTITLED } from './basics.js';
+import { formatCitationText, getCachedSourcesIndex, loadSourcesIndex, replaceCitationsInText } from './cite-plain.js';
 import { pieces, spoken } from './inline.js';
 
 const num = (n) => Number(n || 0).toLocaleString('en');
@@ -25,9 +27,9 @@ function foldIcon(folded) {
   return s;
 }
 
-/** Strip light Markdown syntax for sheet excerpts without inventing words. */
+/** Strip light Markdown syntax for sheet excerpts without inventing words, keeping readable citations. */
 function stripMarkdownInline(text) {
-  return spoken(String(text || ''))
+  return spoken(replaceCitationsInText(String(text || '')))
     .replace(/`/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -63,7 +65,7 @@ function renderNoteInline(text, onWikiLink, open = false) {
     i = p.to;
     if (p.kind === 'esc') { pushPlain(text.slice(p.from + 1, p.to)); continue; }
     if (p.kind === 'note' || p.kind === 'ref') continue;
-    if (p.kind === 'cite') { pushPlain(p.text); continue; }
+    if (p.kind === 'cite') { pushPlain(formatCitationText(p.text)); continue; }
     if (p.kind === 'link') {
       const inner = text.slice(p.from + p.a, p.to - p.b);
       if (text.startsWith('[[', p.from)) {
@@ -127,6 +129,7 @@ function drawWaitingCords() {
 }
 
 export const hasUnsavedPlans = () => planKeeper.hasUnsaved();
+export const settleUnsavedPlans = () => planKeeper.settle();
 
 export function mountFolderHome(host, route, ctx) {
   const folder = dec(String(route.arg || '').replace(/^folder\//, '')).replace(/^\/+|\/+$/g, '');
@@ -158,7 +161,9 @@ export function mountFolderHome(host, route, ctx) {
 
   function renderAll({ keepFindFocus = false } = {}) {
     const pool = folderNotes(), living = pool.filter((n) => !isOldPaper(n.path, [folder]));
-    const firstThought = cleanExcerpt(living[0]?.opening || living[0]?.title || pool[0]?.opening || '', 220);
+    const newestLeaves = [...(living.length ? living : pool)]
+      .sort((a, b) => Number(b.mtime_ms || 0) - Number(a.mtime_ms || 0))
+      .slice(0, 3);
     const otherProj = studioProjects.filter((p) => !(p.notesOnly && p.folder?.toLowerCase() === folder.toLowerCase()));
     const menu = h('div', { class: 'sh-works-menu', hidden: !switcherOpen, role: 'menu' },
       ...otherProj.map((p) => h('a', { class: 'sh-works-item', role: 'menuitem', href: projectHref(p) }, p.title || UNTITLED)),
@@ -171,12 +176,21 @@ export function mountFolderHome(host, route, ctx) {
     }, otherProj.length > 2 ? 'All projects' : 'More');
     const worksEl = h('div', { class: 'sh-works' }, ...otherProj.slice(0, 1).map((p) => h('a', { class: 'sh-works-btn sh-proj-direct', href: projectHref(p) }, p.title || UNTITLED)), toggleBtn, menu);
     headerEl.replaceChildren(
-      h('div', { class: 'sh-head-left' }, h('h1', { class: 'sh-work-title sh-folder-heading' }, folder.split('/').pop() || folder), worksEl, h('span', { class: 'sh-stats' }, plural(pool.length, 'note', 'notes'))),
-      h('div', { class: 'sh-head-right' }, h('button', { type: 'button', class: 'sh-write-btn sh-continue-btn', onclick: beginWriting }, h('span', { class: 'sh-write-label' }, 'Write')))
+      h('div', { class: 'sh-head-left' }, h('h1', { class: 'sh-work-title sh-folder-heading' }, folder.split('/').pop() || folder), worksEl),
+      h('div', { class: 'sh-head-right' }, h('button', { type: 'button', class: 'sh-write-btn sh-continue-btn', onclick: beginWriting }, h('span', { class: 'sh-write-label' }, 'Begin a draft')))
     );
-    panoramaEl.replaceChildren(h('div', { class: 'sh-solo-stage' }, drawWaitingCords(),
-      h('div', { class: 'sh-col sh-chapter sh-solo-col is-selected form-thought', tabindex: '0' },
-        h('div', { class: 'sh-sheet form-thought sh-solo-sheet' }, h('span', { class: 'sh-solo-pin', 'aria-hidden': 'true' }), firstThought ? h('div', { class: 'sh-sheet-body is-thought' }, firstThought) : null))));
+    panoramaEl.replaceChildren(h('div', { class: 'sh-solo-stage sh-leaves-stage' }, drawWaitingCords(),
+      ...(newestLeaves.length
+        ? newestLeaves.map((note, idx) => h('a', {
+            class: `sh-col sh-chapter sh-solo-col form-thought${idx === 0 ? ' is-selected' : ''}`,
+            href: '#human-memory/n/' + enc(note.path),
+          },
+            h('div', { class: 'sh-sheet form-thought sh-solo-sheet' },
+              h('span', { class: 'sh-solo-pin', 'aria-hidden': 'true' }),
+              h('div', { class: 'sh-sheet-title' }, note.title || UNTITLED),
+              cleanExcerpt(note.opening || '', 190) ? h('div', { class: 'sh-sheet-body is-thought' }, cleanExcerpt(note.opening || '', 190)) : null)))
+        : [h('div', { class: 'sh-col sh-chapter sh-solo-col is-selected form-thought', tabindex: '0' },
+            h('div', { class: 'sh-sheet form-thought sh-solo-sheet' }, h('span', { class: 'sh-solo-pin', 'aria-hidden': 'true' })))])));
 
     const rulesMount = h('div', { class: 'sh-project-rules', 'data-project-rules': folder });
     const head = h('div', { class: 'sh-notes-head' }, h('h2', { class: 'sh-notes-head-title' }, `The notes of this project · ${num(pool.length)}`), h('a', { class: 'sh-notes-open', href: '#human-memory/f/' + enc(folder) }, 'In Notes'));
@@ -190,7 +204,14 @@ export function mountFolderHome(host, route, ctx) {
             expandedNotePath = isOpen ? null : note.path; renderAll();
             if (!isOpen && !noteBodyCache.has(note.path)) {
               const r = await ctx.api('GET', '/api/notes/file?' + new URLSearchParams({ path: note.path })).catch(() => null);
-              if (!dead && r?.note) { noteBodyCache.set(note.path, r.note.content || ''); if (expandedNotePath === note.path) renderAll(); }
+              if (!dead && r?.note) {
+                const bodyText = r.note.content || '';
+                noteBodyCache.set(note.path, bodyText);
+                if (bodyText.includes('@') && !getCachedSourcesIndex()?.size) {
+                  loadSourcesIndex(ctx.api).then((idx) => { if (idx?.size && !dead && expandedNotePath === note.path) renderAll(); });
+                }
+                if (expandedNotePath === note.path) renderAll();
+              }
             }
           },
         }, note.title || UNTITLED),
@@ -226,11 +247,33 @@ export function mountFolderHome(host, route, ctx) {
         : h('p', { class: 'sh-notes-none' }, 'Nothing matches.');
     } else {
       const groups = new Map(), oldNotes = [];
+      const subNames = new Set();
+      for (const note of pool) {
+        if (isOldPaper(note.path, [folder])) continue;
+        const relSub = String(note.folder || '').slice(folder.length + 1);
+        if (relSub) subNames.add(relSub.toLowerCase());
+      }
       for (const note of pool) {
         if (isOldPaper(note.path, [folder])) { oldNotes.push(note); continue; }
-        const rel = String(note.folder || '').slice(folder.length + 1) || folder.split('/').pop();
-        if (!groups.has(rel)) groups.set(rel, { key: rel, label: rel, tier: folderTier(note.folder, [folder]), notes: [] });
-        groups.get(rel).notes.push(note);
+        const relSub = String(note.folder || '').slice(folder.length + 1);
+        let key, label, tier;
+        if (relSub) {
+          key = relSub; label = relSub; tier = folderTier(note.folder, [folder]);
+        } else {
+          const kind = classifyLooseNote(note);
+          if (kind) {
+            const lbl = LOOSE_GROUP_LABELS[kind];
+            key = subNames.has(lbl.toLowerCase()) ? lbl : `__loose__:${kind}`;
+            label = lbl;
+            tier = 0;
+          } else {
+            key = folder.split('/').pop();
+            label = key;
+            tier = 1;
+          }
+        }
+        if (!groups.has(key)) groups.set(key, { key, label, tier, notes: [] });
+        groups.get(key).notes.push(note);
       }
       const list = [...groups.values()].sort((a, b) => a.tier - b.tier || b.notes.length - a.notes.length || a.label.localeCompare(b.label));
       if (oldNotes.length) list.push({ key: '__old_paper__', label: 'Old paper', tier: 2, oldPaper: true, notes: oldNotes });
@@ -282,6 +325,9 @@ export function mountFolderHome(host, route, ctx) {
     allArchiveNotes = (notesRes?.notes || []).filter((n) => n.kind === 'markdown');
     studioProjects = projRes?.projects || [];
     renderAll();
+    if (!getCachedSourcesIndex()?.size && folderNotes().some((n) => String(n.opening || '').includes('@'))) {
+      loadSourcesIndex(ctx.api).then((idx) => { if (idx?.size && !dead) renderAll(); });
+    }
   }
 
   const ready = load().catch(() => { if (!dead) root.replaceChildren(h('p', { class: 'desk-gone' }, 'This project folder could not be opened.')); });

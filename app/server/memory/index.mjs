@@ -30,6 +30,7 @@ export {
   chaptersForRules,
   entriesForRules,
   footnotesBesideRules,
+  loadTrashedAnnotations,
   entriesNow,
   learnEntryRules,
   entriesAsked,

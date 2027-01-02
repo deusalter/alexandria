@@ -2,9 +2,9 @@
    line to write on at the end. All but the last exchange fold to a line, and what nobody took. docs/design/mind.md says why. */
 import { questionWords } from '../project-rules.js';
 import { A, AGENTS, agentName, api } from '../archive.js';
-import { commandOf, heldKey, keyName, keyed } from '../commands.js';
+import { commandOf, heldKey, keyLabel, keyName, keyed } from '../commands.js';
 import { h } from '../dom.js';
-import { preserveAnswerScroll, renderAnswer, renderAnswerInto } from './answer-md.js';
+import { preserveAnswerScroll, quietKnows, renderAnswer, renderAnswerInto } from './answer-md.js';
 import { hand } from '../hand.js';
 import { calm, registerOverlay } from '../overlay.js';
 import { go } from '../router.js';
@@ -51,6 +51,7 @@ export function dialogue(act) {
   const send = h('button', { type: 'submit', class: 'mbt dl-send' }, 'Ask');
   const who = h('div', { class: 'dl-who', role: 'group', 'aria-label': 'Who answers' }),
     modelSlot = h('div', { class: 'dl-model-slot', hidden: true }),
+    failedRow = h('div', { class: 'dl-failed-draft', role: 'status', hidden: true }),
     foot = h('div', { class: 'dl-foot' }),
     notice = h('p', { class: 'dl-notice', hidden: true }),
     way = h('div', { hidden: true }),
@@ -76,6 +77,7 @@ export function dialogue(act) {
     title,
     said,
     form,
+    failedRow,
     who,
     modelSlot,
     beside,
@@ -111,7 +113,7 @@ export function dialogue(act) {
   const submit = e => {
     if (e) e.preventDefault();
     const words = line.value.trim();
-    if (!words) line.focus();
+    if (!words) line.focus({ preventScroll: true });
     else if (now.slip) now.slip.off();
     else if (!running() && act.send(words)) {
       moreOpen = false;
@@ -131,6 +133,7 @@ export function dialogue(act) {
   const selBarReg = registerOverlay({
     el: selBar,
     group: 'selbar',
+    lies: false,
     coexist: true,
     dismissOutside: true,
     restoreFocus: false,
@@ -232,6 +235,7 @@ export function dialogue(act) {
 
   let everConnected = false;
   const cleanupWordLook = () => {
+    if (waitTimer) { clearInterval(waitTimer); waitTimer = 0; }
     hideSelBar();
     selBarReg.destroy();
     selBar.remove();
@@ -267,8 +271,7 @@ export function dialogue(act) {
         renderFoot();
         foot.querySelector('.dl-more')?.focus({ preventScroll: true });
         if (act.grown) act.grown();
-      } else if (running()) act.stop();
-      else { cleanupWordLook(); act.close(); }
+      } else { cleanupWordLook(); act.close(); }
     }
     // The keys of the page are not for somebody writing; what is held and leads elsewhere from everywhere, such as Ctrl K, is.
     if (!heldKey(e) || !commandOf(keyName(e))) e.stopPropagation();
@@ -294,7 +297,7 @@ export function dialogue(act) {
       return;
     }
     const quickBtn = !now.turns.length && !now.slip && !line.disabled && have?.length && act.quick
-      ? button('Quick', () => { moreOpen = false; act.quick(); }, { class: 'mbt dl-quick', title: 'Quick question (Shift+A)', 'aria-label': 'Quick question' })
+      ? button('Quick', () => { moreOpen = false; act.quick(); }, { class: 'mbt dl-quick', title: `Quick question (${keyLabel('Shift A')})`, 'aria-label': 'Quick question' })
       : null;
     const earlierBtn = !now.turns.length && !now.slip && empty && now.hasEarlier && act.earlier
       ? button('Earlier', () => { moreOpen = false; act.earlier(); }, { class: 'mbt dl-earlier' })
@@ -317,13 +320,18 @@ export function dialogue(act) {
       return;
     }
     sendOff.hidden = !errandReady;
-    const all = [quickBtn, earlierBtn, upBtn, workBtn, ...otherBtns, openBtn, keepBtn, errandReady ? sendOff : null, removeBtn].filter(Boolean);
+    const all = [quickBtn, earlierBtn, workBtn, keepBtn, upBtn, ...otherBtns, openBtn, errandReady ? sendOff : null, removeBtn].filter(Boolean);
     const shown = [];
-    const lead = quickBtn || earlierBtn || workBtn || upBtn || otherBtns[0];
-    if (lead) shown.push(lead);
-    if (openBtn && !shown.includes(openBtn)) shown.push(openBtn);
+    if (!answered.length) {
+      const lead = quickBtn || earlierBtn;
+      if (lead) shown.push(lead);
+    } else {
+      const longOrMulti = Boolean(footState.multiTurn) || (said.scrollHeight > said.clientHeight + 24) || (said.textContent || '').length > 900;
+      const lead = workBtn || keepBtn || upBtn || otherBtns[0];
+      if (lead) shown.push(lead);
+      if (longOrMulti && openBtn && !shown.includes(openBtn)) shown.push(openBtn);
+    }
     const rest = all.filter(b => !shown.includes(b));
-    while (shown.length < 2 && rest.length) shown.push(rest.shift());
     if (!rest.length) {
       moreOpen = false;
       foot.replaceChildren(...shown);
@@ -346,7 +354,7 @@ export function dialogue(act) {
     const empty = !line.value.trim();
     const writing = !!now.slip || !empty || !now.turns.length;
     const inLeaf = Boolean(el.closest('.at-leaf'));
-    who.hidden = running() || who.childElementCount < 2 || !writing;
+    who.hidden = running() || !who.childElementCount || !writing;
     if (inLeaf) {
       if (writing !== lastWriting || (!now.turns.length && empty !== lastEmpty)) renderFoot();
       send.hidden = !!now.slip;
@@ -370,11 +378,14 @@ export function dialogue(act) {
     const isOpen = knowsOpen.has(key);
     const items = Array.isArray(k.items) ? k.items : [];
     const outSet = leftOut.get(k.workId) || new Set();
+    const quietLabel = quietKnows(k.summary);
     const toggle = h(
       'button',
       {
         type: 'button',
         class: 'dl-knows-toggle',
+        title: `What it read: ${k.summary}`,
+        'aria-label': `What it read: ${k.summary}`,
         'aria-expanded': String(isOpen),
         onclick: () => {
           const next = !knowsOpen.has(key);
@@ -388,7 +399,7 @@ export function dialogue(act) {
           el.querySelector(`.dl-a[data-turn="${CSS.escape(key)}"] .dl-knows-toggle`)?.focus({ preventScroll: true });
         },
       },
-      `knows: ${k.summary}`,
+      quietLabel,
     );
     if (!isOpen || items.length === 0) return h('div', { class: 'dl-knows' }, toggle);
     const hasLiveOut = k.workId && leftOut.has(k.workId);
@@ -426,19 +437,64 @@ export function dialogue(act) {
     return h('div', { class: 'dl-knows is-open' }, toggle, list);
   }
 
+  let waitTimer = 0;
+  const elapsedText = (t) => {
+    const start = Number.isFinite(t?.startedAt) ? t.startedAt : (typeof t?.at === 'string' ? Date.parse(t.at) : NaN);
+    if (!Number.isFinite(start)) return '';
+    const mins = Math.floor((Date.now() - start) / 60_000);
+    return mins >= 1 ? ` · ${mins} min` : '';
+  };
+  function syncElapsed() {
+    if (!running() || !el.isConnected) {
+      if (waitTimer) { clearInterval(waitTimer); waitTimer = 0; }
+      return;
+    }
+    for (const t of now.turns) {
+      if (t.status !== 'streaming') continue;
+      const span = el.querySelector(`.dl-a[data-turn="${CSS.escape(t.id)}"] .dl-elapsed`);
+      if (!span) continue;
+      const text = elapsedText(t);
+      if (span.textContent !== text) span.textContent = text;
+      span.hidden = !text;
+    }
+  }
+  function ensureWaitTimer() {
+    if (running() && el.isConnected) {
+      syncElapsed();
+      if (!waitTimer) waitTimer = setInterval(syncElapsed, 15_000);
+    } else if (waitTimer) {
+      clearInterval(waitTimer);
+      waitTimer = 0;
+    }
+  }
+  const waitNodes = () => {
+    const r = now.reading;
+    if (!r) return ['is answering'];
+    return r.target ? [r.verb + ' ', h('i', null, r.target)] : [r.verb];
+  };
+
   function answer(t, retryOthers = []) {
+    const waiting = t.status === 'streaming' && !t.text;
     const body = renderAnswerInto(h('div', { class: 'ans-body' }), t.text);
     bodies.set(t, body);
-    if (t.status === 'streaming' && !t.text) body.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
     if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.shut ? act.named(t.shut) + ' is private.' : t.leftOut ? `${t.leftOut.label || 'This'} is left out for this book.` : whyNow(t.error || 'No answer came.', t.at)));
+    else if (t.status === 'stopped') body.append(h('p', { class: 'dl-stopped' }, 'Stopped.'));
     const sig = signatureParts(t.by, t.model);
     const otherButtons = !t.shut && !t.leftOut && retryOthers.length
       ? retryOthers.map(id => button('Ask ' + plain(id), () => { now.agent = id; act.too(id); }, { class: 'mbt mk-name', 'data-agent': id }))
       : [];
+    const elap = t.status === 'streaming' ? elapsedText(t) : '';
+    const whoEl = h(
+      'div',
+      { class: 'who label' },
+      h('span', { class: 'dl-sig' }, h('b', { class: 'mk-name' }, sig.agent), sig.model ? h('span', { class: 'dl-model-sig' }, ' · ' + sig.model) : null),
+      waiting ? [' ', h('span', { class: 'dl-wait ans-pulse', role: 'status' }, ...waitNodes())] : null,
+      t.status === 'streaming' ? h('span', { class: 'dl-elapsed', hidden: !elap }, elap) : null,
+    );
     return h(
       'div',
-      { class: 'dl-a summon answer mk-agent', 'data-agent': t.by, 'data-turn': t.id },
-      h('div', { class: 'who label' }, h('span', { class: 'dl-sig' }, h('b', { class: 'mk-name' }, sig.agent), sig.model ? h('span', { class: 'dl-model-sig' }, ' · ' + sig.model) : null)),
+      { class: 'dl-a summon answer mk-agent' + (waiting ? ' is-waiting' : ''), 'data-agent': t.by, 'data-turn': t.id },
+      whoEl,
       body,
       knowsRow(t),
       // It may have said that it forgot something, and nothing came of it.
@@ -469,14 +525,14 @@ export function dialogue(act) {
   }
   function exchange(x, i, all, retryOthers = []) {
     const key = x.asked ? x.asked.id : 'first';
-    if (i < all.length - 1 && !x.asked?.unsent && !unfolded.has(key))
+    if (!now.out && i < all.length - 1 && !x.asked?.unsent && !unfolded.has(key))
       return button(
         h('span', null, x.asked ? x.asked.text : agentName(x.answers[0].by)),
         () => {
           unfolded.add(key);
           draw();
         },
-        { class: 'dl-fold mk-you', 'aria-expanded': 'false' },
+        { class: 'dl-fold mk-you', 'aria-expanded': 'false', title: 'Show earlier answer' },
       );
     const isLast = i === all.length - 1;
     const crux = isLast && x.answers.length > 1 && now.crux;
@@ -514,6 +570,7 @@ export function dialogue(act) {
       agents: choice, agent: now.agent, team: now.two, name: agentName,
       modelOf: id => {
         const m = chosenModel(id, place);
+        if (choice.length === 1) return chosenModelLabel(id, m, agentList);
         return m && m !== 'auto' ? chosenModelLabel(id, m, agentList) : '';
       },
       pickModel(id, btn) {
@@ -525,7 +582,7 @@ export function dialogue(act) {
           place,
           agentList,
           inlineHost: inLeaf ? modelSlot : null,
-          onPick: () => { draw({}); line.focus(); },
+          onPick: () => { draw({}); line.focus({ preventScroll: true }); },
           onClose: () => { modelSlot.hidden = true; act.grown?.(); },
         });
         act.grown?.();
@@ -535,19 +592,26 @@ export function dialogue(act) {
         draw(pick(id));
         act.chosen?.();
         now.slip?.look();
-        line.focus();
+        line.focus({ preventScroll: true });
       },
       together: several && (() => {
         closeModelPicker(false);
         draw({ two: now.two ? null : choice });
-        line.focus();
+        line.focus({ preventScroll: true });
       }),
       calls: several && now.two && `${2 * now.two.length} calls`,
     });
-    const none = !!now.agents && !have.length; // nobody chosen: one line leads to Settings, Agents
+    const none = !!now.agents && !have.length; // nobody ready: one line explains why (none installed, signed out, or none chosen)
     form.hidden = busy || (none && !line.value.trim());
     get.hidden = !none;
-    if (none && !get.firstChild) { get.append(toAgentsSettings(() => act.close())); act.grown?.(); }
+    if (none) {
+      const nextMsg = toAgentsSettings(() => act.close(), agentList, { onAskAnyway: act.askAnyway });
+      if (get.textContent !== nextMsg.textContent) {
+        get.replaceChildren(nextMsg);
+        act.grown?.();
+      }
+    }
+    ensureWaitTimer();
     beside.hidden = !now.slip;
     const turned = now.slip ? beside.firstChild !== now.slip.el : !!beside.firstChild;
     if (turned) beside.replaceChildren(...(now.slip ? [now.slip.el] : []));
@@ -563,13 +627,34 @@ export function dialogue(act) {
     const upLabel = latestAns?.route?.strongerModel && (latestAns.route.tier === 'quick' || latestAns.by !== 'claude')
       ? (latestAns.route.strongerLabel ? `Ask ${latestAns.route.strongerLabel}` : 'Ask a stronger one')
       : null;
-    footState = { busy, answered, last, others, upLabel, latestAns, have };
+    footState = { busy, answered, last, others, upLabel, latestAns, have, multiTurn: all.length > 1 || Boolean(now.two) };
     renderFoot();
     rows();
-    if (now.notice && notice.textContent !== now.notice) announce(now.notice);
+    const noticeText = typeof now.notice === 'string' ? now.notice : (now.notice?.textContent || '');
+    if (noticeText && notice.textContent !== noticeText) announce(noticeText);
     if (turned) grow(); // the question has more room beside it, or less
     notice.hidden = !now.notice;
-    notice.textContent = now.notice || '';
+    if (!now.notice) notice.textContent = '';
+    else if (typeof now.notice === 'string') notice.textContent = now.notice;
+    else if (notice.firstChild !== now.notice) notice.replaceChildren(now.notice);
+    const fd = !now.turns.length && !now.slip && !busy ? now.failedDraft : null;
+    failedRow.hidden = !fd;
+    if (fd) {
+      const detail = fd.shut
+        ? act.named(fd.shut) + ' is private.'
+        : fd.leftOut
+          ? `${fd.leftOut.label || 'This'} is left out for this book.`
+          : fd.error
+            ? whyNow(fd.error, fd.at)
+            : '';
+      const msg = detail && /\bfail/i.test(detail) ? detail : detail ? `Last answer failed — ${detail}` : 'Last answer failed.';
+      failedRow.replaceChildren(
+        h('span', { class: 'dl-failed-draft-msg' }, msg),
+        act.retryFailed ? button('Retry', () => act.retryFailed(), { class: 'mbt dl-retry-draft' }) : null,
+      );
+    } else {
+      failedRow.replaceChildren();
+    }
     way.hidden = !now.shut || !now.notice;
     way.replaceChildren(...(way.hidden ? [] : [h('div', { class: 'dl-again' }, button('Agents may read it', () => act.openForAll(now.shut)))]));
     if (act.grown) act.grown();
@@ -581,7 +666,14 @@ export function dialogue(act) {
     /** More of an answer has arrived. */
     more(t) {
       const body = bodies.get(t);
-      if (body) renderAnswerInto(body, t.text);
+      if (body) {
+        const card = body.closest('.dl-a');
+        if (card?.classList.contains('is-waiting')) {
+          card.classList.remove('is-waiting');
+          card.querySelector('.dl-wait')?.remove();
+        }
+        renderAnswerInto(body, t.text);
+      }
       if (act.grown) act.grown();
     },
     /** Update the set of left-out refs for a book and redraw. */
@@ -617,8 +709,12 @@ export function dialogue(act) {
     },
     set words(words) {
       line.value = words;
+      const none = !!now.agents && !(now.agents || []).length;
+      const wasHidden = form.hidden;
+      form.hidden = running() || (none && !line.value.trim());
       grow();
       rows();
+      if (wasHidden !== form.hidden && act.grown) act.grown();
     },
     /** Whether you are here, or nowhere else (the button you pressed is gone). */
     get attended() {
@@ -629,7 +725,13 @@ export function dialogue(act) {
     /** While an answer comes there is no line to write on, but Esc still stops it. */
     wait: hold,
     focus(words) {
-      if (words != null) line.value = words;
+      if (words != null) {
+        line.value = words;
+        const none = !!now.agents && !(now.agents || []).length;
+        const wasHidden = form.hidden;
+        form.hidden = running() || (none && !line.value.trim());
+        if (wasHidden !== form.hidden && act.grown) act.grown();
+      }
       grow();
       rows();
       line.focus({ preventScroll: true });

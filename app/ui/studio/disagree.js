@@ -1,7 +1,7 @@
 // Two passages that cannot both be true, found by an agent you ask about one name. What it found is kept in the archive and
 // looked up in the text as it stands: when you have changed one of the two, it is gone. “This is meant” puts it away for good.
 import { stands } from '../desk/passage.js';
-import { yourAgents } from '../js/yours.js';
+import { agentListNow, pickAgent, yourAgents } from '../js/yours.js';
 import { bodyOf, sectionOf } from './text.js';
 import { same } from './said.js';
 
@@ -11,7 +11,7 @@ const many = (n) => (n === 1 ? 'a contradiction' : n + ' contradictions');
 export function makeDisagreements(o) {
   const url = `/api/manuscripts/${encodeURIComponent(o.id)}/disagreements`; let list = [], who = [], run = null, dead = false, left = 0, told = Promise.resolve();
   async function load() {
-    if (!o.agents) return; if (!who.length) yourAgents().then((have) => { const last = o.store.get('lastAgent', null); who = o.agents.ids.filter((id) => have.includes(id)).sort((x, y) => (y === last) - (x === last)); if (who.length && !dead) o.drawn(); }).catch(() => { /* then there are none to ask */ });
+    if (!o.agents) return; if (!who.length) yourAgents().then((have) => { const allowed = o.agents.ids.filter((id) => have.includes(id)); const first = pickAgent(allowed, agentListNow()); who = allowed.sort((x, y) => (y === first) - (x === first)); if (who.length && !dead) o.drawn(); }).catch(() => { /* then there are none to ask */ });
     const d = await o.api('GET', url).catch(() => null); if (d && !dead) list = d.disagreements;
   }
   // Those about this line whose two passages both stand in the text now: [{ d, first: { n, off, long }, second }].

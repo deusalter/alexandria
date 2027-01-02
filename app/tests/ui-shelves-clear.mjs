@@ -135,6 +135,28 @@ try {
         }
       }
 
+      // Painted spine bands & manuscript stitches (.gl-bands, .gl-stitches positioned via spineFreeBand)
+      for (const layer of b.querySelectorAll('[data-bands]')) {
+        if (getComputedStyle(layer).display === 'none') continue;
+        const ys = String(layer.dataset.bands || '').split(',').map(Number).filter(n => Number.isFinite(n));
+        for (const y of ys) {
+          const bandTop = br.top + y - 2;
+          const bandBot = br.top + y + 2;
+          if (tr.top < bandBot + 1 && tr.bottom > bandTop - 1) {
+            issues.push(`"${label}" meets ${layer.className} at y=${y} (text ${Math.round(tr.top - br.top)}..${Math.round(tr.bottom - br.top)})`);
+          }
+        }
+      }
+
+      // .lib-label framing rules (inset 0 1px / inset 0 -1px on .st-spine/.m-spine)
+      if (isLabel) {
+        const spBox = b.querySelector('.st-spine, .m-spine')?.getBoundingClientRect();
+        if (spBox && getComputedStyle(b.querySelector('.st-spine, .m-spine')).boxShadow !== 'none') {
+          if (tr.top < spBox.top + 1.5) issues.push(`"${label}" (label) meets upper framing rule (${Math.round(tr.top - spBox.top)}px)`);
+          if (tr.bottom > spBox.bottom - 1.5) issues.push(`"${label}" (label) meets lower framing rule (${Math.round(spBox.bottom - tr.bottom)}px)`);
+        }
+      }
+
       // Shared binder's tooling (.lib-tool) head/foot rules, raised bands, and ornaments
       const tool = b.querySelector('.lib-tool');
       if (tool && getComputedStyle(tool).display !== 'none') {
@@ -227,19 +249,153 @@ try {
     }
   });
 
-  await runner.check('60 books in case mode at 1920x1080 and 1280x800: no cover or spine overlap in any theme', async () => {
-    activeBody = buildCorpus(60);
-    for (const [light, vp] of [['day', { width: 1920, height: 1080 }], ['night', { width: 1280, height: 800 }]]) {
+  await runner.check('6, 40 and 500 books across all 11 themes at 1920x1080 and 1280x800: no painted band, rule, or stitch meets any spine title', async () => {
+    for (const [n, light, vp] of [
+      [6, 'night', { width: 1920, height: 1080 }],
+      [40, 'day', { width: 1920, height: 1080 }],
+      [40, 'night', { width: 1280, height: 800 }],
+      [500, 'night', { width: 1920, height: 1080 }],
+      [500, 'day', { width: 1280, height: 800 }],
+    ]) {
+      activeBody = buildCorpus(n);
       await page.setViewportSize(vp);
       for (const theme of THEMES) {
-        await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#library`, { waitUntil: 'domcontentloaded' });
+        await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&n=${n}&theme=${theme}&light=${light}#library`, { waitUntil: 'domcontentloaded' });
         await page.waitForSelector('.st-book, .m-book');
         await page.evaluate(() => document.fonts.ready);
-        await page.waitForTimeout(140);
+        await page.waitForTimeout(110);
         const issues = await measureClearance(page);
-        ok(!issues.length, `${theme}/${light} ${vp.width}x${vp.height} (60 books): ${issues.slice(0, 4).join('; ')}`);
+        ok(!issues.length, `${theme}/${light} ${vp.width}x${vp.height} (${n} books): ${issues.slice(0, 4).join('; ')}`);
       }
     }
+  });
+
+  await runner.check('space-free scripts (Japanese, Chinese, Thai) and long hyphenated words wrap whole instead of truncating, while indivisible words still ellipsize', async () => {
+    const JA = '吾輩は猫である。夏目漱石の長編小説全集第一巻上下合本版';
+    const ZH = '红楼梦曹雪芹著人民文学出版社古典文学读本丛书';
+    const TH = 'หนังสือประวัติศาสตร์แห่งท้องทะเลตะวันออกและหมู่เกาะอันไกลโพ้น';
+    const HY = 'l’anti-inflammatoire-post-traumatique';
+    const ONE = 'Supercalifragilisticexpialidocious';
+    const MULTI_BOOKS = [
+      { id: 'w-ja', title: JA, author: '夏目漱石', lang: 'ja', spineMm: 28, heightMm: 205 },
+      { id: 'w-zh', title: ZH, author: '曹雪芹', lang: 'zh', spineMm: 26, heightMm: 205 },
+      { id: 'w-th', title: TH, author: 'สุนทรภู่', lang: 'th', spineMm: 26, heightMm: 205 },
+      { id: 'w-hy', title: HY, author: 'Camille Laurent', lang: 'fr', spineMm: 24, heightMm: 195 },
+      { id: 'w-one', title: ONE, author: 'Clara Fenwick', lang: 'en', spineMm: 20, heightMm: 185 },
+    ];
+    activeBody = corpus + `;(() => {
+      const A = ALEXANDRIA, one = A.works.find(w => !w.id.startsWith('ms-') && ((w.chapterCount || 0) > 0 || (w.anchorTexts || []).length > 0)) || A.works[0], items = ${JSON.stringify(MULTI_BOOKS)};
+      const more = Array.from({ length: 18 }, (_, i) => {
+        const s = items[i % items.length];
+        return { ...one, id: i < items.length ? s.id : 'w-fill-' + i, title: i < items.length ? s.title : 'Notes ' + i, short: '', author: s.author, authorSort: s.author, lang: s.lang, spineMm: s.spineMm, heightMm: s.heightMm, status: 'unread', progress: 0 };
+      });
+      A.works.splice(0, A.works.length, ...more);
+      if (A.reindex) A.reindex();
+    })();`;
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=glossa&light=night#library`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.st-book');
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(140);
+
+    // 1. Direct unit check of safeTitleWords on space-free scripts, hyphenated words, and indivisible Latin words
+    const direct = await page.evaluate(async ({ JA, ZH, TH, HY, ONE }) => {
+      const { safeTitleWords } = await import('/ui/js/shelf-plan.js');
+      const seg = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+      const measure = (t, px) => [...seg.segment(t)].length * px * 0.72;
+      return {
+        ja: safeTitleWords(JA, 130, 14, measure),
+        zh: safeTitleWords(ZH, 130, 14, measure),
+        th: safeTitleWords(TH, 160, 14, measure),
+        hy: safeTitleWords(HY, 180, 14, measure),
+        one: safeTitleWords(ONE, 150, 14, measure),
+      };
+    }, { JA, ZH, TH, HY, ONE });
+    ok(direct.ja === JA, `Japanese title must not be truncated: got "${direct.ja}"`);
+    ok(direct.zh === ZH, `Chinese title must not be truncated: got "${direct.zh}"`);
+    ok(direct.th === TH, `Thai title must not be truncated: got "${direct.th}"`);
+    ok(direct.hy === HY, `Hyphenated title must not be truncated: got "${direct.hy}"`);
+    ok(direct.one.endsWith('…') && direct.one.length < ONE.length, `Indivisible Latin word must ellipsize: got "${direct.one}"`);
+
+    // 2. Rendered spines on the shelf keep full Japanese, Chinese, Thai, and hyphenated titles intact
+    for (const theme of ['glossa', 'mordant', 'tacet']) {
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=night#library`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.st-book, .m-book');
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForTimeout(120);
+      const rendered = await page.evaluate(() => {
+        const out = {};
+        for (const id of ['w-ja', 'w-zh', 'w-th', 'w-hy']) {
+          const el = document.querySelector('#book-' + id);
+          out[id] = el?.querySelector('.st-spine, .m-spine, .st-title, .m-title, .lib-flat')?.textContent?.trim() || '';
+        }
+        return out;
+      });
+      ok(rendered['w-ja'] === JA, `${theme}: Japanese spine/cover truncated to "${rendered['w-ja']}"`);
+      ok(rendered['w-zh'] === ZH, `${theme}: Chinese spine/cover truncated to "${rendered['w-zh']}"`);
+      ok(rendered['w-th'] === TH, `${theme}: Thai spine/cover truncated to "${rendered['w-th']}"`);
+      ok(rendered['w-hy'].replace(/\u2011/g, '-') === HY, `${theme}: hyphenated spine/cover truncated to "${rendered['w-hy']}"`);
+    }
+  });
+
+  await runner.check('Glossa silk ribbon hangs on the exact same book the left bar names beside Reader (40 books)', async () => {
+    activeBody = corpus + `;(() => {
+      const A = ALEXANDRIA, one = A.works.find(w => !w.id.startsWith('ms-') && ((w.chapterCount || 0) > 0 || (w.anchorTexts || []).length > 0)) || A.works[0], stress = ${JSON.stringify(STRESS_BOOKS)};
+      const more = Array.from({ length: 40 }, (_, i) => {
+        const s = stress[i % stress.length];
+        const title = i === 0 ? 'Sensations of Palermo' : i === 7 ? 'On Attentive Inferences' : (s.title + ' ' + (i + 1));
+        return {
+          ...one,
+          id: 'w-r-' + i,
+          title,
+          short: '',
+          author: s.author,
+          authorSort: s.author,
+          year: s.year + (i % 30),
+          spineMm: s.spineMm,
+          heightMm: s.heightMm,
+          status: i === 0 ? 'read' : i === 7 ? 'reading' : 'unread',
+          progress: i === 0 ? 1 : i === 7 ? 0.45 : 0,
+          timesRead: i === 0 ? 1 : 0,
+          lastOpened: '',
+        };
+      });
+      A.works.splice(0, A.works.length, ...more);
+      if (A.reindex) A.reindex();
+    })();`;
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=glossa&light=night#library`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.st-book');
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(160);
+
+    const checkAgreement = async (label) => {
+      const res = await page.evaluate(async () => {
+        const { readerTarget } = await import('/ui/js/router.js');
+        const target = readerTarget(null, { openedOnly: true });
+        const railName = document.querySelector('#rail [data-place="reader"] .rail-sub, #rail .rail-place[data-place="reader"] .rail-sub, .rail-item[data-place="reader"] .rail-sub')?.textContent?.trim() || '';
+        const ribbons = [...document.querySelectorAll('.gl-ribbon')].map(r => r.closest('.st-book')?.id || '');
+        return { targetId: target?.work?.id || null, targetLabel: target?.label || '', railName, ribbons };
+      });
+      ok(res.targetId, `${label}: expected an opened readerTarget`);
+      ok(res.ribbons.length === 1 && res.ribbons[0] === 'book-' + res.targetId,
+        `${label}: Glossa ribbon (${JSON.stringify(res.ribbons)}) must match readerTarget (book-${res.targetId} "${res.targetLabel}", rail="${res.railName}")`);
+      if (res.railName) ok(res.railName === res.targetLabel, `${label}: rail "${res.railName}" != target "${res.targetLabel}"`);
+      const palermo = await page.evaluate(() => document.querySelector('#book-w-r-0 .st-title, #book-w-r-0 .st-spine')?.textContent?.trim() || '');
+      ok(palermo === 'Sensations of Palermo', `${label}: face-out title must stay whole, got "${palermo}"`);
+    };
+
+    await checkAgreement('default 40-book opened history');
+
+    // Now switch last.reader to w-r-7 ("On Attentive Inferences") and confirm both rail and ribbon move together
+    await page.evaluate(async () => {
+      const { store } = await import('/ui/js/store.js');
+      const { redraw } = await import('/ui/js/router.js');
+      store.set('last.reader', 'w-r-7');
+      redraw({ keepScroll: false });
+    });
+    await page.waitForTimeout(160);
+    await checkAgreement('after switching last.reader to w-r-7');
   });
 } finally {
   await browser.close();

@@ -1,5 +1,6 @@
 // How many words a text has. The Studio's foot and the archive's record of writing days count alike.
 import { captioned } from './picture.js';
+import { pieces } from './inline.js';
 
 const HIDDEN = /<!--[\s\S]*?-->|\[\^[^\]\s]+\]:?|\uE000[\uE002\uE003][\uE010-\uE019]+\uE001/g;   // notes to self, the marks of footnotes, and the marks of chapters
 // The properties above a chapter, the sign of a callout, and of a link everything but the words it reads as.
@@ -28,8 +29,64 @@ export function wordsAt(text) {
   }
   return out;
 }
+const INLINE_SIGN = /[*_=~<\\]/;
+const FMT_KIND = new Set(['em', 'strong', 'both', 'u', 'mark', 'strike', 'sc']);
+function inlineCuts(line) {
+  if (!INLINE_SIGN.test(line)) return null;
+  const cut = [];
+  for (const p of pieces(line, 0, [], { open: false })) {
+    if (p.kind === 'esc') cut.push([p.from, p.from + 1]);
+    else if (FMT_KIND.has(p.kind)) {
+      if (p.a) cut.push([p.from, p.from + p.a]);
+      if (p.b) cut.push([p.to - p.b, p.to]);
+    }
+  }
+  if (!cut.length) return null;
+  cut.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  return cut;
+}
+function stripLineSigns(line) {
+  const cut = inlineCuts(line);
+  if (!cut) return line;
+  let out = '', at = 0;
+  for (const [a, b] of cut) {
+    if (a > at) out += line.slice(at, a);
+    if (b > at) at = b;
+  }
+  return at < line.length ? out + line.slice(at) : out;
+}
+/** Remove paired inline formatting signs without breaking words like ***Bram***'s. */
+export function stripInlineSigns(text) {
+  if (!text || !INLINE_SIGN.test(text)) return text;
+  return text.split('\n').map(stripLineSigns).join('\n');
+}
+/** Words of a line with original [at, end) offsets even when inline formatting signs sit inside or beside them. */
+export function wordsAtMarked(line) {
+  const cut = line ? inlineCuts(line) : null;
+  if (!cut) return wordsAt(line || '').map((w) => ({ word: w.word, at: w.at, end: w.at + w.word.length }));
+  let stripped = '', at = 0;
+  const map = [];
+  for (const [a, b] of cut) {
+    if (a > at) {
+      stripped += line.slice(at, a);
+      for (let i = at; i < a; i++) map.push(i);
+    }
+    if (b > at) at = b;
+  }
+  if (at < line.length) {
+    stripped += line.slice(at);
+    for (let i = at; i < line.length; i++) map.push(i);
+  }
+  return wordsAt(stripped).map((w) => ({
+    word: w.word,
+    at: map[w.at],
+    end: map[w.at + w.word.length - 1] + 1,
+  }));
+}
+/** The text without hidden remarks, footnotes or link targets, keeping inline formatting signs intact. */
+export const rawPlain = (text) => read(captioned(text)).replace(HIDDEN, ' ');
 /** The text without what is not words: of a picture only what is written under it stays. */
-export const plain = (text) => read(captioned(text)).replace(HIDDEN, ' ');
+export const plain = (text) => stripInlineSigns(rawPlain(text));
 export function wordsIn(text) {
   const t = plain(text);
   if (JOINED.test(t)) return wordsAt(t).length;

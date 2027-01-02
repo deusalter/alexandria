@@ -44,7 +44,8 @@ try {
         await read;
         await new Promise(requestAnimationFrame);
         const early = document.querySelectorAll('#hits .fi-hit mark').length;
-        draw();
+        draw(); // the list stands once the names of the notes are read too
+        for (const end = performance.now() + 8000; !document.querySelector('#hits').textContent && performance.now() < end;) await new Promise(requestAnimationFrame);
         return { early, text: document.querySelector('#hits').textContent };
       });
       assert.equal(reply.early, 0);
@@ -125,6 +126,39 @@ try {
       return performance.now() - start;
     }));
     assert.ok(times.sort((a, b) => a - b)[2] < 60, times.join(', ') + ' ms');
+  });
+  await runner.check('redrawing the current page keeps Search open and focused while typing, while changing place closes it', async () => {
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => { location.hash = '#library'; });
+    await page.waitForSelector('.page.library');
+    await search();
+    await page.fill(field, 'quay');
+    await settled();
+    await page.evaluate(async () => {
+      const { redraw } = await import('/ui/js/router.js');
+      redraw();
+      redraw({ keepScroll: true });
+      redraw({ waits: false });
+    });
+    await page.waitForTimeout(80);
+    assert.equal(await page.isVisible('#finder'), true, 'Search must stay open when redraw() runs');
+    assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('#finder input')), true, 'focus must stay in the Search field after redraw()');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' 1');
+    assert.equal(await page.inputValue(field), 'quay 1', 'typing must continue uninterrupted after redraw()');
+
+    // Real navigation (go / goPlace) still closes Search.
+    await page.evaluate(async () => {
+      const { go } = await import('/ui/js/router.js');
+      go('#settings/look');
+    });
+    await page.waitForFunction(() => document.getElementById('finder')?.hidden === true);
+    await search();
+    await page.evaluate(async () => {
+      const { goPlace } = await import('/ui/js/router.js');
+      goPlace('settings');
+    });
+    await page.waitForFunction(() => document.getElementById('finder')?.hidden === true);
   });
   await runner.check('no script error', async () => { assert.deepEqual(errors, []); });
 } finally { await browser?.close(); await srv?.stop(); }

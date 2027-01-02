@@ -88,7 +88,7 @@ try {
     assert.equal(stayedInText, true, 'Undo in foot must keep focus with the text, not move it back to Sources');
     await page.keyboard.press('Escape');
 
-    // 2. Contents: ArrowDown -> Tab reaches chosen row's Edit; #desk-list[role="listbox"] holds only [role="option"] (or aria-hidden) children.
+    // 2. Contents: ArrowDown -> Tab reaches chosen row's Edit; #desk-list[role="grid"] holds only [role="row"] (or aria-hidden) children, and Edit buttons sit in [role="gridcell"] (never inside [role="option"]).
     const deskList = page.locator('#desk-list');
     if (!(await deskList.isVisible().catch(() => false))) await page.keyboard.press('Alt+c');
     await deskList.waitFor({ state: 'visible', timeout: 8000 });
@@ -99,11 +99,26 @@ try {
     assert.equal(onEdit, true, 'Tab from chosen row in Contents must reach its Edit button');
     await page.keyboard.press('Enter');
     await page.locator('.pp-toc .pp-card.pp-edit:not([hidden])').waitFor({ state: 'visible', timeout: 5000 });
-    const badChildren = await page.evaluate(() => {
+    const ariaAudit = await page.evaluate(() => {
       const lb = document.getElementById('desk-list');
-      return [...lb.children].filter((el) => el.getAttribute('role') !== 'option' && el.getAttribute('aria-hidden') !== 'true').map((el) => el.className);
+      const role = lb.getAttribute('role');
+      const badChildren = [...lb.children]
+        .filter((el) => el.getAttribute('role') !== 'row' && el.getAttribute('aria-hidden') !== 'true')
+        .map((el) => el.className);
+      const editInOption = [...lb.querySelectorAll('.pp-more')].filter((b) => b.closest('[role="option"]')).length;
+      const editOutsideCell = [...lb.querySelectorAll('.pp-more')].filter((b) => !b.closest('[role="gridcell"]')).length;
+      const badRowKids = [...lb.querySelectorAll('.pp-row')].flatMap((row) =>
+        [...row.children]
+          .filter((el) => el.getAttribute('role') !== 'gridcell' && el.getAttribute('aria-hidden') !== 'true')
+          .map((el) => el.className)
+      );
+      return { role, badChildren, editInOption, editOutsideCell, badRowKids };
     });
-    assert.deepEqual(badChildren, [], '#desk-list[role=listbox] must contain only role=option rows');
+    assert.equal(ariaAudit.role, 'grid', '#desk-list must use role=grid');
+    assert.deepEqual(ariaAudit.badChildren, [], '#desk-list[role=grid] must contain only role=row rows');
+    assert.equal(ariaAudit.editInOption, 0, 'Edit buttons must never be nested inside role=option');
+    assert.equal(ariaAudit.editOutsideCell, 0, 'Edit buttons must sit inside role=gridcell');
+    assert.deepEqual(ariaAudit.badRowKids, [], 'every accessible child of a Contents row must be a gridcell');
     // Verify edit card stands directly under the edited row (chapter 2) and disappears when switching to Notes tab.
     const editGeom = await page.evaluate(() => {
       const r2 = document.querySelector('#desk-list .pp-row[aria-selected=true]')?.getBoundingClientRect();
@@ -334,72 +349,6 @@ try {
     await ctx.close();
   });
 
-  await runner.check('Studio Home drag moves chapter 1 past 2, drops on the trailing add slot, and stays quiet on no-op', async () => {
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
-    await authenticateContext(ctx, srv);
-    const page = await ctx.newPage();
-    const errors = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#studio/${msId}/home`, { waitUntil: 'domcontentloaded' });
-    await page.locator('.tb-slot[data-n="2"]').waitFor({ state: 'visible', timeout: 10000 });
-
-    const orderNow = async () => (await api('GET', `/api/manuscripts/${msId}/draft`)).json.manuscript.chapters.map((c) => c.n);
-    assert.deepEqual(await orderNow(), [1, 2, 3]);
-
-    // Drag chapter 1 onto chapter 2 -> shows .is-drop-after and moves 1 after 2 ([2, 1, 3]).
-    const sawAfterClass = await page.evaluate(() => {
-      const s1 = document.querySelector('.tb-slot[data-n="1"]') || document.querySelector('.tb-open-sheet');
-      const s2 = document.querySelector('.tb-slot[data-n="2"]');
-      const dt = new DataTransfer();
-      s1.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
-      const r2 = s2.getBoundingClientRect();
-      s2.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r2.left + r2.width / 2, clientY: r2.top + r2.height / 2 }));
-      const hadAfter = s2.classList.contains('is-drop-after');
-      s2.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r2.left + r2.width / 2, clientY: r2.top + r2.height / 2 }));
-      s1.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
-      return hadAfter;
-    });
-    assert.equal(sawAfterClass, true, 'dragging chapter 1 onto 2 should mark .is-drop-after');
-    for (let i = 0; i < 60 && (await orderNow()).join(',') !== '2,1,3'; i++) await page.waitForTimeout(100);
-    assert.deepEqual(await orderNow(), [2, 1, 3], 'chapter 1 moved after chapter 2');
-
-    // Drag chapter 2 onto trailing .tb-slot.form-add -> moves 2 to the end ([1, 3, 2]).
-    await page.evaluate(() => {
-      const s2 = document.querySelector('.tb-slot[data-n="2"]') || document.querySelector('.tb-open-sheet');
-      const add = document.querySelector('.tb-slot.form-add');
-      const dt = new DataTransfer();
-      s2.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
-      add.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
-      add.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
-      s2.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    });
-    for (let i = 0; i < 60 && (await orderNow()).join(',') !== '1,3,2'; i++) await page.waitForTimeout(100);
-    assert.deepEqual(await orderNow(), [1, 3, 2], 'chapter 2 moved to the end on trailing add slot');
-    // Wait for the second drag's status update to settle before clearing it for the no-op drop check.
-    await page.waitForFunction(() => /moved/i.test(document.querySelector('.tb-status, .sh-status')?.textContent || ''), null, { timeout: 5000 });
-    await page.waitForTimeout(150);
-
-    // Clear status then drop chapter 2 (already last) onto trailing add slot -> must NOT say "Moved".
-    await page.evaluate(() => {
-      const st = document.querySelector('.tb-status, .sh-status');
-      if (st) st.textContent = '';
-      const s2 = document.querySelector('.tb-slot[data-n="2"]') || document.querySelector('.tb-open-sheet');
-      const add = document.querySelector('.tb-slot.form-add');
-      const dt = new DataTransfer();
-      s2.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
-      add.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
-      add.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
-      s2.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    });
-    await page.waitForTimeout(300);
-    const statusText = await page.evaluate(() => document.querySelector('.tb-status, .sh-status')?.textContent || '');
-    assert.ok(!/moved/i.test(statusText), `no-op drop must not say Moved: "${statusText}"`);
-
-    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
-    await ctx.close();
-  });
-
   await runner.check('Folder Home offers Agent rules with 0 rules and opens [[links]]; Beside footnotes & notes open by keyboard and click', async () => {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     await authenticateContext(ctx, srv);
@@ -494,6 +443,221 @@ try {
     await dayLink.click();
     await page.locator('.desk-beside .sheet', { hasText: 'Checked' }).waitFor({ state: 'visible', timeout: 8000 });
     assert.ok(await page.evaluate(() => location.hash.startsWith('#studio/')), 'Daybook backlink inside Beside must stay in Studio');
+
+    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+    await ctx.close();
+  });
+
+  await runner.check('Word comments: multi-paragraph breaks, Selvedge dock reply positioning, curly quotes, anchor cleanup, and scrolled highlight', async () => {
+    const { json: wcRes } = await api('POST', '/api/manuscripts', { title: 'Word Notes Check', kind: 'novel' });
+    const wcId = wcRes.manuscript.id;
+    const dl = (await api('GET', `/api/manuscripts/${wcId}/draft`)).json;
+    const wcRevs = Object.fromEntries(Object.entries(dl.texts || {}).map(([k, v]) => [k, v.rev]));
+    const filler = Array.from({ length: 42 }, (_, i) => `Paragraph ${i + 1} of the long annotated passage along the grey winter shore with lanterns lit.`).join('\n\n');
+    const ch1 = [
+      'The <!-- ax-word-start 0 -->grey sea<!-- Word · An Editor · 2021-05-17 — First line. ↵ Second line. --><!-- ax-word-end 0 2021-05-17T14:39:00Z An%20Editor --><!-- Word · Another · 2021-05-17 — Reply note. --><!-- ax-word-end 1 2021-05-17T14:45:00Z Another reply=0 --> was still.',
+      '<!-- ax-word-start 2 -->' + filler + '<!-- Word · Long Reader · 2021-05-17 — Long span note. --><!-- ax-word-end 2 2021-05-17T15:00:00Z Long%20Reader -->',
+    ].join('\n\n');
+    await api('PUT', `/api/manuscripts/${wcId}/draft`, {
+      base: wcRevs,
+      orderRev: dl.orderRev,
+      order: [{ n: 1, title: 'Shore' }],
+      texts: { '01': ch1 },
+    });
+
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=selvedge&light=day#studio/${wcId}/01`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => Boolean(window.AX?.state?.page?.view));
+    await page.evaluate(() => document.fonts.ready);
+
+    // 1. Multi-paragraph Word comment renders on two lines in the margin.
+    await page.locator('.writing-page .note.word-note .nt').first().waitFor({ state: 'visible', timeout: 8000 });
+    const multiLine = await page.evaluate(() => {
+      const nt = document.querySelector('.writing-page .note.word-note .nt');
+      const cs = getComputedStyle(nt);
+      const lh = parseFloat(cs.lineHeight) || 18;
+      return { ws: cs.whiteSpace, h: nt.getBoundingClientRect().height, lh, text: nt.textContent };
+    });
+    assert.equal(multiLine.ws, 'pre-wrap', 'signed Word comment must preserve paragraph breaks');
+    assert.ok(multiLine.h >= multiLine.lh * 1.6, `multi-paragraph Word comment must wrap onto two lines: ${JSON.stringify(multiLine)}`);
+
+    // 2. Long ranged Word comment keeps .ed-commented after scrolling past ax-word-start.
+    await page.evaluate(() => {
+      const sc = document.querySelector('.writing-page .cm-scroller');
+      sc.scrollTop = sc.scrollHeight;
+    });
+    await page.waitForFunction(() => {
+      const lines = [...document.querySelectorAll('.writing-page .cm-line')];
+      return lines.some((l) => l.textContent.includes('Paragraph 42')) && !lines.some((l) => l.textContent.includes('Paragraph 1 '));
+    });
+    const hasLongTint = await page.evaluate(() => {
+      const v = window.AX.state.page.view;
+      const line = [...document.querySelectorAll('.writing-page .cm-line')].find((l) => l.textContent.includes('Paragraph 42'));
+      return {
+        ok: Boolean(line?.querySelector('.ed-commented')),
+        vr: v.visibleRanges,
+        vp: v.viewport,
+        count: document.querySelectorAll('.writing-page .ed-commented').length,
+        html: line?.innerHTML?.slice(0, 260) ?? null,
+      };
+    });
+    assert.equal(hasLongTint.ok, true, `long ranged Word comment must keep .ed-commented highlight after its start scrolls above viewport: ${JSON.stringify(hasLongTint)}`);
+
+    // Scroll back to top for curly quote + anchor cleanup + narrow dock checks.
+    await page.evaluate(() => {
+      const sc = document.querySelector('.writing-page .cm-scroller');
+      sc.scrollTop = 0;
+    });
+    await page.waitForFunction(() => [...document.querySelectorAll('.writing-page .cm-line')].some((l) => l.textContent.includes('grey sea')));
+
+    // 3. Typing " right after <!-- ax-word-start 0 --> produces opening curly quote “ (not ”),
+    // and typing " or 's right after a commented passage or two notes on one line produces closing curly quotes (” and ’s).
+    await page.evaluate(() => {
+      const view = window.AX.state.page.view;
+      const doc = view.state.doc.toString();
+      const pos = doc.indexOf('grey sea');
+      view.dispatch({ selection: { anchor: pos } });
+      view.focus();
+    });
+    await page.keyboard.type('"');
+    const afterQuote = await page.evaluate(() => window.AX.state.page.view.state.doc.toString());
+    assert.ok(afterQuote.includes('<!-- ax-word-start 0 -->\u201Cgrey sea'), `quote after ax-word-start must be opening curly quote: ${afterQuote.slice(0, 120)}`);
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+
+    await page.evaluate(() => {
+      const view = window.AX.state.page.view;
+      const doc = view.state.doc.toString();
+      const pos = doc.indexOf(' was still.');
+      view.dispatch({ selection: { anchor: pos } });
+      view.focus();
+    });
+    await page.keyboard.type('"');
+    const afterCloseQuote = await page.evaluate(() => window.AX.state.page.view.state.doc.toString());
+    assert.ok(afterCloseQuote.includes('reply=0 -->\u201D was still.'), `quote after commented passage must be closing curly quote: ${afterCloseQuote.slice(0, 320)}`);
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+
+    await page.keyboard.type("'s");
+    const afterApos = await page.evaluate(() => window.AX.state.page.view.state.doc.toString());
+    assert.ok(afterApos.includes('reply=0 -->\u2019s was still.'), `apostrophe after commented passage must be closing curly apostrophe: ${afterApos.slice(0, 320)}`);
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+
+    // Note to self earlier on the line followed by another note at the caret keeps closing curly quote.
+    await page.evaluate(() => {
+      const view = window.AX.state.page.view;
+      const end = view.state.doc.line(2).to;
+      const sample = '\n\nHe said <!-- first note -->hello<!-- second note -->';
+      view.dispatch({ changes: { from: end, insert: sample }, selection: { anchor: end + sample.length } });
+      view.focus();
+    });
+    await page.keyboard.type('"');
+    const afterTwoNotes = await page.evaluate(() => window.AX.state.page.view.state.doc.toString());
+    assert.ok(afterTwoNotes.includes('<!-- first note -->hello<!-- second note -->\u201D'), `quote after two notes on one line must close: ${afterTwoNotes.slice(0, 420)}`);
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+
+    // 4. Walking Left over the hidden end mark to right after the reply/comment mark and pressing Backspace ONCE selects instead of deleting.
+    await page.evaluate(() => {
+      const view = window.AX.state.page.view;
+      const doc = view.state.doc.toString();
+      const lineEnd = view.state.doc.lineAt(doc.indexOf(' was still.')).to;
+      view.dispatch({ selection: { anchor: lineEnd } });
+      view.focus();
+    });
+    // Step left over " was still." (11 chars) to after ax-word-end 1, then 1 more Left over hidden ax-word-end 1 to just after the reply mark.
+    for (let i = 0; i < 12; i++) await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Backspace');
+    const afterOneBackReply = await page.evaluate(() => {
+      const st = window.AX.state.page.view.state;
+      const doc = st.doc.toString();
+      return {
+        empty: st.selection.main.empty,
+        hasParent: doc.includes('First line.'),
+        hasReply: doc.includes('Reply note.'),
+        hasEnd: doc.includes('ax-word-end 1'),
+      };
+    });
+    assert.equal(afterOneBackReply.empty, false, 'first Backspace after stepping over hidden reply end mark must select, not delete');
+    assert.equal(afterOneBackReply.hasParent && afterOneBackReply.hasReply && afterOneBackReply.hasEnd, true, `first Backspace must keep all comment words: ${JSON.stringify(afterOneBackReply)}`);
+
+    // Second Backspace removes the selected comment chain and paired start anchor; Ctrl+Z restores all.
+    await page.keyboard.press('Backspace');
+    const afterDel = await page.evaluate(() => window.AX.state.page.view.state.doc.toString());
+    assert.ok(afterDel.includes('The grey sea was still.'), `prose must stay intact after deleting Word comment: ${afterDel.slice(0, 160)}`);
+    assert.ok(!afterDel.includes('ax-word-start 0') && !afterDel.includes('ax-word-end 0') && !afterDel.includes('ax-word-end 1'), `paired Word comment anchors must be removed: ${afterDel.slice(0, 160)}`);
+    await page.keyboard.press('Control+z');
+    const afterUndo = await page.evaluate(() => window.AX.state.page.view.state.doc.toString());
+    assert.ok(afterUndo.includes('ax-word-start 0') && afterUndo.includes('ax-word-end 0') && afterUndo.includes('ax-word-end 1'), 'Ctrl+Z must restore the Word comment, reply, and start anchor');
+    await page.locator('.writing-page .note.word-reply').waitFor({ state: 'attached', timeout: 8000 });
+    const noteCount = await page.locator('.writing-page .note.word-note').count();
+    assert.equal(noteCount, 2, 'undoing deletion of a Word comment and reply must not leave duplicate margin nodes');
+
+    // 5. Narrow Selvedge view: dock reply has position: relative so ::before aligns with the reply, not parent top.
+    await page.setViewportSize({ width: 920, height: 760 });
+    await page.waitForFunction(() => document.querySelector('.writing-page')?.classList.contains('narrow'));
+    await page.locator('.writing-page .ed-mark').first().click();
+    await page.locator('.desk-dock .note.word-reply').waitFor({ state: 'visible', timeout: 8000 });
+    const dockReply = await page.evaluate(() => {
+      const reply = document.querySelector('.desk-dock .note.word-reply');
+      const cs = getComputedStyle(reply);
+      const nt = document.querySelector('.desk-dock .note.word-note .nt');
+      return { pos: cs.position, ws: getComputedStyle(nt).whiteSpace };
+    });
+    assert.equal(dockReply.pos, 'relative', 'Selvedge docked reply must be position: relative so ::before stays on the reply');
+    assert.equal(dockReply.ws, 'pre-wrap', 'docked multi-paragraph Word comment must keep white-space: pre-wrap');
+
+    // 6. Two chapters that both start comment numbering at 0: deleting chapter 2's comment never strips chapter 1's start anchor,
+    // and walking Left over a single comment's hidden end mark still requires two Backspaces.
+    const { json: twoRes } = await api('POST', '/api/manuscripts', { title: 'Two Chapters Word IDs', kind: 'novel' });
+    const twoId = twoRes.manuscript.id;
+    const dl2 = (await api('GET', `/api/manuscripts/${twoId}/draft`)).json;
+    const rev2 = Object.fromEntries(Object.entries(dl2.texts || {}).map(([k, v]) => [k, v.rev]));
+    await api('PUT', `/api/manuscripts/${twoId}/draft`, {
+      base: rev2,
+      orderRev: dl2.orderRev,
+      order: [{ n: 1, title: 'One' }, { n: 2, title: 'Two' }],
+      texts: {
+        '01': 'First <!-- ax-word-start 0 -->harbour light<!-- Word · A · 2021-05-17 — Chapter one note. --><!-- ax-word-end 0 2021-05-17T10:00:00Z A --> here.',
+        '02': 'Alpha <!-- ax-word-start 0 -->commented words<!-- Word · B · 2021-05-17 — Chapter two note. --><!-- ax-word-end 0 2021-05-17T11:00:00Z B --> end.',
+      },
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=selvedge&light=day&reload=2#studio/${twoId}/02`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => Boolean(window.AX?.state?.page?.view && window.AX.state.page.view.state.doc.toString().includes('Chapter two note.')));
+
+    // Walk Left from end of chapter 2 line (5 chars " end." + 1 Left over hidden ax-word-end 0), then Backspace once: must only select.
+    await page.evaluate(() => {
+      const view = window.AX.state.page.view;
+      const doc = view.state.doc.toString();
+      const lineEnd = view.state.doc.lineAt(doc.indexOf(' end.')).to;
+      view.dispatch({ selection: { anchor: lineEnd } });
+      view.focus();
+    });
+    for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Backspace');
+    const afterOneSingle = await page.evaluate(() => {
+      const st = window.AX.state.page.view.state;
+      const doc = st.doc.toString();
+      return { empty: st.selection.main.empty, hasNote: doc.includes('Chapter two note.'), hasEnd: doc.includes('Chapter two note. --><!-- ax-word-end 0') };
+    });
+    assert.equal(afterOneSingle.empty, false, 'single comment: first Backspace after stepping over hidden end mark must select, not delete');
+    assert.equal(afterOneSingle.hasNote && afterOneSingle.hasEnd, true, `single comment: first Backspace must preserve note words: ${JSON.stringify(afterOneSingle)}`);
+
+    // Second Backspace deletes chapter 2's comment and its start 0, while chapter 1's start 0 and end 0 stay intact.
+    await page.keyboard.press('Backspace');
+    const afterCh2Del = await page.evaluate(() => window.AX.state.page.view.state.doc.toString());
+    assert.ok(afterCh2Del.includes('Alpha commented words end.'), `chapter 2 prose must stay intact: ${afterCh2Del}`);
+    assert.ok(!afterCh2Del.includes('Chapter two note.'), 'chapter 2 comment must be removed');
+    assert.ok(afterCh2Del.includes('First <!-- ax-word-start 0 -->harbour light<!-- Word · A · 2021-05-17 — Chapter one note. --><!-- ax-word-end 0 2021-05-17T10:00:00Z A --> here.'), `chapter 1 comment and its start anchor must stay untouched: ${afterCh2Del}`);
 
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await ctx.close();

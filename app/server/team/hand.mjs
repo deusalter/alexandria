@@ -2,16 +2,43 @@
 // Nothing here reads or writes a file. A text is always with plain line ends; `asItWas` gives a file its own back.
 import { carryTraceStandsAs } from '../../ui/desk/carry.js';
 import { anchor, locate, reworded, runs } from '../../ui/desk/passage.js';
+import { endsOf, withEnds } from '../../ui/js/mind/line-ends.js';
 import { known, placeOf, traceAnchorFor } from '../../ui/team/near.js';
 import { placesOf } from '../../ui/desk/withheld.js';
 import { wordsIn } from '../../ui/studio/count.js';
+import { computeLineDiff } from '../line-diff.mjs';
 import { curled, flat, guarded } from '../manuscripts/suggestions.mjs';
 import { LARGE_DELETE_WORDS } from '../manuscripts/versions.mjs';
 
 const MOST_CHANGES = 60, MOST_PAGES = 12, LONGEST_PAGE = 60_000, LONGEST_CHANGE = 30_000, MOST_SEEN = 12;
 
 export const plain = (raw) => raw.replace(/\r\n?/g, '\n');
-export const asItWas = (raw, text) => (/\r\n/.test(raw) ? text.replace(/\n/g, '\r\n') : text);
+/** Restores `raw`'s line endings onto `text`, keeping pure LF/CRLF/CR, BOM, and per-line mixed endings intact. */
+export function asItWas(raw, text) {
+  const ends = endsOf(raw);
+  if (typeof ends === 'string') return withEnds(text, ends);
+  const diff = computeLineDiff(plain(raw), text);
+  const outEnds = [];
+  let ai = 0;
+  for (let k = 0; k < diff.length;) {
+    if (diff[k].type === 'same') {
+      outEnds.push(ends[ai] || outEnds.at(-1) || '\n');
+      ai++;
+      k++;
+      continue;
+    }
+    const remStart = ai;
+    let rem = 0, add = 0;
+    while (k < diff.length && diff[k].type !== 'same') {
+      if (diff[k].type === 'removed') { rem++; ai++; } else add++;
+      k++;
+    }
+    const like = ends[remStart + Math.min(rem, add) - 1] || ends[remStart] || outEnds.at(-1) || ends[0] || '\n';
+    for (let j = 0; j < add; j++) outEnds.push((j < rem ? ends[remStart + j] : null) || like);
+  }
+  const newlines = (text.match(/\n/g) || []).length;
+  return withEnds(text, outEnds.slice(0, newlines));
+}
 export const tidy = (s, most) => s.replace(/\s+/g, ' ').trim().slice(0, most);
 
 // ---- what it hands in ----
@@ -79,11 +106,210 @@ export function readAnswer(raw, nonce) {
 }
 
 // ---- where it stands ----
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+/** Marks paired inline emphasis delimiters (*, **, ***, _, __) on a single line so loose matching can ignore omitted italics without touching code spans or unmatched punctuation. */
+function emphasisMask(str) {
+  const n = str.length, skip = new Uint8Array(n), pair = new Int32Array(n).fill(-1), pairs = [];
+  const stack = [];
+  for (let i = 0; i < n;) {
+    const ch = str[i];
+    if (ch === '\\' && i + 1 < n) { i += 2; continue; }
+    if (ch === '\n') { stack.length = 0; i++; continue; }
+    if (ch === '`') {
+      let ticks = 1; while (i + ticks < n && str[i + ticks] === '`') ticks++;
+      let j = i + ticks, found = -1;
+      while (j < n && str[j] !== '\n') {
+        if (str[j] === '`') {
+          let t2 = 1; while (j + t2 < n && str[j + t2] === '`') t2++;
+          if (t2 === ticks) { found = j + t2; break; }
+          j += t2; continue;
+        }
+        j++;
+      }
+      i = found >= 0 ? found : i + ticks;
+      continue;
+    }
+    if (ch === '*' || ch === '_') {
+      let len = 1; while (i + len < n && str[i + len] === ch) len++;
+      if (len <= 3) {
+        const prev = i > 0 ? str[i - 1] : '', next = i + len < n ? str[i + len] : '';
+        const canOpen = !!next && !/\s/.test(next) && (ch === '*' || !WORD_CHAR.test(prev));
+        const canClose = !!prev && !/\s/.test(prev) && (ch === '*' || !WORD_CHAR.test(next));
+        let matched = -1;
+        if (canClose) {
+          for (let k = stack.length - 1; k >= 0; k--) {
+            if (stack[k].ch === ch && stack[k].len === len && str.slice(stack[k].end, i).trim()) { matched = k; break; }
+          }
+        }
+        if (matched >= 0) {
+          const open = stack[matched];
+          for (let k = open.start; k < open.end; k++) { skip[k] = 1; pair[k] = i; }
+          for (let k = i; k < i + len; k++) { skip[k] = 1; pair[k] = open.start; }
+          pairs.push({ ch, len, openStart: open.start, openEnd: open.end, closeStart: i, closeEnd: i + len });
+          stack.length = matched;
+        } else if (canOpen) {
+          stack.push({ ch, len, start: i, end: i + len });
+        }
+      }
+      i += len; continue;
+    }
+    i++;
+  }
+  return { skip, pair, pairs };
+}
+
+/** True when `[from, to)` touches one delimiter of a matched emphasis pair without wholly enclosing both delimiters. */
+function splitsEmphasisPair(pairs, from, to) {
+  if (!Array.isArray(pairs) || !pairs.length || from >= to) return false;
+  for (const p of pairs) {
+    const openTouched = p.openStart < to && p.openEnd > from;
+    const closeTouched = p.closeStart < to && p.closeEnd > from;
+    if (!openTouched && !closeTouched) continue;
+    const openWhole = p.openStart >= from && p.openEnd <= to;
+    const closeWhole = p.closeStart >= from && p.closeEnd <= to;
+    if (!openWhole || !closeWhole) return true;
+  }
+  return false;
+}
+
+/** Normalizes curly punctuation, combining marks (NFC), ellipses (... <-> …), and optionally inline emphasis or whitespace while keeping exact UTF-16 source spans. */
+function normalizeWithMap(str, { stripEmphasis = false, collapseSpace = false } = {}) {
+  const { skip, pair, pairs } = stripEmphasis ? emphasisMask(str) : { skip: null, pair: null, pairs: null };
+  const chars = [], start = [], end = [], n = str.length;
+  for (let i = 0; i < n;) {
+    if (skip && skip[i]) { i++; continue; }
+    if (collapseSpace && /\s/.test(str[i])) {
+      const wsStart = i;
+      while (i < n && /\s/.test(str[i])) i++;
+      chars.push(' '); start.push(wsStart); end.push(i);
+      continue;
+    }
+    if (str[i] === '.' && str[i + 1] === '.' && str[i + 2] === '.') {
+      chars.push('…'); start.push(i); end.push(i + 3); i += 3; continue;
+    }
+    if (str[i] === '\u2026') {
+      chars.push('…'); start.push(i); end.push(i + 1); i += 1; continue;
+    }
+    const cStart = i;
+    const cp = str.codePointAt(i);
+    i += cp > 0xffff ? 2 : 1;
+    while (i < n && !(skip && skip[i])) {
+      const nextCp = str.codePointAt(i), step = nextCp > 0xffff ? 2 : 1;
+      if (!/\p{M}/u.test(str.slice(i, i + step))) break;
+      i += step;
+    }
+    const out = flat(str.slice(cStart, i).normalize('NFC'));
+    for (let k = 0; k < out.length; k++) { chars.push(out[k]); start.push(cStart); end.push(i); }
+  }
+  return { norm: chars.join(''), start, end, skip, pair, pairs };
+}
+
+/** Finds `needle` in `text` across NFC/NFD accents, …/..., curly punctuation, and (as fallback) omitted inline emphasis. */
+export function locateLoose(text, needle, { near = null, collapseSpace = false } = {}) {
+  for (const stripEmphasis of [false, true]) {
+    const T = normalizeWithMap(text, { stripEmphasis, collapseSpace });
+    const N = normalizeWithMap(needle, { stripEmphasis, collapseSpace });
+    if (!N.norm) return { problem: 'lost' };
+    if (near !== null) {
+      let best = -1, bestDist = Infinity;
+      for (let idx = T.norm.indexOf(N.norm); idx >= 0; idx = T.norm.indexOf(N.norm, idx + 1)) {
+        const dist = Math.abs(T.start[idx] - near);
+        if (dist < bestDist) { best = idx; bestDist = dist; }
+      }
+      if (best >= 0) return { from: T.start[best], to: T.end[best + N.norm.length - 1], T, N, idx: best, stripEmphasis };
+      continue;
+    }
+    const idx = T.norm.indexOf(N.norm);
+    if (idx < 0) continue;
+    if (T.norm.indexOf(N.norm, idx + 1) >= 0) return { problem: 'twice' };
+    return { from: T.start[idx], to: T.end[idx + N.norm.length - 1], T, N, idx, stripEmphasis };
+  }
+  return { problem: 'lost' };
+}
+
+/** Maps edits computed on the agent's `mine` -> `put` back onto `text.slice(a, b)` so untouched italics, NFD accents, and ellipses stay verbatim. */
+function mapLooseRuns(text, a, b, mine, put, hit, curl) {
+  const { T, N, idx } = hit, nLen = N.norm.length, raw = runs(mine, put);
+  if (!raw.length) return [];
+  const normAtStart = (pos) => { let k = 0; while (k < nLen && N.start[k] < pos) k++; return k; };
+  const normAtEnd = (pos) => { let k = 0; while (k < nLen && N.end[k] <= pos) k++; return k; };
+  const mapped = [];
+  for (const r of raw) {
+    let rf = r.from, rt = r.to, ins = r.insert;
+    for (let k = 0; k < nLen; k++) {
+      if (N.start[k] < rf && rf < N.end[k]) { ins = mine.slice(N.start[k], rf) + ins; rf = N.start[k]; break; }
+    }
+    for (let k = 0; k < nLen; k++) {
+      if (N.start[k] < rt && rt < N.end[k]) { ins = ins + mine.slice(rt, N.end[k]); rt = N.end[k]; break; }
+    }
+    const nf = normAtStart(rf), nt = rf === rt ? nf : normAtEnd(rt);
+    let of, ot;
+    if (nf === nt) {
+      of = ot = nf > 0 ? T.end[idx + nf - 1] : a;
+    } else {
+      of = T.start[idx + nf];
+      ot = T.end[idx + nt - 1];
+      if (T.skip) {
+        while (of > a && T.skip[of - 1] && T.pair[of - 1] >= of && T.pair[of - 1] < ot) of--;
+        while (ot < b && T.skip[ot] && T.pair[ot] >= of && T.pair[ot] < ot) ot++;
+        if (!ins && of > a && ot < b && T.skip[of - 1] && T.skip[ot] && T.pair[of - 1] === ot) {
+          let o2 = of, t2 = ot;
+          while (o2 > a && T.skip[o2 - 1] && T.pair[o2 - 1] === ot) o2--;
+          while (t2 < b && T.skip[t2] && T.pair[t2] === o2) t2++;
+          if (o2 < of && t2 > ot) { of = o2; ot = t2; }
+        }
+      }
+    }
+    if (curl && !/['"]/.test(text.slice(of, ot))) ins = curled(ins);
+    // Avoid doubling an existing emphasis pair when the replacement wraps the same span in the same delimiter (e.g. *old* -> *very old* stays italic, not bold).
+    if (T.pairs?.length && ins) {
+      const wrapping = T.pairs.find((p) => p.openEnd === of && p.closeStart === ot);
+      if (wrapping) {
+        const outer = emphasisMask(ins).pairs.find((q) => q.openStart === 0 && q.closeEnd === ins.length && q.ch === wrapping.ch);
+        if (outer) {
+          const strip = Math.min(wrapping.len, outer.len);
+          ins = ins.slice(strip, ins.length - strip);
+        }
+      }
+    }
+    const rel = { from: of - a, to: ot - a, insert: ins };
+    const prev = mapped.at(-1);
+    if (prev && rel.from <= prev.to) {
+      prev.insert += text.slice(a + prev.to, a + Math.max(prev.to, rel.from)) + rel.insert;
+      prev.to = Math.max(prev.to, rel.to);
+    } else {
+      mapped.push(rel);
+    }
+  }
+  // Also deduplicate paired boundary insertions around an existing emphasis span (e.g. inserting "*very " and "*" inside *old*).
+  if (T.pairs?.length && mapped.length > 1) {
+    const there = text.slice(a, b);
+    for (const p of T.pairs) {
+      if (p.openEnd < a || p.closeStart > b) continue;
+      const oEnd = p.openEnd - a, cStart = p.closeStart - a, delim = p.ch.repeat(p.len);
+      const rOpen = mapped.find((r) => r.from === oEnd && r.to <= cStart && r.insert.startsWith(delim));
+      const rClose = mapped.find((r) => r !== rOpen && r.to === cStart && r.from >= oEnd && r.insert.endsWith(delim));
+      if (!rOpen || !rClose) continue;
+      const innerRuns = mapped
+        .filter((r) => r.from >= oEnd && r.to <= cStart)
+        .map((r) => ({ from: r.from - oEnd, to: r.to - oEnd, insert: r.insert }));
+      const inner = reworded(there.slice(oEnd, cStart), innerRuns);
+      const outer = emphasisMask(inner).pairs.find((q) => q.openStart === 0 && q.closeEnd === inner.length && q.ch === p.ch);
+      if (outer) {
+        const strip = Math.min(p.len, outer.len);
+        rOpen.insert = rOpen.insert.slice(strip);
+        rClose.insert = rClose.insert.slice(0, rClose.insert.length - strip);
+      }
+    }
+  }
+  return mapped.filter((r) => r.from !== r.to || r.insert);
+}
+
 /** Where words stand in a text, sign for sign or with other white space: { ...anchor }, or null when they are not there. */
 export function find(text, words, near = 0) {
   words = String(words || '').trim().replace(/^["“”]+|["“”]+$/g, '').trim(); if (words.length < 3 || words.length > 600) return null;
-  const re = new RegExp(flat(words).split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'g'), all = flat(text); let best = null; for (const m of all.matchAll(re)) if (!best || Math.abs(m.index - near) < Math.abs(best.index - near)) best = m;
-  return best && anchor(text, best.index, best.index + best[0].length, false);
+  const hit = locateLoose(text, words, { near, collapseSpace: true });
+  return hit.problem ? null : anchor(text, hit.from, hit.to, false);
 }
 const has = (s) => /[\p{L}\p{N}]/u.test(s), hidden = (s) => (s.match(/<!--|-->|%{2,}|[\uE000-\uF8FF]/g) || []).join();
 /** What a change may not touch in a note: its properties, and what is hidden in it. */
@@ -98,16 +324,57 @@ export function changeIn(text, { words, instead }, { note = false } = {}) {
   instead = plain(instead); if (hidden(instead) !== hidden(words)) return { problem: 'held' };       // nothing is hidden in the text by an agent
   if (!note && !words.trim() && MADE_UP.test(instead)) return { problem: 'held' };
   if (!words.trim()) return has(text) ? { problem: 'lost' } : has(instead) ? { before: '', words: text, after: '', at: 0, instead: instead.trim() + '\n' } : { problem: 'same' };
-  const mine = plain(words).trim(), all = flat(text), i = all.indexOf(flat(mine)); if (i < 0) return { problem: 'lost' }; if (all.indexOf(flat(mine), i + 1) >= 0) return { problem: 'twice' };
-  let a = i, b = i + mine.length, put = instead.trim(); const there = text.slice(a, b), first = text.lastIndexOf('\n', a - 1) + 1, end = text.indexOf('\n', b), last = end < 0 ? text.length : end;       // the paragraphs it is about: from first to last
-  if (/[‘’“”]/.test(text) && !/['"]/.test(there)) put = curled(put);
+  const mine = plain(words).trim(), all = flat(text), i = all.indexOf(flat(mine));
+  let a, b, loose = null;
+  if (i >= 0) {
+    if (all.indexOf(flat(mine), i + 1) >= 0) return { problem: 'twice' };
+    a = i; b = i + mine.length;
+  } else {
+    loose = locateLoose(text, mine);
+    if (loose.problem) return { problem: loose.problem };
+    a = loose.from; b = loose.to;
+  }
+  let put = instead.trim(); const there = text.slice(a, b), first = text.lastIndexOf('\n', a - 1) + 1, end = text.indexOf('\n', b), last = end < 0 ? text.length : end;       // the paragraphs it is about: from first to last
+  const curl = /[‘’“”]/.test(text);
+  if (!loose && curl && !/['"]/.test(there)) put = curled(put);
+  if (!loose && put) {
+    const lineMask = emphasisMask(text.slice(first, last));
+    const wrapping = lineMask.pairs.find((p) => first + p.openEnd === a && first + p.closeStart === b);
+    if (wrapping) {
+      const outer = emphasisMask(put).pairs.find((q) => q.openStart === 0 && q.closeEnd === put.length && q.ch === wrapping.ch);
+      if (outer) {
+        const strip = Math.min(wrapping.len, outer.len);
+        put = put.slice(strip, put.length - strip);
+      }
+    }
+  }
   const kept = note ? guardedNote(text) : guarded(text), free = (from, to) => !kept.some(([x, y]) => from < y && to > x);
+  if (loose && put) {
+    const mapped = mapLooseRuns(text, a, b, mine, put, loose, curl);
+    if (!mapped.length) return { problem: 'same' };
+    if (loose.stripEmphasis && mapped.some((r) => splitsEmphasisPair(loose.T.pairs, a + r.from, a + r.to))) {
+      return { problem: 'lost' };
+    }
+    put = reworded(there, mapped);
+  }
   if (!put) {      // whole paragraphs leave no hole, a line of a list or a verse no empty one, and a sentence no second space
+    if (loose?.T?.skip && a > 0 && b < text.length && loose.T.skip[a - 1] && loose.T.skip[b] && loose.T.pair[a - 1] === b) {
+      let a2 = a, b2 = b;
+      while (a2 > 0 && loose.T.skip[a2 - 1] && loose.T.pair[a2 - 1] === b) a2--;
+      while (b2 < text.length && loose.T.skip[b2] && loose.T.pair[b2] === a2) b2++;
+      if (a2 < a && b2 > b && free(a2, b2)) { a = a2; b = b2; }
+    }
+    if (loose?.stripEmphasis && splitsEmphasisPair(loose.T.pairs, a, b)) {
+      return { problem: 'lost' };
+    }
     if (b > a && !(text.slice(first, a) + text.slice(b, last)).trim() && free(first, last)) { a = first; b = last; }      // with what sets it in, and the spaces that end a verse
     const line = a === first && b === last, top = !a || text.slice(a - 2, a) === '\n\n';
     if (top && text.slice(b, b + 2) === '\n\n') b += 2; else if (a && top && !text.slice(b).trim() && free(a - 2, a)) a -= 2; else if (line && /^\n[^\n]/.test(text.slice(b, b + 2)) && free(b, b + 1)) b += 1; else if (line && !top && free(a - 1, a)) a -= 1; else if (line && text.slice(b, b + 2) === '\n\n' && free(b, b + 2)) b += 2; else if (text[b] === ' ' && (!a || /\s/.test(text[a - 1])) && free(b, b + 1)) b += 1; else if (text[a - 1] === ' ' && (b === text.length || text[b] === '\n') && free(a - 1, a)) a -= 1;
   }
   const list = runs(text.slice(a, b), put); if (!list.length || flat(there) === flat(put)) return { problem: 'same' };
+  if (loose?.stripEmphasis && list.some((r) => splitsEmphasisPair(loose.T.pairs, a + r.from, a + r.to))) {
+    return { problem: 'lost' };
+  }
   if (list.some((r) => kept.some(([x, y]) => (r.from === r.to ? a + r.from > x && a + r.from < y : a + r.from < y && a + r.to > x)))) return { problem: 'held' };
   if (!note && list.some((r) => MADE_UP.test(r.insert))) return { problem: 'held' };      // no source and no footnote is made up
   const x = list[0].from, y = list.at(-1).to; put = reworded(text.slice(a + x, a + y), list.map((r) => ({ ...r, from: r.from - x, to: r.to - x }))); b = a + y; a += x;
@@ -200,7 +467,7 @@ export const standsAs = (text, c, words) => {
   const from = words === c.instead ? c.words : c.instead;
   const tr = traceAnchorFor(c, from);
   if (tr) return carryTraceStandsAs(tr, text, words);
-  return known(c).some((k) => { const l = k.before.slice(-24), r = k.after.slice(0, 24), i = once(text, l + words + r); return i >= 0 && (l.length === 24 || i === 0) && (r.length === 24 || i + (l + words + r).length === text.length); });
+  return known(c).some((k) => { const l = k.before.slice(-24), r = k.after.slice(0, 24), whole = l + words + r; if (!has(whole)) return false; const i = once(text, whole); return i >= 0 && (l.length === 24 || i === 0) && (r.length === 24 || i + whole.length === text.length); });
 };
 
 /** Laid into the text by their places, which were all found in it; `to` is where each stands afterwards. Of two that cross, the second is not made. */

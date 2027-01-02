@@ -626,36 +626,80 @@ html[data-theme=selvedge] .page.library .shelf {
 
 html[data-theme=selvedge] .ten b { font-family: var(--f-label); font-weight: 600; } /* blackletter is not for small sizes */
 
-/* ── Shelf slot: dyed-silk cloth bindings with woven selvedge bands ──────── */
+/* ── Shelf slot: calm natural-dye woven linen bindings, stitched title tapes on a few, manuscript running stitch ── */
 html[data-theme=selvedge] .st-book {
   background-color: var(--sv-bg, var(--ground-2));
   background-image:
-    repeating-linear-gradient(135deg, rgba(255, 255, 255, .07) 0 1px, transparent 1px 4px),
-    linear-gradient(90deg, rgba(255, 255, 255, .14) 0, transparent 14%, rgba(0, 0, 0, .18) 100%);
+    repeating-linear-gradient(90deg, rgba(255, 252, 244, .035) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, .055) 0 1px, transparent 1px 3px),
+    linear-gradient(90deg, rgba(255, 250, 238, .12) 0, rgba(255, 250, 238, .03) 10%, transparent 24%, rgba(0, 0, 0, .10) 74%, rgba(0, 0, 0, .28) 100%);
   color: var(--sv-ink, var(--ground-ink));
-  border: 1px solid rgba(28, 32, 48, .35);
-  box-shadow: 2px 3px 6px rgba(20, 20, 34, .14);
+  border: 1px solid rgba(28, 32, 48, .32);
+  box-shadow: 2px 3px 6px rgba(20, 20, 34, .16);
   transition: translate var(--m-2);
 }
 html[data-theme=selvedge][data-light=night] .st-book {
-  border-color: rgba(216, 214, 210, .2);
-  box-shadow: 2px 4px 10px rgba(0, 0, 0, .38);
+  border-color: rgba(216, 214, 210, .18);
+  box-shadow: 2px 4px 11px rgba(0, 0, 0, .44);
 }
 html[data-theme=selvedge] .stand.live .st-stage > .st-book {
   transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), translate var(--m-2);
 }
-html[data-theme=selvedge] .st-book.face:has(img) { background: var(--ground-2); }
+html[data-theme=selvedge] .st-bound { --bk-spine: var(--sv-bg, var(--bk-book-spine, #39325a)); --bk-board-tex: repeating-linear-gradient(90deg, rgba(255, 255, 255, .05) 0 1px, transparent 1px 3px), repeating-linear-gradient(0deg, rgba(0, 0, 0, .05) 0 1px, transparent 1px 3px); --bk-edge: #ece9df; --bk-edge-rule: rgba(28, 32, 48, .20); }
+html[data-theme=selvedge][data-light=night] .st-bound { --bk-edge: #7a776e; --bk-edge-rule: rgba(14, 15, 22, .38); }
+
+/* Quiet self-toned woven headband and tailband */
 html[data-theme=selvedge] .sv-head,
 html[data-theme=selvedge] .sv-foot {
-  position: absolute; left: 0; right: 0; height: calc(5 * var(--u)); pointer-events: none;
-  background: repeating-linear-gradient(90deg, var(--sv-trim, var(--accent)) 0 3px, rgba(0, 0, 0, .25) 3px 5px);
-  opacity: .85;
+  position: absolute; left: 0; right: 0; height: calc(3.8 * var(--u)); pointer-events: none;
+  background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--sv-trim, currentColor) 55%, transparent) 0 2px, rgba(0, 0, 0, .18) 2px 4px);
+  opacity: .72;
 }
-html[data-theme=selvedge] .sv-head { top: 0; border-bottom: 1px solid rgba(0, 0, 0, .22); }
-html[data-theme=selvedge] .sv-foot { bottom: 0; border-top: 1px solid rgba(0, 0, 0, .22); }
+html[data-theme=selvedge] .sv-head { top: 0; border-bottom: 1px solid rgba(0, 0, 0, .20); }
+html[data-theme=selvedge] .sv-foot { bottom: 0; border-top: 1px solid rgba(0, 0, 0, .20); }
+
+/* Stitched undyed linen title tape (only on selected volumes, strictly inside & shorter than spine) */
+html[data-theme=selvedge] .st-book.sv-taped .st-spine {
+  padding-block: 0;
+}
+html[data-theme=selvedge] .st-book.sv-taped .st-spine > span {
+  display: inline-block;
+  box-sizing: border-box;
+  padding: calc(2.8 * var(--u)) calc(1.9 * var(--u));
+  background: #EAE3D1;
+  color: #1F1D19;
+  border: 1px dashed rgba(45, 38, 28, .48);
+  box-shadow: inset 0 0 0 2px rgba(255, 252, 244, .36), 0 1px 2px rgba(0, 0, 0, .24);
+  line-height: 1.1;
+}
+html[data-theme=selvedge][data-light=night] .st-book.sv-taped .st-spine > span {
+  background: #DDD5C0;
+  color: #1D1B17;
+  border-color: rgba(45, 38, 28, .52);
+  box-shadow: inset 0 0 0 2px rgba(255, 250, 238, .26), 0 1px 2px rgba(0, 0, 0, .34);
+}
+html[data-theme=selvedge] .st-row .st-book.sv-taped .st-spine > span {
+  padding: calc(1.6 * var(--u)) calc(1.2 * var(--u));
+}
+
+/* Vertical ochre-linen running stitch ONLY on manuscripts, strictly in free space below title */
+html[data-theme=selvedge] .sv-run-stitch {
+  position: absolute; left: 50%; width: 0;
+  border-left: 1.4px dashed var(--sv-trim, #D6B47B);
+  transform: translateX(-0.7px);
+  opacity: .72;
+  pointer-events: none;
+}
+
 html[data-theme=selvedge] .sv-frame {
-  position: absolute; inset: calc(10 * var(--u)); pointer-events: none;
+  position: absolute; inset: calc(7 * var(--u)) calc(6 * var(--u)); pointer-events: none;
   border: 1px dashed color-mix(in srgb, currentColor 42%, transparent);
+}
+html[data-theme=selvedge] .library .shelf .face.lib-pocket {
+  padding: calc(11 * var(--u)) calc(11 * var(--u));
+}
+html[data-theme=selvedge] :is(.lib-pocket, .cover-only) .sv-frame {
+  inset: calc(5.5 * var(--u)) calc(4.5 * var(--u));
 }
 html[data-theme=selvedge] .st-spine { font-family: var(--f-text); font-weight: 500; }
 html[data-theme=selvedge] .st-title { font-family: var(--f-text); font-weight: 600; line-height: 1.12; }
@@ -663,14 +707,14 @@ html[data-theme=selvedge] .st-author { font-family: var(--f-text); opacity: .9; 
 html[data-theme=selvedge] .st-book.yours .st-spine,
 html[data-theme=selvedge] .st-book.yours .st-title { font-family: var(--f-you); font-style: italic; }
 html[data-theme=selvedge] .sv-far {
-  position: absolute; left: 0; bottom: 0; height: calc(4 * var(--u)); pointer-events: none;
-  background: var(--accent); z-index: 2;
+  position: absolute; left: 0; bottom: 0; height: calc(3 * var(--u)); pointer-events: none;
+  background: var(--accent); z-index: 2; opacity: .82;
 }
 html[data-theme=selvedge] .sv-stitches {
-  position: absolute; left: 0; right: 0; top: calc(-7 * var(--u)); height: calc(5 * var(--u));
+  position: absolute; left: 0; right: 0; top: calc(-6 * var(--u)); height: calc(4 * var(--u));
   display: flex; justify-content: center; gap: calc(2.5 * var(--u)); pointer-events: none;
 }
-html[data-theme=selvedge] .sv-stitches i { width: calc(2.5 * var(--u)); background: var(--p-you); }
+html[data-theme=selvedge] .sv-stitches i { width: calc(2 * var(--u)); background: var(--p-you); opacity: .75; }
 html[data-theme=selvedge] .sv-ribbon {
   position: absolute; left: 50%; bottom: calc(-8 * var(--u)); margin-left: calc(-3.5 * var(--u));
   width: calc(7 * var(--u)); height: calc(8 * var(--u)); pointer-events: none;
@@ -678,13 +722,20 @@ html[data-theme=selvedge] .sv-ribbon {
   clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%);
 }
 html[data-theme=selvedge] .st-row .sv-ribbon { bottom: calc(-5 * var(--u)); height: calc(5 * var(--u)); width: calc(5.5 * var(--u)); margin-left: calc(-2.75 * var(--u)); }
-html[data-theme=selvedge] .lib-stack :is(.sv-head, .sv-foot, .sv-ribbon, .sv-stitches) { display: none; }
-html[data-theme=selvedge] .sv-shelf-rail {
-  position: absolute; left: 0; right: 0; height: calc(3 * var(--u));
-  background: var(--ink); opacity: .75;
-  border-bottom: 1px dashed var(--accent);
+html[data-theme=selvedge] .lib-stack :is(.sv-head, .sv-foot, .sv-ribbon, .sv-stitches, .sv-run-stitch) { display: none; }
+
+/* Woven undyed linen selvedge tape along the shelf floor */
+html[data-theme=selvedge] .sv-shelf-tape {
+  position: absolute; left: 0; pointer-events: none; overflow: visible;
 }
-html[data-theme=selvedge][data-light=night] .sv-shelf-rail { background: var(--ink-soft); }
+html[data-theme=selvedge] .sv-tp-bg { fill: #CBC3B1; }
+html[data-theme=selvedge] .sv-tp-edge { stroke: #7A7263; stroke-width: .9; shape-rendering: crispEdges; }
+html[data-theme=selvedge] .sv-tp-weft { fill: none; stroke: #8F8776; stroke-width: .8; opacity: .55; shape-rendering: crispEdges; }
+html[data-theme=selvedge][data-light=night] .sv-tp-bg { fill: #847D6E; opacity: .78; }
+html[data-theme=selvedge][data-light=night] .sv-tp-edge { stroke: #B5AD9B; opacity: .68; }
+html[data-theme=selvedge][data-light=night] .sv-tp-weft { stroke: #CFC7B4; opacity: .45; }
+html[data-theme=selvedge] .sv-shelf-tape.is-case { opacity: .76; }
+
 html[data-theme=selvedge] .st-book:hover { translate: 0 calc(-4 * var(--u)); }
 html[data-theme=selvedge] .st-book[aria-selected=true] {
   translate: 0 calc(-12 * var(--u)); z-index: 2;
@@ -710,7 +761,7 @@ html[data-theme=selvedge] .st-book.unknown {
   box-shadow: none;
 }
 html[data-theme=selvedge] .st-book.unknown[aria-selected=true] { border-color: var(--accent); }
-html[data-theme=selvedge] .st-group { margin-top: calc(3 * var(--u)); font-family: var(--f-text); }
+html[data-theme=selvedge] .st-group { margin-top: calc(6 * var(--u)); font-family: var(--f-text); }
 
 /* ── Ornament slot: left chapter warp strip + silent right selvedge edge ── */
 .sv-orn-selvedge {
@@ -943,7 +994,6 @@ html[data-theme=selvedge] .nts .nt-leaf::after { inset-inline: auto 0; width: ca
 /* Blackletter is for names set large: what you wrote, and names as small as text, are in your own face. */
 html[data-theme=selvedge] :is(.mg-title, .cv-node-head, .db-text h3, .sheet h2, .md-embed-from, .md-edit.n1, .ask-q, .ask-new, .ask-words.big, .rt-corner h1, .rt-q, .ev-new, .ev-row.ev-q) { font-family: var(--f-you); }
 html[data-theme=selvedge] :is(.rt-book, .rt-add, .gd-names button[data-kind=work]:not([data-by=human]), .mn-day) { font-family: var(--f-text); }
-html[data-theme=selvedge] .desk-days { --f-display: var(--f-you); } /* the months around the book of your days: its own drawing asks for the face by this name */
 /* Nor is it for capitals alone, which cannot be told apart in it: a name printed so stands in the book's face. */
 html[data-theme=selvedge] :is(.book :is(.text-title, .book-title), .book .blk-h, .lib-title, .fi-title:not([data-agent]), .det-book b, .gc-head h2, .gc-name, .wait-name, .mind .ns-title, .tr-row b)[data-capitals] { font-family: var(--f-text); letter-spacing: .03em; }
 html[data-theme=selvedge] .db-date b { font-size: calc(var(--t-5) * 1.3); }
@@ -966,7 +1016,7 @@ html[data-theme=selvedge] .bring-row input { font-family: var(--f-text); }
 html[data-theme=selvedge] .nothing { --no-x: 21%; --no-y: 40%; } html[data-theme=selvedge] .no-ways { flex-direction: column; align-items: flex-start; margin-left: calc(38 * var(--u)); }
 
 /* Blackletter is for large headings only. Sentences, book titles in the bar, chapter cards and small labels stand in readable faces. */
-html[data-theme=selvedge] :is(.gd-names button[data-kind=work]:not([data-by=human]), .fi-group, .mn-day, .days-names, .src-when small, .dl-crux, .ar-one h3, .cs-one b, .rt-book, .ix-title, .ix-find, .lib-title, .lib-ties span, .lib-passage strong, .bs-title, .book h3.blk-h, .yr-sub, .yr-day-book, .yr-foot-book, .yr-card-title) { font-family: var(--f-text); letter-spacing: 0; }
+html[data-theme=selvedge] :is(.gd-names button[data-kind=work]:not([data-by=human]), .fi-group, .mn-day, .src-when small, .dl-crux, .ar-one h3, .cs-one b, .rt-book, .ix-title, .ix-find, .lib-title, .lib-ties span, .lib-passage strong, .bs-title, .book h3.blk-h, .yr-sub, .yr-day-book, .yr-foot-book, .yr-card-title) { font-family: var(--f-text); letter-spacing: 0; }
 html[data-theme=selvedge] :is(.pp-row.part, .pp-book, .rt-corner h1, .rt-q, .rt-add, .rt.large .rt-ends, .ev-new, .ev-row.ev-q, .tb-title-text, .tb-open-title, .tb-part-name, .tb-folio h3, .tb-proj-name, .sp-proj-title) { font-family: var(--f-you); }
 html[data-theme=selvedge] :is(.fi-group, .mn-day, .pp-row.part, .pp-book, .lib-title, .lib-ties span, .lib-passage strong, .bs-title, .tb-title-text, .tb-open-title, .tb-proj-name, .sp-proj-title, .book h3.blk-h) { font-weight: 600; }
 html[data-theme=selvedge] .page.library[data-shelf=case] .lib-title { font-weight: 600; }
@@ -986,14 +1036,16 @@ html[data-nav="left"]:not(.desktop-mac)[data-theme=selvedge] #ornament[data-sv-w
   left: calc(var(--sv-warp-w) + 10px);
 }
 html[data-nav="left"]:not(.desktop-mac)[data-theme=selvedge] #ornament[data-sv-warp] ~ #head .wordmark {
-  margin: calc(40 * var(--u)) 0 0;
-  padding: 0 var(--rail-pad);
-  max-width: 100%;
-  min-height: 0;
-  line-height: 1.3;
+  margin: 0 0 0 calc(var(--sv-warp-w) + 104 * var(--u));
+  padding: 0 var(--s-2) 0 0;
+  max-width: calc(100% - var(--sv-warp-w) - 104 * var(--u));
+  min-height: calc(32 * var(--u));
+  line-height: calc(32 * var(--u));
+  font-family: var(--f-text);
+  font-size: min(var(--t-2), 5.2cqi);
 }
 html[data-theme=selvedge] .page:is(.reading, .studio):has(> .nothing:not([hidden])) { margin-left: 0; }
-.page:has(.desk-days:not([hidden])) .sv-shuttle, .page.names .sv-shuttle { visibility: hidden; }
+.page:has(.desk-then:not([hidden])) .sv-shuttle, .page.names .sv-shuttle { visibility: hidden; }
 
 /* Beside the contents hangs the cloth of the book (cloth.js), where the warp is while they are closed. The list begins beside it, its words where they were. */
 .sv-cloth { display: none; } html[data-theme=selvedge] .sv-woven > .sv-cloth { display: block; position: absolute; z-index: 1; inset: 0 auto 0 0; width: var(--sv-cloth); overflow: hidden; pointer-events: none; box-shadow: 1px 0 0 var(--ink); }

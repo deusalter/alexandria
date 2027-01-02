@@ -8,6 +8,7 @@ import { refsFollow } from '../notes/followed.mjs';
 import path from 'node:path';
 import {
   getNotesTree,
+  getNotesCatalogue,
   listNotes,
   listNoteNames,
   getNote,
@@ -71,6 +72,7 @@ import {
 } from '../notes/templates.mjs';
 import { getCast } from '../notes/cast.mjs';
 import { getDaysLeading } from '../notes/in-days.mjs';
+import { resolveBookLink } from '../notes/book-links.mjs';
 import { getQuotedPassages, getQuotingNotes } from '../notes/quoted.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 
@@ -126,6 +128,20 @@ export const routes = [
       const forAgents = parseBoolParam(query.get('forAgents'), false);
       const allFolders = parseBoolParam(query.get('allFolders'), false);
       const result = await getNotesTree(archiveDir, { folder, includeAttachments, sync, forAgents, partial: true, allFolders });
+      sendJson(res, 200, result);
+    },
+  },
+
+  {
+    method: 'GET',
+    path: '/api/notes/catalogue',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      const sort = query.get('sort') === 'updated' ? 'updated' : 'name';
+      const recent = query.get('recent') ? Number(query.get('recent')) : 4;
+      const perFolder = query.get('perFolder') ? Number(query.get('perFolder')) : 7;
+      const looseLimit = query.get('looseLimit') ? Number(query.get('looseLimit')) : 21;
+      const sync = parseBoolParam(query.get('sync'), false);
+      const result = await getNotesCatalogue(archiveDir, { recent, perFolder, looseLimit, sort, sync });
       sendJson(res, 200, result);
     },
   },
@@ -227,7 +243,7 @@ export const routes = [
     method: 'POST',
     path: '/api/notes/file',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
-      const body = await readJsonBody(req);
+      const { keepHeld: _ignored, ...body } = (await readJsonBody(req)) || {};
       try {
         const note = await makeNote(archiveDir, body);
         sendJson(res, 201, { note });
@@ -269,17 +285,22 @@ export const routes = [
           expectedRev: rev,
           expectedMtimeMs: mtime,
           priorContent: typeof body.priorContent === 'string' ? body.priorContent : null,
+          saveKey: typeof body.saveKey === 'string' ? body.saveKey : null,
           allowEncodingConversion: Boolean(body.allowEncodingConversion),
           startClosed: Boolean(body.startClosed),
         });
         await followRules(archiveDir, note.path, null, rev, note.rev).catch(() => {});
         if (typeof body.moveTo === 'string' && body.moveTo.trim() && body.moveTo.trim() !== note.path) {
+          const linkRevisions = new Map();
           const moved = await moveNoteOrFolder(archiveDir, note.path, body.moveTo.trim(), {
             updateLinks: body.updateLinks !== false,
+            linkRevisions,
+            unique: Boolean(body.moveUnique),
           }).catch(() => null);
-          if (moved?.to) {
-            await loadAsked().then(({ renamedInAsked }) => renamedInAsked(archiveDir, note.path, moved.to)).catch(() => {});
-            const after = await getNote(archiveDir, moved.to).catch(() => null);
+          const dest = moved?.moved?.to || moved?.to;
+          if (dest) {
+            await loadAsked().then(({ renamedInAsked }) => renamedInAsked(archiveDir, note.path, dest, linkRevisions)).catch(() => {});
+            const after = await getNote(archiveDir, dest).catch(() => null);
             if (after) return after;
           }
         }
@@ -378,11 +399,12 @@ export const routes = [
       const updateLinks = body.updateLinks !== false;
       const undoId = typeof body.undoId === 'string' && body.undoId ? body.undoId : null;
       const linkRevisions = new Map();
-      const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks, linkRevisions, undoId, clientKey: body.clientKey });
+      const fromId = typeof body.fromId === 'string' && body.fromId ? body.fromId : null;
+      const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks, linkRevisions, undoId, clientKey: body.clientKey, fromId, unique: Boolean(body.unique) });
       if (body.filing && !result.moved.isDir) await learnFolder(archiveDir, result.moved.from, result.moved.to, body.filing).catch(() => {});
       // Discoveries and conversations about it go along, and the work asked of agents on it. The note is in its new place by now, whatever comes of that.
       await followRules(archiveDir, result.moved.from, result.moved.to, null, null, linkRevisions).catch(() => {});
-      await loadAsked().then(({ renamedInAsked }) => renamedInAsked(archiveDir, result.moved.from, result.moved.to)).catch(() => {});
+      await loadAsked().then(({ renamedInAsked }) => renamedInAsked(archiveDir, result.moved.from, result.moved.to, linkRevisions)).catch(() => {});
       const followed = await refsFollow(archiveDir, result.moved).catch(() => []);
       const told = [
         ...followed,
@@ -438,7 +460,7 @@ export const routes = [
       for (const item of batch.moved) {
         const { linkRevisions, ...clean } = item;
         await followRules(archiveDir, clean.moved.from, clean.moved.to, null, null, linkRevisions).catch(() => {});
-        await renamedInAsked(archiveDir, clean.moved.from, clean.moved.to).catch(() => {});
+        await renamedInAsked(archiveDir, clean.moved.from, clean.moved.to, linkRevisions).catch(() => {});
         const followed = await refsFollow(archiveDir, clean.moved).catch(() => []);
         totalFollowed += followed.length;
         for (const p of followed) told.add(p);
@@ -570,8 +592,13 @@ export const routes = [
       const sync = parseBoolParam(query.get('sync'), false);
       const result = await resolveLink(archiveDir, target, from, { sync });
       const meant = /^\.\.?\//.test(target) ? path.posix.join(path.posix.dirname(from), target) : target; // from where the link stands
-      const chapter = result.resolvedPath ? null : await loadObsidian().then(({ movedChapter }) => movedChapter(archiveDir, meant)).catch(() => null);
-      sendJson(res, 200, chapter ? { ...result, chapter } : result);
+      const chapter = result.resolvedPath || result.status === 'ambiguous' ? null : await loadObsidian().then(({ movedChapter }) => movedChapter(archiveDir, meant)).catch(() => null);
+      if (chapter) return sendJson(res, 200, { ...result, chapter });
+      if (!result.resolvedPath && result.status !== 'ambiguous') {
+        const bookHit = await resolveBookLink(archiveDir, target).catch(() => null);
+        if (bookHit) return sendJson(res, 200, { ...result, ...bookHit });
+      }
+      sendJson(res, 200, result);
     },
   },
   {
@@ -644,8 +671,9 @@ export const routes = [
       const relPath = query.get('path') || String(req.headers['x-path'] || '').trim();
       if (!relPath) throw httpError(400, 'Attachment "path" query parameter is required.');
       const overwrite = parseBoolParam(query.get('overwrite'), false);
+      const keepClosed = parseBoolParam(query.get('keepClosed'), false);
       const buf = await readRawBody(req, MAX_UPLOAD_BYTES);
-      const note = await saveAttachment(archiveDir, relPath, buf, { overwrite });
+      const note = await saveAttachment(archiveDir, relPath, buf, { overwrite, keepClosed });
       sendJson(res, 201, { note });
     },
   },

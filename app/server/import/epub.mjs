@@ -673,10 +673,16 @@ function parseOpfGuide(pkg, opfDir) {
 
 // ---------- Chapter Numbering & Front/Backmatter Classification ----------
 
+const STRICT_ROMAN_RE = /^M*(?:CM|CD|D?C{0,4})(?:XC|XL|L?X{0,4})(?:IX|IV|V?I{0,4})$/;
+
 function romanToInt(roman) {
   if (!roman || typeof roman !== 'string') return null;
-  const s = roman.toUpperCase().trim();
-  if (!/^[IVXLCDM]+$/.test(s)) return null;
+  const trimmed = roman.trim();
+  if (!trimmed) return null;
+  // Reject mixed-case English words whose letters happen to be Roman numerals ("Civil", "Mix", "Mild", "Dim").
+  if (trimmed !== trimmed.toUpperCase() && trimmed !== trimmed.toLowerCase()) return null;
+  const s = trimmed.toUpperCase();
+  if (!STRICT_ROMAN_RE.test(s)) return null;
   const map = { I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000 };
   let total = 0;
   for (let i = 0; i < s.length; i++) {
@@ -1192,7 +1198,7 @@ function entriesOf(items) {
     while (says(items[i + 1]) && !isWord(items[i + 1])) {
       const it = items[++i], own = it.lines || it.text.split('\n').map((text) => ({ text })), on = /^[,;:.]/.test(it.text) && all.lines.length === 1, at = all.text.length + !on;   // Brine, what it is, 4.
       if (on) all.lines[0].text += own[0].text; all.lines.push(...own.slice(+on).map((l) => ({ ...l, indent: 1 + (l.indent || 0) }))); all.text += (on ? '' : '\n') + it.text;
-      for (const k of ['em', 'strong', 'sc', 'u', 'mark', 'strike', '_code']) all[k] = [...(all[k] || []), ...(it[k] || []).map(([s, e, ...more]) => [s + at, e + at, ...more])];
+      for (const k of ['em', 'strong', 'sc', 'u', 'mark', 'strike', 'sup', 'sub', '_code']) all[k] = [...(all[k] || []), ...(it[k] || []).map(([s, e, ...more]) => [s + at, e + at, ...more])];
       all.ids = [...(all.ids || []), ...(it.ids || [])]; all.fnHrefs = [...(all.fnHrefs || []), ...(it.fnHrefs || []).map((r) => ({ ...r, at: r.at + at, markerStart: r.markerStart + at, markerEnd: r.markerEnd + at }))];
     }
     out.push(all);
@@ -1281,6 +1287,11 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
       if (it.begins || (splitOnH12 && (it.tag === 'h1' || it.tag === 'h2'))) {
         shouldSplit = true;
       } else if (splitOnH3 && it.tag === 'h3') {
+        shouldSplit = true;
+      }
+    } else if (it.kind === 'h' && !it.partHeading && !current.hasContent && current.items.some((x) => x.partHeading)) {
+      const explicitChild = parseExplicitChapterInfo(it.text, true);
+      if (it.chapterHeading || matchedTocFrag || (explicitChild && explicitChild.unit !== 'Part')) {
         shouldSplit = true;
       }
     }
@@ -1512,7 +1523,7 @@ function deriveChapterHeading(sec, fallbackIndex) {
 
   if (headings.length >= 2) {
     const word = !/^\d|(?:st|nd|rd|th)\.?$/i.test(headings[0]) && wordNumberToInt(headings[0]), bare = word || (/^\d{1,3}$/.test(headings[0]) && Number(headings[0]));   // a number, "7" or "Seven", and the title in the line below
-    const named = /^chapter\b/i.test(headings[0]) && parseExplicitChapterInfo(headings[0], true);   // "CHAPTER ONE" is no title when one stands below it
+    const named = /^(?:chapter|part)\b/i.test(headings[0]) && parseExplicitChapterInfo(headings[0], true);   // "CHAPTER ONE" or "PART ONE" is no title when one stands below it
     const firstInfo = bare ? { unit: 'Chapter', number: bare, ...(word && { inWords: true }), label: `Chapter ${word ? headings[0][0].toUpperCase() + headings[0].slice(1).toLowerCase() : bare}`, rest: '' } : named && !named.rest ? named : infoOf(headings[0]);
     if (firstInfo && !firstInfo.rest) {
       explicit = {
@@ -1556,7 +1567,7 @@ function deriveChapterHeading(sec, fallbackIndex) {
       title = explicit.label;
     }
   } else {
-    title = cleanHeadingTitle(headings[0] || cleanToc || '');
+    title = cleanHeadingTitle((sec.heads?.[0]?.partHeading && headings.length >= 2 ? headings.join(' · ') : headings[0]) || cleanToc || '');
     if (!title) {
       // Name short quoted opening sections "Epigraph" instead of "Section 1"
       const bodyTextBlocks = (sec.bodyItems || []).filter((it) => it.kind !== 'fn-inline' && it.kind !== 'break');
@@ -1592,14 +1603,14 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     throw httpError(413, 'EPUB archive exceeds the maximum allowed size.');
   }
   if (!hasZipMagic(buf)) {
-    throw httpError(400, 'File is not a valid EPUB archive.');
+    throw httpError(400, 'This file is damaged, or is not really an EPUB.');
   }
 
   let zip;
   try {
     zip = new AdmZip(buf);
   } catch {
-    throw httpError(400, 'File is not a valid EPUB archive.');
+    throw httpError(400, 'This file is damaged, or is not really an EPUB.');
   }
 
   validateEpubZip(buf, zip);
@@ -1607,7 +1618,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   // 1. Read META-INF/container.xml
   const containerXml = readZipText(zip, 'META-INF/container.xml');
   if (!containerXml) {
-    throw httpError(400, 'EPUB is missing META-INF/container.xml.');
+    throw httpError(400, 'This file is damaged, or is not really an EPUB.');
   }
   assertSafeXml(containerXml, 'META-INF/container.xml');
 
@@ -1615,7 +1626,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   try {
     containerParsed = xmlParser.parse(containerXml);
   } catch {
-    throw httpError(400, 'Could not read EPUB container.xml.');
+    throw httpError(400, 'This file is damaged, or is not really an EPUB.');
   }
 
   const rootfiles = toArray(containerParsed?.container?.rootfiles?.rootfile);
@@ -1624,7 +1635,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     rootfiles[0];
   const opfPath = opfRoot?.['@_full-path'];
   if (!opfPath) {
-    throw httpError(400, 'EPUB container.xml does not point to a package file.');
+    throw httpError(400, 'This file is damaged, or is not really an EPUB.');
   }
   assertSafeZipEntryPath(opfPath, 'OPF package path');
 
@@ -1963,7 +1974,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     const marks = it.fnHrefs.map((ref) => ({ ...ref, entry: globalFnByFileFrag.get(`${(ref.targetPath || file).toLowerCase()}#${ref.frag}`) }))
       .filter((r) => r.entry && (r.canStripMarker || (r.entry.called && r.mark === r.entry.mark)) && r.markerEnd > r.markerStart).sort((a, b) => b.markerStart - a.markerStart);
     if (!marks.length) continue;
-    const ranges = ['em', 'strong', 'sc', 'u', 'mark', 'strike', '_code', 'ruby'].filter((k) => it[k]), own = (list) => (list || []).map((r) => [...r]), was = it.text;
+    const ranges = ['em', 'strong', 'sc', 'u', 'mark', 'strike', 'sup', 'sub', '_code', 'ruby'].filter((k) => it[k]), own = (list) => (list || []).map((r) => [...r]), was = it.text;
     it.whole = { text: was, fnHrefs: it.fnHrefs, ...Object.fromEntries(ranges.map((k) => [k, it[k]])) };
     for (const k of ranges) it[k] = own(it[k]);
     withoutMarks(it, marks); it.fnHrefs = [];
@@ -2347,7 +2358,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
 
       if (item.em && item.em.length) block.em = item.em;
       if (item.strong && item.strong.length) block.strong = item.strong;
-      for (const key of ['sc', 'u', 'mark', 'strike', '_code']) if (item[key]?.length) block[key] = item[key];
+      for (const key of ['sc', 'u', 'mark', 'strike', 'sup', 'sub', '_code']) if (item[key]?.length) block[key] = item[key];
       if (item.ruby && item.ruby.length) block.ruby = item.ruby;
       if (item.dropcap) block.dropcap = item.dropcap;
       if (item.dir) block.dir = item.dir;
@@ -2400,7 +2411,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
 
           if (block.em) block.em = block.em.filter(([s, e]) => e > s);
           if (block.strong) block.strong = block.strong.filter(([s, e]) => e > s);
-          for (const key of ['sc', 'u', 'mark', 'strike', '_code']) if (block[key]) {
+          for (const key of ['sc', 'u', 'mark', 'strike', 'sup', 'sub', '_code']) if (block[key]) {
             block[key] = block[key].filter(([s, e]) => e > s);
             if (!block[key].length) delete block[key];
           }
@@ -2482,7 +2493,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       ...(entry.em ? { em: entry.em } : {}),
       ...(entry.strong ? { strong: entry.strong } : {}),
       ...(entry.sc ? { sc: entry.sc } : {}),
-      ...Object.fromEntries(['u', 'highlight', 'strike'].filter(k => entry[k]).map(k => [k, entry[k]])),
+      ...Object.fromEntries(['u', 'highlight', 'strike', 'sup', 'sub'].filter(k => entry[k]).map(k => [k, entry[k]])),
       ...(entry._code ? { _code: entry._code } : {}),
       ...(entry.ruby ? { ruby: entry.ruby } : {}),
     }));
@@ -2515,7 +2526,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       ...(chapLabel ? { label: chapLabel } : {}),
       matter: isBack ? 'back' : 'body',
       depth: sec.tocDepth || 0,
-      ...(sec.heads?.[0]?.partHeading ? { partHeading: true } : {}),
+      ...(sec.heads?.[0]?.partHeading && (!chapLabel || /^part\b/i.test(chapLabel)) ? { partHeading: true } : {}),
       ...(tocPath.length ? { tocPath } : {}),
       ...(chapDir === 'rtl' ? { dir: 'rtl' } : {}),
       ...(sec.docLang && sec.docLang !== rawLang ? { lang: sec.docLang } : {}),

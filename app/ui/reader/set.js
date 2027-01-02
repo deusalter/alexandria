@@ -17,6 +17,8 @@ export function h(tag, attrs, ...kids) {
   return el;
 }
 
+const TINY_GIF = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
 // Some blocks say what they are in `type` and call themselves a plain paragraph in `kind`: the more exact one counts.
 const NAMES = { para: 'p', heading: 'h', stanza: 'verse', blockquote: 'quote' }, named = (k) => NAMES[k] || k || 'p';
 export const kindOf = (b) => named(b.kind) !== 'p' ? named(b.kind) : named(b.type);
@@ -59,7 +61,7 @@ function runsInto(parent, text, from, to, spans, points, soften, readings = []) 
   }
 }
 
-const STYLES = [['em', 'em', null, 1], ['strong', 'strong', null, 2], ['sc', 'span', 'sc', 3], ['u', 'u', null, 3], ['strike', 's', null, 3], ['mark', 'mark', 'tx-mark', 4]];
+const STYLES = [['em', 'em', null, 1], ['strong', 'strong', null, 2], ['sc', 'span', 'sc', 3], ['u', 'u', null, 3], ['strike', 's', null, 3], ['mark', 'mark', 'tx-mark', 4], ['sup', 'sup', null, 3], ['sub', 'sub', null, 3]];
 
 function spansFor(b, marks, textLen = 0, keys = null) {
   const out = [];
@@ -213,16 +215,25 @@ export function setBlock(b, o = {}) {
     el = h('figure', { class: 'blk plate sized leaf-plate' + (b.crop ? ' part' : ''), style: `--pic-w:${b.width * 1.4}px;--pic-form:${(b.width / b.height).toFixed(4)}` }, h('button', { type: 'button', 'data-leaf': b.page, 'data-part': b.crop ? b.crop.join(' ') : null, 'aria-label': b.crop ? `Picture on page ${b.pageLabel || b.page}${b.alt ? ': ' + b.alt.slice(0, 300) : ''}` : `Page ${b.pageLabel || b.page} as it was printed` }));
   } else if (kind === 'pdf-page') el = h('div', { class: 'blk scanned' }, h('button', { type: 'button', 'data-leaf': b.page, 'aria-label': 'Page ' + (b.pageLabel || b.page) }, b.pageLabel || b.page));
   else if (kind === 'image') {
-    const src = o.asset ? o.asset(b.src) : b.src, bring = globalThis.__alexandriaLoadImage;   // the app's own fetch, which carries the archive's key
-    const pic = orWords(h('img', { src: bring ? null : src, alt: b.alt || '', width: b.width, height: b.height, loading: bring ? null : 'lazy', decoding: 'async' }), b.alt); bring?.(pic, src);
-    // It has its room before it has come: a picture above the place you go to does not push you away from it.
-    // A photograph taken upright may lie on its side in the file: its real shape is known once it is there.
-    pic.addEventListener('load', () => { const { naturalWidth: w, naturalHeight: t } = pic; if (room && w && t && Math.abs(w / t / (b.width / b.height) - 1) > .02) { el.style.setProperty('--pic-w', w + 'px'); el.style.setProperty('--pic-form', (w / t).toFixed(4)); } }, { once: true });
     const room = b.width > 0 && b.height > 0 ? `--pic-w:${b.width}px;--pic-form:${(b.width / b.height).toFixed(4)}` : null;
-    // There is more of it to see than the column shows: it can be brought nearer (plate.js). An ornament stays an ornament.
-    const drawn = /\.svgz?$/i.test(b.src || '');
-    pic.addEventListener('load', () => { if (drawn ? !(b.width > 0 && b.width < 200) : Math.max(pic.naturalWidth, pic.naturalHeight) > 640) { if (drawn) pic.dataset.drawn = ''; pic.tabIndex = 0; pic.setAttribute('role', 'button'); pic.setAttribute('aria-haspopup', 'dialog'); if (!b.alt) pic.setAttribute('aria-label', b.caption || 'Picture'); } });
-    el = h('figure', { class: 'blk plate' + (room ? ' sized' : ''), style: room }, pic, b.caption ? put(h('figcaption')) : null);
+    if (o.measure) {
+      const pic = h('img', {
+        src: TINY_GIF,
+        alt: '',
+        ...(room ? { width: b.width, height: b.height } : { style: 'width:100%;height:calc(var(--pic-h) * 0.72);' }),
+      });
+      el = h('figure', { class: 'blk plate' + (room ? ' sized' : ''), style: room }, pic, b.caption ? put(h('figcaption')) : null);
+    } else {
+      const src = o.asset ? o.asset(b.src) : b.src, bring = globalThis.__alexandriaLoadImage;   // the app's own fetch, which carries the archive's key
+      const pic = orWords(h('img', { src: bring ? null : src, alt: b.alt || '', width: b.width, height: b.height, loading: bring ? null : 'lazy', decoding: 'async' }), b.alt); bring?.(pic, src);
+      // It has its room before it has come: a picture above the place you go to does not push you away from it.
+      // A photograph taken upright may lie on its side in the file: its real shape is known once it is there.
+      pic.addEventListener('load', () => { const { naturalWidth: w, naturalHeight: t } = pic; if (room && w && t && Math.abs(w / t / (b.width / b.height) - 1) > .02) { el.style.setProperty('--pic-w', w + 'px'); el.style.setProperty('--pic-form', (w / t).toFixed(4)); } }, { once: true });
+      // There is more of it to see than the column shows: it can be brought nearer (plate.js). An ornament stays an ornament.
+      const drawn = /\.svgz?$/i.test(b.src || '');
+      pic.addEventListener('load', () => { if (drawn ? !(b.width > 0 && b.width < 200) : Math.max(pic.naturalWidth, pic.naturalHeight) > 640) { if (drawn) pic.dataset.drawn = ''; pic.tabIndex = 0; pic.setAttribute('role', 'button'); pic.setAttribute('aria-haspopup', 'dialog'); if (!b.alt) pic.setAttribute('aria-label', b.caption || 'Picture'); } });
+      el = h('figure', { class: 'blk plate' + (room ? ' sized' : ''), style: room }, pic, b.caption ? put(h('figcaption')) : null);
+    }
   } else if (kind === 'table') {
     let at = 0;
     const cell = (c, tag) => {
@@ -243,10 +254,11 @@ export function setBlock(b, o = {}) {
   }
   if (text.includes(SHY)) el.dataset.shy = 'own';
   turn(el, b, o.way);
+  if (b.breaks) el.classList.add('broken');   // its line breaks were typed, and stay
   if (b.id) el.dataset.block = b.id;
   el._text = kind === 'pdf-page' ? '' : text;   // what cannot be marked by its letters
   // The number goes in front: after the last word it makes Chromium justify the last line too.
-  if (o.n != null && !['h', 'break', 'image', 'pdf-page', 'table'].includes(kind)) el.prepend(h('span', { class: 'pn', 'data-x': '', 'aria-hidden': 'true' }, String(o.n)));
+  if (!o.measure && o.n != null && !['h', 'break', 'image', 'pdf-page', 'table'].includes(kind)) el.prepend(h('span', { class: 'pn', 'data-x': '', 'aria-hidden': 'true' }, String(o.n)));
   return el;
 }
 
@@ -400,7 +412,7 @@ function lead(el) {
 // Where the text itself begins: only prose long enough to carry it takes a large first letter, and only a letter that
 // stands alone (no quotation mark before it, no comma after it, which would grow with it).
 export function markOpening(blocks) {
-  let first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first || blocks.slice(0, blocks.indexOf(first)).some((el) => el.matches('p.speech'))) return;   // a scene that opens with a speech
+  let first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first || blocks.slice(0, blocks.indexOf(first)).some((el) => el.matches('p.speech, .pdf-page'))) return;   // a scene that opens with a speech, or a mid-book OCR page before earlier pages are read
   if (first.matches('.stanza') && first.querySelectorAll('.line').length > 5) first.classList.add('long');   // else the name would stand alone on its page
   // What stands over it, a motto or a few verses, is not where it begins.
   const at = blocks.indexOf(first), i = blocks.findIndex((el, i) => i >= at && el.matches('p.blk:not(.speech)') && el._text.length > 220), above = i < 0 ? [] : blocks.slice(at, i);
@@ -413,11 +425,11 @@ export function markOpening(blocks) {
 export function setNote(f, o = {}) {
   const paras = f.paragraphs || [f.text || ''], as = (t, lang) => o.lang ? printed(t, lang || o.lang) : t, page = o.page || {}, [first] = differing([paras.join('\n')], page), own = { dir: page.dir, ...first }, ways = differing(paras, { ...page, ...own });
   return h('aside', { class: 'fnote', 'data-note': f.id, role: 'doc-footnote', ...own },
-    paras.map((p, i) => { const el = h('p', { class: 'fpara', ...ways[i] });
+    paras.map((p, i) => { const el = h('p', { class: 'fpara' + (p.includes('\n') ? ' broken' : ''), ...ways[i] });
       if (i === 0) el.append(h('span', { class: 'fnmark', 'data-x': '' }, (f.mark || '*') + ' '));
       const pick = (k) => { const v = f[k]; return v && Array.isArray(v[i]) && Array.isArray(v[i][0]) ? v[i] : i === 0 && v && typeof v[0]?.[0] === 'number' ? v : []; };
       const shown = as(p, ways[i]?.lang || own.lang);
-      runsInto(el, shown, 0, p.length, [...spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc'), u: pick('u'), strike: pick('strike'), mark: pick('highlight') }, []), ...dashes(shown, NAMED)], [], o.soften || ((t) => t), pick('ruby'));
+      runsInto(el, shown, 0, p.length, [...spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc'), u: pick('u'), strike: pick('strike'), mark: pick('highlight'), sup: pick('sup'), sub: pick('sub') }, []), ...dashes(shown, NAMED)], [], o.soften || ((t) => t), pick('ruby'));
       return el; }));
 }
 

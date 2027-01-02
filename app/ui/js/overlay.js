@@ -264,6 +264,32 @@ function armSwallow() {
   addEventListener('blur', disarmSwallow);
 }
 
+/** What answers the first press on a page even while something is open: the text itself, notes and marks. */
+export const PAGE_THINGS = '.column, .note, .fnote, .fnref, .gloss, mark.hl, .mark-sign';
+
+// The press that closed something on its way to one of those; it is not also a tap on the page.
+let closedBy = null;
+export const pressClosed = (e) => Boolean(e && e === closedBy);
+
+/** After a press beside something open has closed it: on a thing of the page the press goes on, on the bare page it ends here. */
+export function endPress(e) {
+  if (e?.target?.closest?.(PAGE_THINGS)) { closedBy = e; return false; }
+  return swallowPress(e);
+}
+
+/** Swallows the rest of a non-control press (mousedown, pointerup, click) after it finishes or closes something. */
+export function swallowPress(e, { stopDown = true } = {}) {
+  if (e && e.button != null && e.button !== 0) return false;
+  if (isRealControl(e?.target)) return false;
+  if (stopDown && e) {
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+  }
+  armSwallow();
+  return true;
+}
+
 if (typeof addEventListener === 'function') addEventListener('pointerdown', (e) => {
   disarmSwallow();
   prune();
@@ -274,19 +300,19 @@ if (typeof addEventListener === 'function') addEventListener('pointerdown', (e) 
     if (!it.dismissOutside) continue;
     if (it.el.contains(e.target)) continue;
     if (it.trigger?.contains?.(e.target)) continue;
-    if (it.ignoreOutside?.(e.target)) continue;
+    if (it.ignoreOutside?.(e.target, e)) continue;
     hit.push(it);
   }
   if (!hit.length) return;
   const onControl = isRealControl(e.target);
+  const passPage = !onControl && e.button === 0 && hit.every((it) => it.swallowPress === false);
   if (!onControl && e.button === 0) {
-    e.preventDefault();
-    e.stopPropagation();
-    e.stopImmediatePropagation();
-    armSwallow();
+    if (passPage) endPress(e);
+    else swallowPress(e);
   }
+  const passed = passPage && pressClosed(e);
   const reason = onControl ? 'outside-control' : 'outside-page';
-  for (const it of hit) it.close({ reason, restoreFocus: onControl ? false : undefined, event: e });
+  for (const it of hit) it.close({ reason, restoreFocus: (onControl || passed) ? false : undefined, event: e });
 }, true);
 
 /** Closes the topmost open overlay (or topmost in a given group). Returns true if one closed. */
@@ -307,12 +333,20 @@ export function overlayOpen(group = null) {
   return group ? stack.some((it) => it.group === group) : stack.length > 0;
 }
 
+/** What lies over the page now: everything registered and open, save what only keeps it company (`lies: false`). */
+export function liesOver() {
+  prune();
+  return stack.filter((it) => it.lies).map((it) => it.el);
+}
+
 /** Registers a calm overlay with the shared Escape stack, mutual exclusion, outside-press rule and focus return. */
 export function registerOverlay({
   el,
   group = 'panel',
   coexist = false,
+  lies = true,
   dismissOutside = true,
+  swallowPress = true,
   trigger = null,
   ignoreOutside = null,
   onClose = null,
@@ -325,7 +359,9 @@ export function registerOverlay({
     el,
     group,
     coexist,
+    lies,
     dismissOutside,
+    swallowPress,
     trigger,
     ignoreOutside,
     onClose,
@@ -387,4 +423,37 @@ export function registerOverlay({
     },
   };
   return api;
+}
+
+/* A text box you come back to keeps your place in it. A page has one selection only, so once it has gone elsewhere (Search, a
+   button) the browser gives a box its caret back at the start. Fields of a form keep their own. */
+const places = new WeakMap();
+let pressed = false;
+function standing(el) {
+  if (!el?.isContentEditable) return;
+  const s = getSelection();
+  if (s.rangeCount && el.contains(s.anchorNode) && el.contains(s.focusNode)) places.set(el, { at: [s.anchorNode, s.anchorOffset, s.focusNode, s.focusOffset], words: el.textContent });
+}
+// Where the browser itself puts the caret of a box that is given the focus.
+function atStart(el, s) {
+  if (!s.anchorNode || !el.contains(s.anchorNode)) return true;
+  if (!s.isCollapsed) return false;
+  const r = document.createRange();
+  r.setStart(el, 0); r.setEnd(s.anchorNode, s.anchorOffset);
+  return !r.toString();
+}
+function comeBack(e) {
+  const el = e.target, was = el?.isContentEditable && !pressed && places.get(el), s = was && getSelection();
+  if (!was || was.words !== el.textContent) return;   // a press puts the caret where it is; other words have no old place
+  const [a, i, f, j] = was.at;
+  if (!el.contains(a) || !el.contains(f) || !atStart(el, s)) return;   // a caret put anywhere else was put there on purpose
+  s.setBaseAndExtent(a, Math.min(i, a.length ?? a.childNodes.length), f, Math.min(j, f.length ?? f.childNodes.length));
+}
+if (typeof addEventListener === 'function') {
+  // On each key, press and letter too: selectionchange comes a little later, and by then the box may already have been left.
+  for (const what of ['selectionchange', 'input', 'keydown']) addEventListener(what, () => standing(document.activeElement), true);
+  addEventListener('focusin', comeBack, true);
+  addEventListener('pointerdown', () => { standing(document.activeElement); pressed = true; }, true);
+  for (const what of ['pointerup', 'pointercancel']) addEventListener(what, () => { pressed = false; }, true);
+  addEventListener('blur', () => { pressed = false; });
 }

@@ -3,6 +3,7 @@
 import { objectsIn } from '../manuscripts/suggestions.mjs';
 import { formatChapterId } from '../manuscripts/paths.mjs';
 import { anchor } from '../../ui/desk/passage.js';
+import { locateLoose } from './hand.mjs';
 import { folderTier, isOldPaper } from './novel.mjs';
 import { forAgents, standsOpen } from './since.mjs';
 
@@ -40,11 +41,23 @@ function rank(chapter, notes) {
 }
 
 function exact(item, words, originals) {
-  if (typeof words !== 'string' || words.trim().length < 3 || words.length > 1600 || !item.text.includes(words)) return null;
-  const text = originals.get(item.ref), at = text.indexOf(words);
-  if (at < 0 || text.indexOf(words, at + 1) >= 0) return null;
-  const side = { ref: item.ref, ...anchor(text, at, at + words.length, false) };
-  return standsOpen(text, side) === at ? side : null;
+  if (typeof words !== 'string' || words.trim().length < 3 || words.length > 1600) return null;
+  const text = originals.get(item.ref);
+  if (typeof text !== 'string') return null;
+  let from = -1, to = -1;
+  if (item.text.includes(words)) {
+    const at = text.indexOf(words);
+    if (at >= 0 && text.indexOf(words, at + 1) < 0) { from = at; to = at + words.length; }
+  }
+  if (from < 0) {
+    const needle = words.trim();
+    if (locateLoose(item.text, needle).problem === 'lost') return null;
+    const hit = locateLoose(text, needle);
+    if (hit.problem) return null;
+    from = hit.from; to = hit.to;
+  }
+  const side = { ref: item.ref, ...anchor(text, from, to, false) };
+  return standsOpen(text, side) === from ? side : null;
 }
 
 const overlaps = (s, t) => s && t && s.ref === t.ref &&
@@ -59,15 +72,21 @@ export async function checkChapter({ r, ms, reach, was, pairs, fence, call, save
   const notes = rank(text, pool
     .map(n => ({ path: n.path, ref: 'note:' + n.path, kind: 'note', title: n.title, also: n.also, tier: folderTier(n.path, reach.folders), text: forAgents(was.get('note:' + n.path)) }))
     .filter(n => n.text.trim()));
-  if (!notes.length || !text.trim()) throw new Error('There is no open chapter and note to compare.');
+  const firstLook = r.noteCount == null;
+  if (!text.trim() || (firstLook && !notes.length)) throw new Error('There is no open chapter and note to compare.');
   // Offsets in earlier decisions belong to the draft at the time of the decision.
   const here = s => s && { ...s, at: standsOpen(was.get(s.ref), s) };
   const meant = pairs.map(f => ({ first: here(f.first), second: here(f.second) }));
   // A first look at the likeliest notes. Only an explicit continuation pays for the rest.
   // Finish each batch against the entire chapter before crediting a note, even across Stop.
-  const firstLook = r.noteCount == null;
-  const seen = new Set(r.reads.notes), found = [...(r.found || [])];
+  const livePaths = new Set(notes.map(n => n.path));
+  const seen = new Set((r.reads?.notes || []).filter(p => livePaths.has(p))), found = [...(r.found || [])];
   const pending = notes.filter(n => !seen.has(n.path));
+  if (!pending.length) {
+    await save({ found: found.sort((a, b) => a.first.at - b.first.at), noteCount: notes.length,
+      reads: { chapters: [c.n], notes: [...seen] } });
+    return;
+  }
   let offset = 0;
   while (pending.length) {
     let batch, start = 0;

@@ -7,11 +7,42 @@ import { manuscript, specimen } from './specimens.js';
 export function opening(el, ctx) {
   const { lines } = ctx.title; if (!lines.length) return;
   const u = scale, night = ctx.light === 'night', r = rng(ctx.seed), mine = ctx.work ? null : A.manuscripts.find((m) => m.id === ctx.seed.split('/')[0]), I = ctx.initial;
-  const foot = (ctx.text?.y ?? ctx.head.h) - 24 * u, end = Math.max(...lines.map((l) => l.x + l.w)), free = ctx.room.right - 88 * u - end, size = Math.min(foot - 14 * u, 330 * u), beside = free > 150 * u;
+  const titleLeft = Math.min(...lines.map((l) => l.x)), titleRight = Math.max(...lines.map((l) => l.x + l.w));
+  const titleTop = Math.min(lines[0].y, ctx.label ? ctx.label.y : Infinity);
+  const titleBot = Math.max(lines.at(-1).y + lines.at(-1).h, ctx.rest ? ctx.rest.y + ctx.rest.h : 0);
+  const foot = (ctx.text?.y ?? ctx.head.h) - 16 * u;
+  const rightEdge = ctx.surface === 'settings'
+    ? Math.min(ctx.room.right - 8 * u, ctx.head.w - 134 * u)
+    : (ctx.turned ? ctx.room.right - 6 * u : ctx.room.right - 44 * u);
+  const gap = 20 * u;
   if (ctx.work || mine) {
-    // Beside the title where there is room for it; otherwise behind its end, pale.
-    const wide = beside ? Math.min(size, free) : Math.min(size, ctx.head.w * .6), x = beside ? end + Math.min((free - wide) / 2, 40 * u) + 26 * u : ctx.head.w - wide * .8, hold = document.createElement('div'); hold.className = 'hb-plate' + (beside ? '' : ' pale'); Object.assign(hold.style, { left: x + 'px', top: foot - (size + wide) / 2 + 'px', width: wide + 'px', height: wide + 'px' });
-    hold.innerHTML = ctx.work ? specimen(ctx.work, { high: Math.round(wide), chapters: chapterCount(ctx.work) }) : manuscript(mine, Math.round(wide)); el.append(hold);
+    // Beside the title where there is clean room; otherwise above it, scaled to fit; never over the letters.
+    const availRight = rightEdge - (titleRight + gap), availH = Math.min(foot - 10 * u, 310 * u);
+    const availAbove = titleTop - 14 * u - 6 * u;
+    const minSide = ctx.surface === 'settings' ? 44 * u : 88 * u;
+    const minWide = ctx.surface === 'settings' ? 44 * u : 64 * u;
+    let x = 0, y = 0, wide = 0;
+    if (availRight >= minSide && availH >= minSide) {
+      wide = Math.min(availH, availRight, 310 * u);
+      x = titleRight + gap + Math.min((availRight - wide) / 2, 34 * u);
+      y = Math.max(8 * u, Math.min(foot - wide, (titleTop + titleBot - wide) / 2));
+    } else if (availAbove >= 64 * u) {
+      const maxW = Math.max(0, rightEdge - Math.max(0, titleLeft));
+      const fit = Math.min(availAbove, maxW, 200 * u);
+      if (fit >= 64 * u) {
+        wide = fit;
+        const spanRight = Math.min(rightEdge, Math.max(titleRight, titleLeft + wide));
+        x = Math.max(0, Math.min(rightEdge - wide, titleLeft + (spanRight - titleLeft - wide) / 2));
+        y = Math.max(6 * u, titleTop - 14 * u - wide);
+      }
+    }
+    if (wide >= minWide) {
+      const hold = document.createElement('div');
+      hold.className = 'hb-plate';
+      Object.assign(hold.style, { left: Math.round(x) + 'px', top: Math.round(y) + 'px', width: Math.round(wide) + 'px', height: Math.round(wide) + 'px' });
+      hold.innerHTML = ctx.work ? specimen(ctx.work, { high: Math.round(wide), chapters: chapterCount(ctx.work) }) : manuscript(mine, Math.round(wide));
+      el.append(hold);
+    }
   }
   if (!I) return; const w = I.w - 10 * u, x = I.x, y = I.y + 5 * u, hi = I.h - 6 * u, g = sheet(el, 'hb-stipple', x - 8 * u, y - 8 * u, w + 16 * u, hi + 16 * u); g.fillStyle = night ? 'rgba(210,206,192,.8)' : 'rgba(29,28,25,.78)';
   // Denser towards one corner, as on a stone; no dot falls on another.

@@ -7,6 +7,7 @@ import { announce } from '../js/pieces.js';
 import { closed, struck } from '../desk/withheld.js';
 import { anchor, locate } from '../desk/passage.js';
 import { isIn } from './near.js';
+import { carry, endsOf, withEnds } from '../js/mind/line-ends.js';
 import { move } from '../reader/margin.js';
 import { makeAsking, mendsOf } from './asking.js';
 import { arrived, called, counted, drawnOf, entries, goesWith, handOf, eyeOf, inShort, makeBack, many, onWay, stayedNote, unseen, whoDid } from './back.js';
@@ -26,7 +27,8 @@ export async function meetNote(api, { path, was, now, mine }) {
   const { novel } = await novelOf(api, path); if (!novel) return null; const { asked } = await api('GET', urlOf(novel.id)), from = plain(was), theirs = plain(now);
   const changes = asked.flatMap((r) => r.changes.filter((c) => c.path === path && isIn(c) && theirs.includes(c.instead) && !stretches(from, c)?.length).map((c) => ({ ...c, id: r.id + '/' + c.id }))); if (!changes.length) return null;
   const got = together(from, theirs, plain(mine()), changes); if (!got) return null; const by = Map.groupBy(got.waits.map((id) => id.split('/')), ([a]) => a);
-  return { text: now.includes('\r\n') ? got.text.replace(/\n/g, '\r\n') : got.text, waits: [...by].map(([id, l]) => ({ ms: novel.id, id, only: l.map((x) => x[1]) })) };
+  const ends = carry(endsOf(now), theirs, got.text);
+  return { text: withEnds(got.text, ends), waits: [...by].map(([id, l]) => ({ ms: novel.id, id, only: l.map((x) => x[1]) })) };
 }
 export const stepAside = (api, waits) => Promise.all(waits.map((w) => api('POST', `${urlOf(w.ms)}/${w.id}/beside`, { only: w.only }).catch(() => {})));
 

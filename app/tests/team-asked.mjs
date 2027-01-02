@@ -13,7 +13,7 @@ import { setFolderAgentAccess } from '../server/notes/privacy.mjs';
 import { chooseRule } from '../server/agents/project-rules.mjs';
 import { saveNote } from '../server/notes/store.mjs';
 import { decide } from '../server/team/asked.mjs';
-import { against, changeIn, cutBy, layIn, putIn, readAnswer, seated, standing, takeOut, takesOut, turned } from '../server/team/hand.mjs';
+import { against, asItWas, changeIn, cutBy, find, layIn, putIn, readAnswer, seated, standing, takeOut, takesOut, turned } from '../server/team/hand.mjs';
 import { placeOf, sentenceOf, stayedNote } from '../ui/team/near.js';
 import { stretches, together } from '../ui/team/stand.js';
 
@@ -426,6 +426,229 @@ await check('history keeps page reference when quoted plan exceeds budget and ha
   const { prompt } = seen[0];
   ok(prompt.includes('page [note:The Salt Assize/People/Long Plan.md]'), 'page ref kept even when full quote does not fit budget');
   ok(!prompt.includes('undefined'), 'lost edit without before/after never writes undefined');
+});
+
+await check('words are found and edited across omitted italics, NFD accents, and ellipses without losing untouched marks', () => {
+  const draft = 'He *never* came back from the cafe\u0301... She _always_ knew.';
+  const f1 = find(draft, 'He never came back from the caf\u00e9\u2026');
+  ok(f1 && f1.words === 'He *never* came back from the cafe\u0301...', 'find matches omitted italics, NFD accent, and ellipsis');
+  const f2 = find(draft, 'She always knew.');
+  ok(f2 && f2.words === 'She _always_ knew.', 'find matches omitted underscore italics');
+
+  // Untouched italics, NFD accents, and three dots stay verbatim when another word changes.
+  const c1 = changeIn(draft, {
+    words: 'He never came back from the caf\u00e9\u2026',
+    instead: 'He never returned from the caf\u00e9\u2026',
+  });
+  ok(!c1.problem, 'loose changeIn succeeds: ' + JSON.stringify(c1));
+  equal(c1.words, 'came back', 'narrowed to changed words only');
+  equal(c1.instead, 'returned', 'untouched italics, NFD accent, and ... preserved');
+
+  // Replacing an italicized word preserves its emphasis; deleting an italicized word leaves no dangling asterisk.
+  const c2 = changeIn('He *never* slept.', { words: 'He never slept.', instead: 'He rarely slept.' });
+  ok(!c2.problem && c2.words === 'never' && c2.instead === 'rarely', 'replaces inside emphasis: ' + JSON.stringify(c2));
+  const c3 = changeIn('He *never* slept.', { words: 'He never slept.', instead: 'He slept.' });
+  ok(!c3.problem && c3.words === '*never* ' && c3.instead === '', 'deletes whole emphasis cleanly: ' + JSON.stringify(c3));
+
+  // Unmatched arithmetic stars and underscore identifiers are not stripped.
+  equal(find('Compute 2 * 3 * 4 now.', 'Compute 2 3 4 now.'), null, 'arithmetic stars stay literal');
+  equal(find('Call foo_bar_baz today.', 'Call foobarbaz today.'), null, 'identifier underscores stay literal');
+
+  // An edit that starts or ends inside an italic or bold run never leaves a stray delimiter or drops
+  // emphasis outside the changed words; when it cannot be applied cleanly it answers lost.
+  const door = 'I saw the *old* man by the door. He did not move.';
+  for (const [label, src, words, instead] of [
+    ['straddle closing * replacement', door, 'old man', 'woman'],
+    ['straddle opening * replacement', door, 'I saw the old', 'Then came'],
+    ['straddle closing * deletion', door, 'old man by the door', ''],
+    ['straddle opening * deletion keeping rest', 'He saw *the old* man there.', 'He saw the', ''],
+    ['straddle closing * deletion multi-word', 'She was *very tired* that night.', 'very tired that night', ''],
+    ['straddle opening ** deletion', 'I saw the **old** man.', 'the old', ''],
+    ['straddle closing * deletion partial span', 'A *long, cold* winter came.', 'cold winter', ''],
+    ['inner partial deletion straddling closing *', 'He saw *the old* man.', 'He saw the old man.', 'He saw the man.'],
+  ]) {
+    equal(changeIn(src, { words, instead }).problem, 'lost', label);
+  }
+
+  // Replacing inside an existing italic run with italicized words keeps italic rather than turning bold.
+  const nested = changeIn(door, { words: 'the old man', instead: 'the *very old* man' });
+  ok(!nested.problem, 'nested italic change succeeds: ' + JSON.stringify(nested));
+  equal(layIn(door, [nested]).text, 'I saw the *very old* man by the door. He did not move.', 'stays italic, not bold');
+
+  const nestedDirect = changeIn(door, { words: 'old', instead: '*very old*' });
+  ok(!nestedDirect.problem, 'direct nested italic change succeeds: ' + JSON.stringify(nestedDirect));
+  equal(layIn(door, [nestedDirect]).text, 'I saw the *very old* man by the door. He did not move.', 'direct replacement stays italic');
+
+  const nestedBold = changeIn('I saw the **old** man.', { words: 'the old man', instead: 'the **very old** man' });
+  ok(!nestedBold.problem, 'nested bold change succeeds: ' + JSON.stringify(nestedBold));
+  equal(layIn('I saw the **old** man.', [nestedBold]).text, 'I saw the **very old** man.', 'stays bold, not triple');
+});
+
+await check('through the server, an agent edit straddling italics is recorded as lost and leaves the chapter untouched', async () => {
+  const chapter = 'I saw the *old* man by the door. He did not move.\n';
+  const a = await open({ texts: [ONE, chapter, THREE] });
+  says(
+    { ref: `${MS}/02`, words: 'old man', instead: 'woman' },
+    { ref: `${MS}/02`, words: 'I saw the old', instead: 'Then came' },
+    { ref: `${MS}/02`, words: 'old man by the door', instead: '' },
+  );
+  const r = await a.ask({ about: { n: 2 } });
+  equal(r.changes.map((c) => c.state), ['lost', 'lost', 'lost'], 'all three straddling edits are lost');
+  equal(a.chapter(2), chapter, 'chapter text stays completely untouched');
+});
+
+await check('Show me first: emptying a two-paragraph chapter meanwhile keeps it empty when putting the work in', async () => {
+  const twoParas = 'Para one.\n\nPara two.\n';
+  const a = await open({ texts: [ONE, twoParas, THREE] });
+  await a.call('PUT', '/belongs', { showFirst: true });
+  says(
+    { ref: `${MS}/02`, words: 'Para one.', instead: '' },
+    { ref: `${MS}/02`, words: 'Para two.', instead: '' },
+  );
+  const { id } = await a.ask({ about: { n: 2 } });
+  await a.save(2, '\n');
+  const taken = (await a.call('POST', `/asked/${id}/take`, { only: ['c1', 'c2'] })).asked;
+  equal(a.chapter(2), '\n', 'chapter stays empty');
+  equal(taken.stayed, ['c1', 'c2'], 'both waiting deletions report stayed instead of made');
+  equal(taken.changes.map((c) => c.state), ['waiting', 'waiting'], 'neither deletion falsely marked made');
+
+  // Guarded quote insertion paired with deletions must not insert text into an emptied chapter either.
+  const guardedTwo = 'Para one.\n\n“Quoted words” [@src] end.\n';
+  const b = await open({ texts: [ONE, guardedTwo, THREE] });
+  await b.call('PUT', '/belongs', { showFirst: true });
+  says(
+    { ref: `${MS}/02`, words: 'Para one.', instead: '' },
+    { ref: `${MS}/02`, words: '“Quoted words” [@src] end.', instead: 'Before it, “Quoted words” [@src] end.' },
+  );
+  const r2 = await b.ask({ about: { n: 2 } });
+  await b.save(2, '\n');
+  const t2 = (await b.call('POST', `/asked/${r2.id}/take`, { only: ['c1', 'c2'] })).asked;
+  equal(b.chapter(2), '\n', 'emptied chapter is never restored or written into');
+  equal(t2.stayed, ['c1', 'c2'], 'changes stay unapplied');
+});
+
+await check('Step back follows notes renamed or moved outside the app, even after a restart or an unrelated edit', async () => {
+  const BRAM = 'The Salt Assize/People/Bram.md', BRAM_TEXT = 'Bram walks the north wall.\n\nHe carries an iron lantern.\n';
+  const a = await open({ notes: { [BRAM]: BRAM_TEXT } });
+  says(
+    { ref: 'note:' + BRAM, words: 'an iron lantern.', instead: 'a brass lantern.' },
+    { page: 'People/Bram Ledger', text: 'Bram keeps the gate tally.' },
+  );
+  const r = await a.ask({ about: { path: BRAM }, ask: 'Update Bram.' });
+  ok(a.note(BRAM).includes('a brass lantern.') && a.note('The Salt Assize/People/Bram Ledger.md'), 'work written');
+
+  // Rename and move both notes outside the app, plus add an unrelated edit to the changed note, then restart.
+  const notesDir = path.join(a.dir, 'memory', 'notes');
+  const castDir = path.join(notesDir, 'The Salt Assize', 'Cast');
+  fs.mkdirSync(castDir, { recursive: true });
+  const movedBram = 'The Salt Assize/Cast/Bram North.md';
+  const movedLedger = 'The Salt Assize/Cast/Bram Record.md';
+  fs.renameSync(path.join(notesDir, BRAM), path.join(notesDir, movedBram));
+  fs.renameSync(path.join(notesDir, 'The Salt Assize/People/Bram Ledger.md'), path.join(notesDir, movedLedger));
+  fs.writeFileSync(path.join(notesDir, movedBram), fs.readFileSync(path.join(notesDir, movedBram), 'utf8').replace('north wall.', 'north wall at dusk.'));
+  await a.srv.close();
+  await a.start();
+
+  const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+  equal([back.state, back.stayed], ['back', undefined], 'Step back reaches both notes moved outside the app');
+  equal(a.note(movedBram), 'Bram walks the north wall at dusk.\n\nHe carries an iron lantern.\n', 'agent edit undone while outside edit stays');
+  equal(a.note(movedLedger), null, 'renamed new page moved to trash');
+  equal([back.changes[0].path, back.pages[0].path], [movedBram, movedLedger], 'record updated to new paths');
+
+  // Put it in again works at the new paths too.
+  const again = (await a.call('POST', `/asked/${r.id}/take`, {})).asked;
+  equal([again.state, again.stayed], ['done', undefined], 'Put it in again succeeds at moved paths');
+  ok(a.note(movedBram).includes('a brass lantern.') && a.note(movedLedger), 'restored at new paths');
+});
+
+await check('a new page still steps back after a linked note is renamed, unless you also edited the page yourself', async () => {
+  const rename = async (a, from, to) => {
+    const res = await fetch(`http://${a.srv.host}:${a.srv.port}/api/notes/move`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Alexandria-Token': a.srv.token },
+      body: JSON.stringify({ from, to }),
+    });
+    equal(res.status, 200, await res.text());
+  };
+  const a = await open();
+  says({ page: 'People/Bram Dossier', text: 'Notes on [[Ines Quarrie]] and [[The salt law]].' });
+  const r1 = await a.ask({ ask: 'Create dossier.' });
+  const dossier = 'The Salt Assize/People/Bram Dossier.md';
+  ok(a.note(dossier).includes('[[Ines Quarrie]]'), 'new page links to Ines Quarrie');
+
+  await rename(a, 'The Salt Assize/People/Ines Quarrie.md', 'The Salt Assize/People/Ines Marsh.md');
+  ok(a.note(dossier).includes('[[Ines Marsh]]'), 'app rewrote link in new page');
+  const back1 = (await a.call('POST', `/asked/${r1.id}/back`, {})).asked;
+  equal([back1.state, back1.stayed, a.note(dossier)], ['back', undefined, null], 'app link rewrite does not block Step back');
+
+  // Negative case: if you edited the new page yourself before a link rewrite, Step back must keep it.
+  says({ page: 'People/Cora Dossier', text: 'Notes on [[The salt law]].' });
+  const r2 = await a.ask({ about: { path: 'The Salt Assize/People/Ines Marsh.md' }, ask: 'Create second dossier.' });
+  const dossier2 = 'The Salt Assize/People/Cora Dossier.md';
+  await saveNote(a.dir, dossier2, a.note(dossier2) + '\nMy own note.\n');
+  await rename(a, 'The Salt Assize/World/The salt law.md', 'The Salt Assize/World/The brine law.md');
+  ok(a.note(dossier2).includes('[[The brine law]]') && a.note(dossier2).includes('My own note.'), 'both your edit and link rewrite stand');
+  const back2 = (await a.call('POST', `/asked/${r2.id}/back`, {})).asked;
+  equal([back2.state, back2.stayed], ['done', ['p1']], 'page edited by you stays on Step back');
+  ok(a.note(dossier2).includes('My own note.'), 'your words kept');
+});
+
+await check('a folder renamed while the agent works does not come back when new pages land', async () => {
+  const rename = async (a, from, to) => {
+    const res = await fetch(`http://${a.srv.host}:${a.srv.port}/api/notes/move`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Alexandria-Token': a.srv.token },
+      body: JSON.stringify({ from, to }),
+    });
+    equal(res.status, 200, await res.text());
+  };
+  const a = await open();
+  const notesDir = path.join(a.dir, 'memory', 'notes');
+  says(
+    { first: async () => { await rename(a, 'The Salt Assize/People', 'The Salt Assize/Characters'); } },
+    { ...HERS, ref: 'note:The Salt Assize/People/Ines Quarrie.md' },
+    { page: 'People/Alder', text: 'Alder guards the south pier.' },
+    { page: 'The Salt Assize/People/Cora', text: 'Cora keeps the harbour bell.' },
+  );
+  const r = await a.ask({ about: { path: 'The Salt Assize/People/Ines Quarrie.md' }, ask: 'Add companions.' });
+  equal(fs.existsSync(path.join(notesDir, 'The Salt Assize', 'People')), false, 'old People folder was not recreated');
+  equal(r.pages.map((p) => [p.state, p.path]), [['made', 'The Salt Assize/Characters/Alder.md'], ['made', 'The Salt Assize/Characters/Cora.md']], 'new pages landed in renamed folder');
+  ok(a.note('The Salt Assize/Characters/Alder.md') && a.note('The Salt Assize/Characters/Cora.md'), 'files written under Characters');
+  const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+  equal([back.state, back.stayed, a.note('The Salt Assize/Characters/Alder.md'), a.note('The Salt Assize/Characters/Cora.md')], ['back', undefined, null, null], 'Step back removes both cleanly');
+
+  // Chained rename: subfolder renamed, then root novel folder renamed while agent works.
+  says(
+    { first: async () => { await rename(a, 'The Salt Assize/Characters', 'The Salt Assize/Cast'); await rename(a, 'The Salt Assize', 'Salt'); } },
+    { page: 'Characters/Dorian', text: 'Dorian rows the ferry.' },
+  );
+  const r2 = await a.ask({ about: { path: 'The Salt Assize/Characters/Ines Quarrie.md' }, ask: 'Add ferryman.' });
+  equal(fs.existsSync(path.join(notesDir, 'Salt', 'Characters')), false, 'old subfolder not recreated under renamed root');
+  equal(fs.existsSync(path.join(notesDir, 'The Salt Assize')), false, 'old root folder not recreated');
+  equal(r2.pages[0].path, 'Salt/Cast/Dorian.md', 'page followed both renames');
+});
+
+await check('mixed line endings, pure CRLF, and UTF-8 BOM are preserved across agent edits and Step back', async () => {
+  const MIXED_BOM = '\uFEFFFirst line.\r\nSecond line.\nThird line.\r\nFourth line.\n';
+  const CRLF_BOM = '\uFEFFAlpha.\r\nBeta.\r\n';
+  equal(asItWas(MIXED_BOM, '\uFEFFFirst line.\nSecond line, revised.\nThird part one.\nThird part two.\nFourth line.\n'), '\uFEFFFirst line.\r\nSecond line, revised.\nThird part one.\r\nThird part two.\r\nFourth line.\n', 'asItWas preserves per-line mixed endings and BOM');
+  equal(asItWas(CRLF_BOM, '\uFEFFAlpha.\nBeta.\nGamma.\n'), '\uFEFFAlpha.\r\nBeta.\r\nGamma.\r\n', 'asItWas keeps pure CRLF and BOM');
+
+  const REL_MIXED = 'The Salt Assize/People/Mixed.md';
+  const REL_CRLF = 'The Salt Assize/People/Crlf.md';
+  const a = await open({ notes: { [REL_MIXED]: MIXED_BOM, [REL_CRLF]: CRLF_BOM } });
+  says(
+    { ref: 'note:' + REL_MIXED, words: 'Second line.', instead: 'Second line, revised.' },
+    { ref: 'note:' + REL_MIXED, words: 'Third line.', instead: 'Third part one.\nThird part two.' },
+    { ref: 'note:' + REL_CRLF, words: 'Beta.', instead: 'Beta, updated.' },
+  );
+  const r = await a.ask({ about: { path: REL_MIXED }, ask: 'Revise lines.' });
+  equal(a.note(REL_MIXED), '\uFEFFFirst line.\r\nSecond line, revised.\nThird part one.\r\nThird part two.\r\nFourth line.\n', 'mixed file keeps exact per-line endings and BOM after agent edit');
+  equal(a.note(REL_CRLF), '\uFEFFAlpha.\r\nBeta, updated.\r\n', 'CRLF file keeps CRLF and BOM after agent edit');
+  const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+  equal([back.state, back.stayed], ['back', undefined], 'Step back succeeds');
+  equal(a.note(REL_MIXED), MIXED_BOM, 'mixed file returns byte-for-byte identical after Step back');
+  equal(a.note(REL_CRLF), CRLF_BOM, 'CRLF file returns byte-for-byte identical after Step back');
 });
 
 await check('Step back, put in, and Step forward never rewrite a look-alike sheet when the changed block or line is gone or moved', async () => {

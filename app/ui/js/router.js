@@ -4,9 +4,12 @@ import { chapterNameAt, displayHeadingTitle, estimatePageAt, headingAt, headingW
    An address is #place/what?at=where. Every move is a real browser history entry carrying its number
    ({ ax: n }), so the app's Back is the browser's Back. */
 import { dec, enc } from './address.js';
-import { A, canOpen, chapterOf, date, defaultChapter, defaultText, firstChapterOf, isChapter, known, openChapter } from './archive.js';
+import { A, canOpen, chapterOf, date, defaultChapter, defaultText, isChapter, known, openChapter } from './archive.js';
+import { stoppedChapterOf } from './stopped.js';
 import { emit, on } from './bus.js';
+import { isMac } from './commands.js';
 import { pageRoots } from './dom.js';
+import { makeSwipeNav } from './wheel.js';
 import { captureHeld, inSight } from './in-sight.js';
 import { toast } from './pieces.js';
 import { through } from './read.js';
@@ -50,6 +53,7 @@ const PARTS = { daybook: 'Daybook', templates: 'Templates', trash: 'Trash', mark
 /** What an address in Notes is called: a day, a note or a folder by its name, or one of the pages beside them. */
 function noteName(arg) {
   const m = A.get(arg), [kind, ...rest] = arg.split('/'); if (m) return date(m.date);
+  if ((kind === 'notes' || kind === 'marks') && rest[0]) return bookName(rest[0]) || PARTS[kind] || '';
   const name = dec(rest.at(-1) || '');
   return ((kind === 'n' || kind === 'f' || (kind === 'templates' && rest.length)) && name.replace(/\.(md|markdown|txt|canvas)$/i, '')) || PARTS[kind] || '';
 }
@@ -77,6 +81,7 @@ export function stepName(entry) {
     const ch = t && !pageRange(t.title || t.label) && (t.title || t.label);
     if (book && ch && ch !== book) return book + ' · ' + ch;
   }
+  if (r.surface === 'studio' && /^[^/]+\/letters(\/|$)/.test(r.arg || '')) { const m = A.manuscripts?.find(x => x.id === r.arg.split('/')[0]); return (m?.title ? m.title + ' · ' : '') + 'Letters'; }
   if (r.surface === 'studio' && r.arg && r.arg.includes('/') && !r.arg.startsWith('folder/') && !r.arg.endsWith('/home')) {
     const c = A.get(r.arg), m = c && A.get(c.manuscriptId || r.arg.split('/')[0]);
     if (m && c) return (m.title || 'Studio') + ' · ' + (c.title || 'Chapter ' + c.n);
@@ -265,7 +270,7 @@ export function historyList(dir = 'back', limit = 10) {
   return out;
 }
 
-function arrive(restore = null, dir = null) {
+function arrive(restore = null, dir = null, { reloaded = false } = {}) {
   const r = parse(location.hash);
   if (state.route && state.route.hash === r.hash && restore == null) return;
   guardAutoScroll(260);
@@ -277,6 +282,7 @@ function arrive(restore = null, dir = null) {
   armPickedTimer();
   r.state = trail.entries[trail.at].state || null;
   r.restored = restore != null; // you were here before, and are put back where you were
+  r.reloaded = Boolean(reloaded);
   r.dir = dir;
   if (state.route && state.route.surface !== r.surface) state.prevRoute = state.route;
   state.route = r;
@@ -345,6 +351,7 @@ export function go(hash, opts = {}) {
 
 /** Moves keyboard focus into the open page when focus is outside #main, without redrawing or scrolling. */
 function focusPage() {
+  emit('place:focus');
   const main = document.getElementById('main');
   if (!main || document.activeElement?.closest?.('#main')) return;
   const target = state.place?.leaf || state.place?.focus?.() || main;
@@ -384,7 +391,7 @@ export function goPlace(id) {
 
 /** Draws the open place again, where you are in it. waits: you did not ask for it yourself (an agent did, or something came), so it is
     not drawn again under a field you are writing in, but once you have left that. */
-export const redraw = ({ keepScroll = true, waits = false } = {}) => emit('route', { keepScroll, waits });
+export const redraw = ({ keepScroll = true, waits = false } = {}) => emit('route', { keepScroll, waits, redraw: true });
 
 /** Changes the address you are on without drawing anything: for a place that moves by itself, such as
     a Reader running on into the next chapter. finer is given back as route.state when you return. */
@@ -412,6 +419,10 @@ export function replace(hash, { state: finer = null, picked } = {}) { // also wh
     `from` updates the entry you jumped from (hash and/or finer state) before pushing the destination. */
 export function push(hash, { state: finer = null, from = null } = {}) {
   hash = still(hash.startsWith('#') ? hash : '#' + hash);
+  if (shouldReplacePicked(hash)) {
+    replace(hash, { state: finer, picked: false });
+    return;
+  }
   const cur = trail.entries[trail.at];
   if (cur && from) {
     if (from.hash) cur.hash = still(from.hash.startsWith('#') ? from.hash : '#' + from.hash);
@@ -790,7 +801,7 @@ export function startRouter({ fresh = false, first = null } = {}) {
     document.addEventListener('cut', onTouchEvent, { capture: true, passive: true });
     document.addEventListener('compositionstart', onTouchEvent, { capture: true, passive: true });
     document.addEventListener('scroll', (e) => {
-      if (trail.entries[trail.at]?.picked && performance.now() >= scrollGuardUntil && inPageContent(e.target)) touchPicked();
+      if (trail.entries[trail.at]?.picked && !state.place?.arriving && performance.now() >= scrollGuardUntil && inPageContent(e.target)) touchPicked();
     }, { capture: true, passive: true });
     document.addEventListener('keydown', (e) => {
       if (trail.entries[trail.at]?.picked && inPageContent(e.target) && isContentKey(e)) touchPicked();
@@ -806,9 +817,11 @@ export function startRouter({ fresh = false, first = null } = {}) {
     addEventListener('auxclick', onSideAux, true);
     addEventListener('keydown', onBrowserNavKey, true);
     addEventListener('wheel', onSwipeGuardWheel, { capture: true, passive: true });
+    addEventListener('wheel', onMacSwipeWheel, { passive: true });
     on('here', (e) => { if (e?.type === 'wheel') lastSwipeGuardAt = performance.now(); });
   }
-  arrive();
+  const navType = typeof performance !== 'undefined' ? performance.getEntriesByType?.('navigation')?.[0]?.type : '';
+  arrive(null, null, { reloaded: matchedIdx >= 0 || navType === 'reload' });
   // A reload ends a temporary reading. Its underlying page is already here.
   if (st?.besideNote) history.back();
 }
@@ -832,6 +845,33 @@ function onSwipeGuardWheel(e) {
     lastSwipeGuardAt = performance.now();
   }
 }
+const macSwipeNav = makeSwipeNav();
+function hasHorizontalScroller(node) {
+  for (let el = node?.nodeType === 1 ? node : node?.parentElement; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+    if (el.scrollWidth > el.clientWidth + 1) {
+      const ox = getComputedStyle(el).overflowX;
+      if (ox === 'auto' || ox === 'scroll') return true;
+    }
+  }
+  return false;
+}
+function onMacSwipeWheel(e) {
+  if (!isMac && !document.documentElement.classList.contains('desktop-mac')) return;
+  if (e.defaultPrevented
+    || document.documentElement.classList.contains('book-pages')
+    || state.route?.surface === 'graph'
+    || document.body.classList.contains('graph-wide')
+    || document.getElementById('main')?.inert
+    || document.querySelector('#finder:not([hidden]), .plate:not([hidden]), .orig-pane, .menu-list, .leaf-stage.active, .near-plate.here')
+    || e.target?.closest?.('canvas, iframe, input, textarea, [contenteditable]')
+    || hasHorizontalScroller(e.target)) {
+    if (e.deltaX) macSwipeNav.reset();
+    return;
+  }
+  const dir = macSwipeNav.feed(e);
+  if (dir === 'back' && (history.state?.besideNote || behind())) step('back', 'swipe-wheel');
+  else if (dir === 'forward' && ahead()) step('forward', 'swipe-wheel');
+}
 
 // ---------- the text last open, and where you were in it ----------
 export function lastText(surface) {
@@ -854,21 +894,9 @@ export const chapterCount = w => {
   if (hds.length) return hds.filter(h => !h.opening).length || hds.length;
   return w.chapterCount || (w.anchorTexts || []).length;
 };
-/** The chapter of a manuscript you wrote in last, or its first chapter. */
+/** The chapter of a manuscript where you stopped (shared with Studio dashboard, bar, and Continue). */
 export function lastChapterOf(w) {
-  if (!w) return null;
-  const chapters = w.chapters || [];
-  if (!chapters.length) return null;
-  const saved = store.get('place.' + w.id, null);
-  const placeN = saved && (!saved.kind || saved.kind === 'chapter') ? Number(saved.n) : 0;
-  const placeCh = Number.isInteger(placeN) && placeN > 0 ? chapters.find(c => Number(c.n) === placeN) : null;
-  const lastStudio = String(store.get('last.studio', '') || '');
-  const lastN = lastStudio.startsWith(w.id + '/') ? Number(lastStudio.slice(w.id.length + 1)) : 0;
-  const lastCh = Number.isInteger(lastN) && lastN > 0 ? chapters.find(c => Number(c.n) === lastN) : null;
-  if (placeCh && lastCh && placeCh !== lastCh && store.when('last.studio') > store.when('place.' + w.id)) return lastCh;
-  if (placeCh) return placeCh;
-  if (lastCh) return lastCh;
-  return firstChapterOf(w) || chapters[0] || null;
+  return stoppedChapterOf(w, store);
 }
 /** Whether a book or chapter id can currently be opened in the Reader. */
 export function readableId(id) {
@@ -881,9 +909,25 @@ export function readableId(id) {
   const indexing = Boolean(A.meta && A.meta.indexing && A.meta.indexing.active);
   return count > 0 || (indexing && !A.isWorkTextsLoaded(id));
 }
+/** A book or chapter that has actually been opened before (never an unopened default fallback). */
+function openedReaderId() {
+  const direct = [store.get('visiting', null)?.textId, store.get('last.reader', null)].find(readableId);
+  if (direct) return direct;
+  let best = null, bestAt = -1;
+  for (const w of A.works || []) {
+    if (w.id.startsWith('ms-') || !readableId(w.id)) continue;
+    const at = Math.max(store.when('place.' + w.id), store.when('last.' + w.id), Date.parse(w.lastOpened || '') || 0);
+    const hasHistory = at > 0 || (w.progress || 0) > 0 || (w.timesRead || 0) > 0
+      || /read|finish/i.test(String(w.status || '').replace(/\bunread\b/gi, ''));
+    if (hasHistory && at > bestAt) { bestAt = at; best = w.id; }
+  }
+  return best;
+}
 /** Single source for what Reader opens (and what the left bar names beside Reader). */
-export function readerTarget(arg = null) {
-  const id = [arg, lastText('reader'), defaultText(), ...(A.works || []).map(w => w.id)].find(readableId) || null;
+export function readerTarget(arg = null, { openedOnly = false } = {}) {
+  const id = openedOnly
+    ? ([arg, openedReaderId()].find(readableId) || null)
+    : ([arg, lastText('reader'), defaultText(), ...(A.works || []).map(w => w.id)].find(readableId) || null);
   if (!id) return null;
   const obj = known(id);
   const work = obj

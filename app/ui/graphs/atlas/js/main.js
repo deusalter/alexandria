@@ -31,9 +31,13 @@ function claimPreload() {
       if (p) return p;
     }
   } catch {}
-  const graphP = fetch('/api/graph?shape=atlas&stale=1', { cache: 'no-store' }).then(async r => {
+  const graphP = fetch('/api/graph?shape=atlas&stale=1&skeleton=1', { cache: 'no-store' }).then(async r => {
     if (!r.ok) throw new Error('The graph could not be read.');
-    return { data: await r.json(), stale: r.headers.get('x-graph-stale') === '1' };
+    return {
+      data: await r.json(),
+      stale: r.headers.get('x-graph-stale') === '1',
+      skeleton: r.headers.get('x-graph-skeleton') === '1',
+    };
   });
   const placesP = fetch(PLACES, { cache: 'no-store' }).then(r => (r.status === 200 ? r.json() : null)).catch(() => null);
   const stateP = fetch('/api/state', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
@@ -48,9 +52,13 @@ function claimPreload() {
 
 function atlasSig(g) {
   if (!g || !Array.isArray(g.nodes)) return '';
-  const n = g.nodes.map(x => `${x.id}\x1f${x.label || ''}\x1f${x.land ?? ''}`).join('\x1e');
+  const n = g.nodes
+    .map(x => `${x.id}\x1f${x.label || ''}\x1f${x.land ?? ''}\x1f${x.type || ''}\x1f${x.year ?? ''}\x1f${x.provenance || ''}\x1f${x.folder || ''}`)
+    .join('\x1e');
   const l = (g.lands || []).map(x => `${x.id}\x1f${x.parent ?? ''}\x1f${x.name || ''}`).join('\x1e');
-  const e = (g.edges || []).map(x => `${x.source}:${x.target}:${x.kind || ''}`).join(',');
+  const e = (g.edges || [])
+    .map(x => `${x.source}:${x.target}:${x.kind || ''}:${x.provenance || ''}:${x.weight ?? ''}:${x.discovery || ''}:${x.why || ''}`)
+    .join('\x1e');
   return `${g.nodes.length}|${(g.edges || []).length}|${n}|${l}|${e}`;
 }
 
@@ -94,6 +102,7 @@ async function begin() {
     preload.stateP,
   ]);
   let graph = graphRes?.data || graphRes;
+  let isSkeleton = Boolean(graphRes?.skeleton || graph?.skeleton);
   let nodes = graph.nodes, edges = graph.edges, N = nodes.length;
   // User's hand-made overrides stored in state.json key `atlas` (`{ moved, colours, shut, changes, redo }`).
   const rawAtlas = savedState?.state?.atlas || {};
@@ -101,15 +110,17 @@ async function begin() {
   function saveUserAtlas() {
     if (!arranged) return;
     const value = arranged.exportUserState();
+    const body = JSON.stringify({ key: 'atlas', value });
+    const bytes = new TextEncoder().encode(body).length;
     fetch('/api/state', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key: 'atlas', value }),
-      keepalive: true,
+      body,
+      ...(bytes <= 60000 ? { keepalive: true } : {}),
     }).catch(() => {});
   }
   // ---------- what there is ----------
-  function measureGraph(gNodes, gEdges) {
+  function measureGraph(gNodes, gEdges, skeleton = false) {
     const count = gNodes.length;
     const d = new Float32Array(count), t = gNodes.map(() => []);
     // A tie nobody made (a note says another's name) counts for less than a link: in how large a note is, and in how it pulls.
@@ -120,18 +131,157 @@ async function begin() {
       t[e.source].push(k); t[e.target].push(k);
     });
     const s = new Float32Array(count), w = new Float32Array(count), r = new Float32Array(count);
+    const defaultWeight = skeleton && gEdges.length === 0 ? 0.85 : 0;
     gNodes.forEach((n, i) => {
       const sq = Math.sqrt(d[i]);
       s[i] = n.type === 'work' ? Math.min(15, 9 + sq * 0.5) : KIND[n.type] === 2 ? 7.5 : n.type === 'passage' ? 2.6 : Math.min(12, 2.35 + 0.72 * sq);
-      w[i] = n.type === 'work' ? 2.2 : Math.min(3.4, sq * 0.42);
+      w[i] = n.type === 'work' ? 2.2 : (defaultWeight || Math.min(3.4, sq * 0.42));
       r[i] = (n.type === 'work' ? 9 : KIND[n.type] === 2 ? 5 : 0) + sq;
     });
     return { deg: d, tied: t, size: s, weight: w, rank: r };
   }
-  let { deg, tied, size, weight, rank } = measureGraph(nodes, edges);
+  let { deg, tied, size, weight, rank } = measureGraph(nodes, edges, isSkeleton);
   let { lands, landOf } = readLands(nodes, graph.lands || []);
+  // Detect folders renamed on disk while the graph was closed so places, pins, colours and shut state survive.
+  let keptData = kept;
+  let offlineRenamedAtlas = false;
+  if (kept?.lands && kept?.nodes) {
+    const curLandIds = new Set(lands.map(l => l.id));
+    const missingOldIds = Object.keys(kept.lands).filter(id => !curLandIds.has(id));
+    const missingNewLands = lands.filter(l => !kept.lands[l.id]);
+    if (missingOldIds.length && missingNewLands.length) {
+      const oldRelsById = new Map();
+      for (const oldId of missingOldIds) {
+        const prefix = `note:${oldId}/`;
+        const set = new Set();
+        for (const nid of Object.keys(kept.nodes)) {
+          if (nid.startsWith(prefix)) set.add(nid.slice(prefix.length));
+        }
+        if (set.size) oldRelsById.set(oldId, set);
+      }
+      const newRelsById = new Map();
+      for (const nl of missingNewLands) {
+        const prefix = `note:${nl.id}/`;
+        const set = new Set();
+        for (const n of nodes) {
+          if (n?.id?.startsWith(prefix)) set.add(n.id.slice(prefix.length));
+        }
+        if (set.size) newRelsById.set(nl.id, set);
+      }
+      const depthOfId = id => (String(id || '').match(/\//g) || []).length;
+      const cands = [];
+      for (const [oldId, oSet] of oldRelsById) {
+        const od = depthOfId(oldId);
+        for (const [newId, nSet] of newRelsById) {
+          if (depthOfId(newId) !== od) continue;
+          let shared = 0;
+          for (const rel of oSet) if (nSet.has(rel)) shared++;
+          const ratio = shared / Math.max(oSet.size, nSet.size);
+          if (shared >= 1 && ratio >= 0.6) cands.push({ oldId, newId, ratio, shared });
+        }
+      }
+      cands.sort((a, b) => b.ratio - a.ratio || b.shared - a.shared);
+      const offTo = new Map();
+      const usedNew = new Set();
+      for (const c of cands) {
+        if (offTo.has(c.oldId) || usedNew.has(c.newId)) continue;
+        offTo.set(c.oldId, c.newId);
+        usedNew.add(c.newId);
+      }
+      if (offTo.size) {
+        const remapLandKey = id => {
+          if (offTo.has(id)) return offTo.get(id);
+          for (const [o, n] of offTo) if (id.startsWith(o + '/')) return n + id.slice(o.length);
+          return id;
+        };
+        const remapObjKeys = obj => {
+          if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
+          const out = {};
+          let ch = false;
+          for (const [k, v] of Object.entries(obj)) {
+            const nk = remapLandKey(k);
+            if (nk !== k) ch = true;
+            out[nk] = v;
+          }
+          if (ch) offlineRenamedAtlas = true;
+          return out;
+        };
+        const nextKeptLands = {};
+        for (const [k, v] of Object.entries(kept.lands)) nextKeptLands[remapLandKey(k)] = v;
+        const nextKeptNodes = {};
+        for (const [nid, pt] of Object.entries(kept.nodes)) {
+          let mapped = nid;
+          if (nid.startsWith('note:')) {
+            for (const [o, n] of offTo) {
+              const pfx = `note:${o}/`;
+              if (nid.startsWith(pfx)) { mapped = `note:${n}/${nid.slice(pfx.length)}`; break; }
+            }
+          }
+          nextKeptNodes[mapped] = pt;
+        }
+        const nextKeptHues = {};
+        if (kept.hues && typeof kept.hues === 'object') {
+          for (const [th, hmap] of Object.entries(kept.hues)) {
+            nextKeptHues[th] = hmap && typeof hmap === 'object' ? Object.fromEntries(Object.entries(hmap).map(([k, v]) => [remapLandKey(k), v])) : hmap;
+          }
+        }
+        keptData = { ...kept, lands: nextKeptLands, nodes: nextKeptNodes, ...(kept.hues ? { hues: nextKeptHues } : {}) };
+        if (rawAtlas && typeof rawAtlas === 'object') {
+          if (rawAtlas.moved) rawAtlas.moved = remapObjKeys(rawAtlas.moved);
+          if (rawAtlas.colours) rawAtlas.colours = remapObjKeys(rawAtlas.colours);
+          if (rawAtlas.colourFamilies) rawAtlas.colourFamilies = remapObjKeys(rawAtlas.colourFamilies);
+          if (rawAtlas.colourExact) rawAtlas.colourExact = remapObjKeys(rawAtlas.colourExact);
+          if (rawAtlas.shut) rawAtlas.shut = remapObjKeys(rawAtlas.shut);
+          for (const listKey of ['changes', 'redo']) {
+            if (!Array.isArray(rawAtlas[listKey])) continue;
+            for (const e of rawAtlas[listKey]) {
+              if (!e || typeof e !== 'object') continue;
+              if (typeof e.land === 'string') {
+                const nl = remapLandKey(e.land);
+                if (nl !== e.land) { e.land = nl; offlineRenamedAtlas = true; }
+              }
+              if (e.prevLands) e.prevLands = remapObjKeys(e.prevLands);
+              if (e.afterLands) e.afterLands = remapObjKeys(e.afterLands);
+            }
+          }
+        }
+      }
+    }
+  }
+  // Apply any server-detected offline folder renames to rawAtlas too (in case stateP raced with placesP).
+  if (kept?.renamed && typeof kept.renamed === 'object' && rawAtlas && typeof rawAtlas === 'object') {
+    const srvMap = new Map(Object.entries(kept.renamed));
+    if (srvMap.size) {
+      const remapSrv = id => {
+        if (srvMap.has(id)) return srvMap.get(id);
+        for (const [o, n] of srvMap) if (id.startsWith(o + '/')) return n + id.slice(o.length);
+        return id;
+      };
+      const remapSrvObj = obj => {
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
+        const out = {};
+        for (const [k, v] of Object.entries(obj)) out[remapSrv(k)] = v;
+        return out;
+      };
+      if (rawAtlas.moved) rawAtlas.moved = remapSrvObj(rawAtlas.moved);
+      if (rawAtlas.colours) rawAtlas.colours = remapSrvObj(rawAtlas.colours);
+      if (rawAtlas.colourFamilies) rawAtlas.colourFamilies = remapSrvObj(rawAtlas.colourFamilies);
+      if (rawAtlas.colourExact) rawAtlas.colourExact = remapSrvObj(rawAtlas.colourExact);
+      if (rawAtlas.shut) rawAtlas.shut = Array.isArray(rawAtlas.shut) ? rawAtlas.shut.map(remapSrv) : remapSrvObj(rawAtlas.shut);
+      for (const listKey of ['changes', 'redo']) {
+        if (!Array.isArray(rawAtlas[listKey])) continue;
+        for (const e of rawAtlas[listKey]) {
+          if (!e || typeof e !== 'object') continue;
+          if (typeof e.land === 'string') e.land = remapSrv(e.land);
+          if (e.prevLands) e.prevLands = remapSrvObj(e.prevLands);
+          if (e.afterLands) e.afterLands = remapSrvObj(e.afterLands);
+        }
+      }
+    }
+  }
+  const activeSavedMoved = rawAtlas.moved && typeof rawAtlas.moved === 'object' && !Array.isArray(rawAtlas.moved) ? rawAtlas.moved : savedMoved;
   const first = layLands(nodes, lands, landOf, weight);
-  const stays = asItWas(kept, first); // how much of it lay somewhere before, 0 to 1
+  const stays = asItWas(keptData, first); // how much of it lay somewhere before, 0 to 1
   // Apply hand-moved land positions from state.json (`atlas.moved`) so manual placements persist even without cache.
   const shiftLandInFirst = (k, dx, dy) => {
     const x = lands[k];
@@ -140,8 +290,14 @@ async function begin() {
     for (const c of x.kids) shiftLandInFirst(c, dx, dy);
   };
   let anyPinned = false;
+  let userMovedAny = Object.keys(activeSavedMoved).length > 0;
+  if (keptData?.lands && typeof keptData.lands === 'object') {
+    for (const v of Object.values(keptData.lands)) {
+      if (Array.isArray(v) && v[2]) { anyPinned = true; userMovedAny = true; break; }
+    }
+  }
   lands.forEach((l, idx) => {
-    const mv = savedMoved[l.id];
+    const mv = activeSavedMoved[l.id];
     if (!Array.isArray(mv) || mv.length < 2 || !Number.isFinite(mv[0]) || !Number.isFinite(mv[1])) return;
     shiftLandInFirst(idx, mv[0] - l.x, mv[1] - l.y);
     const p = l.parent < 0 ? null : lands[l.parent];
@@ -149,7 +305,10 @@ async function begin() {
     l.hy = l.y - (p ? p.y : 0);
     l.pinned = true;
     anyPinned = true;
+    userMovedAny = true;
   });
+  let didTidy = Boolean(stays >= 0.5 && keptData?.tidied === true);
+  let needsUntidiedUpgrade = Boolean(stays >= 0.5 && keptData && keptData.tidied !== true && !userMovedAny);
   // When places cache is gone and a hand-placed land overlaps another, push unpinned lands apart once; pinned lands stay.
   if (!stays && anyPinned) {
     for (let pass = 0; pass < 24; pass++) {
@@ -189,9 +348,10 @@ async function begin() {
     const before = kept?.nodes || {}, was = nodes.map(n => before[n.id] || null), share = was.filter(Boolean).length / Math.max(1, N);
     if (share < 0.5) return 0;
     lands.forEach((l, k) => {
-      const p = l.parent < 0 ? null : lands[l.parent], [x, y] = kept.lands?.[l.id] || [l.hx + (p ? p.x : 0), l.hy + (p ? p.y : 0)], known = l.own.filter(i => was[i]);
+      const p = l.parent < 0 ? null : lands[l.parent], [x, y, pinned] = kept.lands?.[l.id] || [l.hx + (p ? p.x : 0), l.hy + (p ? p.y : 0), false], known = l.own.filter(i => was[i]);
       const mx = known.reduce((s, i) => s + was[i][0], 0) / (known.length || 1), my = known.reduce((s, i) => s + was[i][1], 0) / (known.length || 1);
       l.x = x; l.y = y; l.hx = x - (p ? p.x : 0); l.hy = y - (p ? p.y : 0);
+      if (pinned) l.pinned = true;
       if (known.length) (l.ox = mx - x), (l.oy = my - y);
       l.own.forEach((i, nth) => {
         const [a, b] = was[i] || [x + l.ox + Math.cos(nth * 2.4) * (6 + nth % 9), y + l.oy + Math.sin(nth * 2.4) * (6 + nth % 9)];
@@ -205,10 +365,11 @@ async function begin() {
   let tops = sortTops(lands);
   const membersOf = k => { const all = [], go = x => { for (const i of lands[x].own) all.push(i); lands[x].kids.forEach(go); }; go(k); return all; };
 
-  let hover = -1, hoverLand = -1, chosen = -1, chosenLink = -1, litSet = null, dimNow = 0, dimGoal = 0, drag = null, app = null, arranged = null;
+  let hover = -1, hoverLand = -1, hoverStrait = null, chosen = -1, chosenLink = -1, chosenStrait = null, chosenStraitMembers = null, litSet = null, dimNow = 0, dimGoal = 0, drag = null, app = null, arranged = null;
+  let localGraph = null, localClosing = null, localProg = 0, localEasing = false, orphanList = null;
   let shutEasing = false, onlyEasing = false, colourT = 1, growing = false, fading = [];
   let stalePending = Boolean(graphRes?.stale);
-  let staleRetryTimer = 0, staleRetryAttempts = 0, staleFetchInFlight = Boolean(graphRes?.stale && preload.freshP), staleHidden = false, staleDisposed = false, staleReaskAfterLive = false;
+  let staleRetryTimer = 0, staleRetryAttempts = 0, staleFetchInFlight = Boolean(graphRes?.stale && preload.freshP), staleHidden = false, staleDisposed = false, staleReaskAfterLive = false, deferredFresh = null;
   let liveGen = 0;
 
   // ---------- the scheduler, the view ----------
@@ -218,7 +379,7 @@ async function begin() {
     anchor = null, // the place in the world that stays under the pointer while you go nearer
     W = innerWidth, H = innerHeight, dpr = 1, grain = 1, grown = null, travels = false, titlesMove = true, born = still.matches ? -1e9 : 0, clock = 0;
   const sched = createRest({
-    busy: () => travels || titlesMove || moving || drag != null || dimNow !== dimGoal || shutEasing || onlyEasing || growing || fading.length > 0 || colourT < 1 || clock - born < BORN_SPAN || (hover >= 0 && !still.matches && dimNow > 0),
+    busy: () => travels || titlesMove || moving || goal != null || drag != null || dimNow !== dimGoal || litDirty || shutEasing || onlyEasing || localEasing || growing || fading.length > 0 || colourT < 1 || clock - born < BORN_SPAN || (hover >= 0 && !still.matches && dimNow > 0),
     hasDecor: () => false,
     onResize: () => resize(),
     onShow: () => {
@@ -253,12 +414,27 @@ async function begin() {
       sizedOnce = true;
       resizeCount++;
       names.size(W, H, dpr); // what is written stays sharp, however fast you go
-      if (follows && chosen < 0 && !drag) goTo(whole_());
+      if (chosen < 0 && chosenLink < 0 && !chosenStrait && !localGraph && !drag) {
+        if (follows || (lastWholeK > 0 && cam.k <= lastWholeK * 1.15)) {
+          follows = true;
+          goTo(whole_());
+        } else {
+          const [nx, ny] = keepIn(cam.x, cam.y);
+          cam.x = to.x = nx; cam.y = to.y = ny;
+        }
+      } else if (localGraph && !drag) {
+        const f = room();
+        const pts = [...localGraph.pos.entries()].map(([i, [x, y]]) => [x, y, size[i] + 24]);
+        goTo(around(pts, f, 2.4, 1.32));
+      } else if (!drag) {
+        const [nx, ny] = keepIn(cam.x, cam.y);
+        cam.x = to.x = nx; cam.y = to.y = ny;
+      }
     }
     if (bufChanged || sizeChanged) sched.nudge();
   }
   const near = () => 0.98 * cam.k ** 0.62;
-  const limit = () => clamp(whole_()[2] * 0.6, 0.02, 1);
+  const limit = () => clamp((lastWholeK || whole_()[2]) * 0.6, 0.02, 1);
   /** The view that holds these points: x, y and zoom. */
   function around(points, free, most = 3.2, air = 1.12) {
     let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
@@ -268,9 +444,9 @@ async function begin() {
     return [(l + r) / 2 + (W / 2 - free.x - free.w / 2) / k, (t + b) / 2 + (H / 2 - free.y - free.h / 2) / k, k];
   }
   /** The part of the window that nothing of the app covers now. Its card is there only while something is chosen. */
-  const room = () => { const f = app?.free() || { x: 0, y: 0, w: W, h: H - 64 }; return chosen < 0 && chosenLink < 0 ? { ...f, w: W - f.x } : f; };
+  const room = () => { const f = app?.free() || { x: 0, y: 0, w: W, h: H - 64 }; return chosen < 0 && chosenLink < 0 && !chosenStrait && orphanList == null ? { ...f, x: 0, w: W } : f; };
   /** Where a land lies now, with its name as it is at this zoom: [left, top, right, bottom]. */
-  function boxOf(k, zoom, laid = names.lay(at, zoom, N)) {
+  function boxOf(k, zoom, laid = names.lay(at, zoom, N, posGen)) {
     const s = laid[k];
     let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
     for (const i of membersOf(k)) { const x = at[2 * i], y = at[2 * i + 1]; if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y; }
@@ -284,11 +460,21 @@ async function begin() {
   /** The view that holds these lands. Their names are larger in the world the further away you are, so it is looked for three times. */
   function holdingLands(list, free, most, air) {
     let v = null;
-    for (let turn = 0, zoom = 0.6; turn < 3; turn++, zoom = v[2]) { const laid = names.lay(at, zoom, N); v = holding(list.map(k => boxOf(k, zoom, laid)), free, most, air); }
+    for (let turn = 0, zoom = 0.6; turn < 3; turn++, zoom = v[2]) { const laid = names.lay(at, zoom, N, posGen); v = holding(list.map(k => boxOf(k, zoom, laid)), free, most, air); }
     return v;
   }
   const holding = (boxes, free, most, air) => around(boxes.flatMap(([l, t, r, b]) => [[l, t], [r, b]]), free, most, air);
-  const whole_ = () => { const f = room(); return holdingLands(tops, { x: f.x + 28, y: f.y + 26, w: f.w - 56, h: f.h - 52 }, 3.2, 1); };
+  let lastWholeK = 0, wholeCache = null, wholeCacheKey = '';
+  const whole_ = () => {
+    const f = room();
+    const key = `${posGen}|${f.x}|${f.y}|${f.w}|${f.h}|${tops.length}`;
+    if (wholeCache && wholeCacheKey === key) return wholeCache;
+    const v = holdingLands(tops, { x: f.x + 28, y: f.y + 26, w: f.w - 56, h: f.h - 52 }, 3.2, 1);
+    lastWholeK = v[2];
+    wholeCache = v;
+    wholeCacheKey = key;
+    return v;
+  };
   let follows = true; // the view holds everything until you go somewhere yourself
   const goTo = ([x, y, k]) => { anchor = null; to.x = x; to.y = y; to.k = clamp(k, 0.015, NEAREST); travels = true; sched.wake(); };
   const jump = v => { goTo(v); Object.assign(cam, to); travels = false; };
@@ -301,7 +487,9 @@ async function begin() {
   // Reusable draw buffer & precomputed shut-land tables so 60 fps holds even with thousands of shut notes.
   let drawAt = new Float32Array(at.length);
   drawAt.set(at);
-  let drawAtDirty = true, anyShut = false;
+  let drawAtDirty = true, anyShut = false, posGen = 1, gpuAtGen = 0;
+  let worldBounds = null, worldBoundsGen = -1;
+  let marksDirty = true, litDirty = true, lastMarksChosen = -2, lastMarksLink = -2, lastMarksOnly = null, lastMarksBack = false, lastBornDone = false;
   let shutNodeLand = new Int32Array(N).fill(-1);
   let shutNodeHasOut = new Uint8Array(N);
   let shutLandAnc = new Int32Array(lands.length).fill(-1);
@@ -334,6 +522,8 @@ async function begin() {
       shutNodeHasOut.fill(0);
       shutActiveNodes = [];
       drawAtDirty = true;
+      marksDirty = true;
+      posGen++;
       if (changed) sched.wake();
       return;
     }
@@ -357,6 +547,8 @@ async function begin() {
       }
     }
     drawAtDirty = true;
+    marksDirty = true;
+    posGen++;
     if (changed) sched.wake();
   }
   function buildSimLinks() {
@@ -397,7 +589,7 @@ async function begin() {
       return;
     }
     if (liveUpdating) {
-      staleReaskAfterLive = true;
+      deferredFresh = { freshGraph, startedGen };
       return;
     }
     if (liveGen > startedGen) {
@@ -454,6 +646,7 @@ async function begin() {
       } else if (follows && chosen < 0 && !drag) {
         goTo(whole_()), (slow = 1);
       }
+      if (look && recomputeStraitBends()) refreshStraitBends();
       keepPlaces();
       sched.nudge();
       return;
@@ -461,13 +654,21 @@ async function begin() {
     moving = true;
     if (goal) worker.postMessage({ op: 'back', places: goal }, [goal.buffer]);
     goal = data.places;
-    if (tidy.length && data.alpha < tidy[0]) { tidy.shift(); together(goal); }
+    if (tidy.length && data.alpha < tidy[0]) {
+      if (userMovedAny || (!follows && followLand < 0)) {
+        tidy.length = 0;
+      } else {
+        tidy.shift();
+        together(goal);
+        if (tidy.length === 0) didTidy = true;
+      }
+    }
     if (follows && !drag && chosen < 0 && !still.matches) slow = 1;
     sched.nudge();
   };
   /** Once the notes have found each other their lands are smaller than at first, and not round: the lands move together, so that
       there is no more water between them than they need. Only the first time: after that everything stays where it is. */
-  const tidy = stays ? [] : [0.42, 0.16];
+  const tidy = isSkeleton ? [] : (!stays ? [0.42, 0.16] : needsUntidiedUpgrade ? [0.16] : []);
   function together(now) {
     const discs = lands.map(() => []), far = lands.map(() => 0);
     lands.forEach((l, k) => {
@@ -503,7 +704,7 @@ async function begin() {
   }
   const middle = discs => { let x = 0, y = 0, w = 0; for (const [a, b, r] of discs) (x += a * r * r), (y += b * r * r), (w += r * r); return [x / w, y / w]; };
   function publishLayout(from = goal || at) {
-    if (window.parent === window) return;
+    if (window.parent === window || isSkeleton) return;
     if (!lands.length) {
       window.parent.postMessage({ type: 'atlas.layout', lands: [] }, location.origin);
       return;
@@ -519,7 +720,7 @@ async function begin() {
       for (const c of l.kids) boundsOf(c, acc);
     };
     const wholeZoom = Math.max(0.05, whole_()[2] || cam.k || 0.5);
-    const laid = names.lay(from, wholeZoom, N);
+    const laid = names.lay(from, wholeZoom, N, from === at ? posGen : null);
     const summary = [];
     for (let k = 0; k < lands.length; k++) {
       const l = lands[k];
@@ -541,27 +742,133 @@ async function begin() {
     }
     if (summary.length) window.parent.postMessage({ type: 'atlas.layout', lands: summary }, location.origin);
   }
-  let keptAt = stays ? at.slice(0, 2 * N) : null, keeping = 0;
+  let keptAt = stays && !offlineRenamedAtlas ? at.slice(0, 2 * N) : null, keeping = 0;
   /** What lies where is kept once it is still, so that you find everything again where it was. */
   function keepPlaces(now = false) {
     clearTimeout(keeping);
-    if (moving || drag || !N) return;
+    if (moving || drag || !N || isSkeleton || tidy.length > 0) return;
     let far = keptAt ? 0 : 9;
     if (keptAt) for (let i = 0; i < 2 * N && far < 1; i++) far = Math.max(far, Math.abs(at[i] - keptAt[i]));
-    if (far < 1) return;
+    const huesMissing = Boolean(look?.theme && !keptHues[look.theme] && stableFamilyByLandId.size > 0);
+    if (far < 1 && !(needsUntidiedUpgrade && didTidy) && !huesMissing) return;
     const keep = () => {
       const from = goal || at, r = v => Math.round(v * 10) / 10;
       keptAt = from.slice(0, 2 * N);
+      if (didTidy) needsUntidiedUpgrade = false;
       publishLayout(from);
-      const body = JSON.stringify({ nodes: Object.fromEntries(nodes.map((n, i) => [n.id, [r(from[2 * i]), r(from[2 * i + 1])]])), lands: Object.fromEntries(lands.map((l, k) => [l.id, [r(from[2 * (N + k)]), r(from[2 * (N + k) + 1]), !!l.pinned]])) });
-      fetch(PLACES, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {}); // a place that is not kept is no loss
+      const themeMap = Object.fromEntries(stableFamilyByLandId);
+      if (look?.theme && Object.keys(themeMap).length) keptHues[look.theme] = themeMap;
+      const body = JSON.stringify({
+        nodes: Object.fromEntries(nodes.map((n, i) => [n.id, [r(from[2 * i]), r(from[2 * i + 1])]])),
+        lands: Object.fromEntries(lands.map((l, k) => [l.id, [r(from[2 * (N + k)]), r(from[2 * (N + k) + 1]), !!l.pinned]])),
+        ...(didTidy ? { tidied: true } : {}),
+        ...(Object.keys(keptHues).length ? { hues: keptHues } : {}),
+      });
+      // Browsers reject keepalive bodies over 64 KiB; omit keepalive for large libraries so places are always saved.
+      const bytes = new TextEncoder().encode(body).length;
+      fetch(PLACES, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body, ...(bytes <= 60000 ? { keepalive: true } : {}) }).catch(() => {}); // a place that is not kept is no loss
     };
     now ? keep() : (keeping = setTimeout(keep, 900));
   }
 
   // ---------- what it looks like ----------
   let look = null, tint = [], baseHues = [], colourEase = null, colourStepAt = 0;
+  let straitBends = new Map(), straitBendsGen = 0, straitCheckedGen = -1;
+  const straitPairKey = (ta, tb) => (ta < tb ? `${ta} ${tb}` : `${tb} ${ta}`);
+  const straitBendFor = (ta, tb) => {
+    const base = straitBends.get(straitPairKey(ta, tb)) ?? 0.10;
+    return ta < tb ? base : -base;
+  };
+  /** Picks a gentle signed bend for each cross-land bundle so long bands curve around large land names. */
+  function recomputeStraitBends() {
+    const next = new Map();
+    const zoom = Math.max(0.18, lastWholeK || cam.k || 0.5);
+    const labelBoxes = [];
+    const haveBox = new Set();
+    if (names.boxes.length && cam.k > 0.01) {
+      const inv = 1 / cam.k;
+      for (let bi = 0; bi < names.boxes.length; bi++) {
+        const [k, l, t, r, b] = names.boxes[bi];
+        if (k < 0 || k >= lands.length || lands[k].depth !== 0) continue;
+        haveBox.add(k);
+        const wl = (l - W / 2) * inv + cam.x - 20 * inv, wr = (r - W / 2) * inv + cam.x + 20 * inv;
+        const wt = (t - H / 2) * inv + cam.y - 16 * inv, wb = (b - H / 2) * inv + cam.y + 16 * inv;
+        labelBoxes.push([k, wl, wt, wr, wb]);
+      }
+    }
+    const laid = look ? names.lay(at, zoom, N, posGen) : null;
+    if (laid) {
+      for (const k of tops) {
+        if (haveBox.has(k)) continue;
+        const l = lands[k], s = laid[k];
+        if (!l?.name || !s?.shown) continue;
+        const padX = Math.max(24, (s.px * 0.45) / zoom), padY = Math.max(18, (s.px * 0.75) / zoom);
+        labelBoxes.push([k, s.x - s.w / 2 - padX, s.y - padY, s.x + s.w / 2 + padX, s.y + padY]);
+      }
+    }
+    const pairs = new Set();
+    for (const e of edges) {
+      if (e.source === e.target) continue;
+      const ta = topOf(landOf[e.source]), tb = topOf(landOf[e.target]);
+      if (ta < 0 || tb < 0 || ta === tb) continue;
+      pairs.add(straitPairKey(ta, tb));
+    }
+    const cands = [0.10, -0.10, 0.18, -0.18, 0.26, -0.26, 0.04, -0.04];
+    let changed = next.size !== straitBends.size;
+    for (const key of pairs) {
+      const [a, b] = key.split(' ').map(Number);
+      const ax = at[2 * (N + a)], ay = at[2 * (N + a) + 1];
+      const bx = at[2 * (N + b)], by = at[2 * (N + b) + 1];
+      const gx = bx - ax, gy = by - ay, gl = Math.max(Math.hypot(gx, gy), 0.001);
+      let bestBend = 0.10, bestScore = Infinity;
+      for (const bend of cands) {
+        const sx = (ax + bx) * 0.5 + (-gy / gl) * bend * Math.min(gl, 900) * 1.6;
+        const sy = (ay + by) * 0.5 + (gx / gl) * bend * Math.min(gl, 900) * 1.6;
+        let hits = 0, landCross = 0;
+        for (let st = 1; st <= 15; st++) {
+          const t = st / 16, u = 1 - t;
+          const px = u * u * ax + 2 * u * t * sx + t * t * bx;
+          const py = u * u * ay + 2 * u * t * sy + t * t * by;
+          for (let bi = 0; bi < labelBoxes.length; bi++) {
+            const [, bl, bt, br, bb] = labelBoxes[bi];
+            if (px >= bl && px <= br && py >= bt && py <= bb) hits++;
+          }
+          for (let ti = 0; ti < tops.length; ti++) {
+            const tk = tops[ti];
+            if (tk === a || tk === b || !lands[tk]?.name) continue;
+            const d2 = (px - at[2 * (N + tk)]) ** 2 + (py - at[2 * (N + tk) + 1]) ** 2;
+            const rad = (lands[tk].r || 60) * 0.92;
+            if (d2 < rad * rad) landCross++;
+          }
+        }
+        const score = hits * 12 + landCross * 2.5 + Math.abs(bend - 0.10) * 1.2 + Math.abs(bend) * 1.5;
+        if (score < bestScore) { bestScore = score; bestBend = bend; }
+      }
+      next.set(key, bestBend);
+      if (straitBends.get(key) !== bestBend) changed = true;
+    }
+    if (next.size !== straitBends.size) changed = true;
+    straitBends = next;
+    if (changed) straitBendsGen++;
+    return changed;
+  }
+  function refreshStraitBends() {
+    if (!dressState || !look) return;
+    const real = edges.filter(e => e.source !== e.target);
+    const way = dressState.way;
+    for (let k = 0; k < real.length; k++) {
+      const e = real[k], ta = topOf(landOf[e.source]), tb = topOf(landOf[e.target]);
+      if (ta >= 0 && tb >= 0 && ta !== tb) way[4 * k] = straitBendFor(ta, tb);
+    }
+    if (colourEase && colourT < 1) {
+      colourEase.goal.way = way;
+      colourEase.prev.way = way;
+    } else {
+      draw.set({ how: dressState.how, tint: dressState.col, top: dressState.top, ends: dressState.ends, way, from: dressState.from, to: dressState.into });
+    }
+  }
   function buildDressBuffers(of) {
+    recomputeStraitBends();
     const how = new Float32Array(N * 4), col = new Float32Array(N * 3), top = new Float32Array(N * 3);
     const colour = i => arranged?.colorOfNode(i) || (landOf[i] < 0 ? look.soft : of[landOf[i]]);
     const topCol = i => (landOf[i] < 0 ? look.soft : arranged?.colorOfLand(landOf[i]) || of[topOf(landOf[i])]);
@@ -575,29 +882,42 @@ async function begin() {
     for (const e of edges) many.set(pairOf(e), (many.get(pairOf(e)) || 0) + 1);
     const real = edges.filter(e => e.source !== e.target), E = real.length, ends = new Int32Array(E * 4), way = new Float32Array(E * 4), from = new Float32Array(E * 3), into = new Float32Array(E * 3);
     real.forEach((e, k) => {
-      const a = e.source, b = e.target, far = topOf(landOf[a]) !== topOf(landOf[b]), guessed = e.kind === 'mentions' || e.kind === 'echoes' || e.kind === 'inferred' || e.kind === 'bridges';
+      const a = e.source, b = e.target, ta = topOf(landOf[a]), tb = topOf(landOf[b]), far = ta !== tb, guessed = e.kind === 'mentions' || e.kind === 'echoes' || e.kind === 'inferred' || e.kind === 'bridges';
+      // Dashed lines from an unnamed ring (e.g. loose notes with no folder) rest until you point at it.
+      const unnamedEnd = ta < 0 || tb < 0 || !lands[ta]?.name || !lands[tb]?.name;
+      const baseSoft = guessed && far && unnamedEnd
+        ? 0
+        : (1 / Math.sqrt(1 + Math.max(deg[a], deg[b]) / 45)) * (far ? Math.min(1, (2.4 / many.get(pairOf(e))) ** 0.38) : Math.min(1, (320 / many.get(pairOf(e))) ** 0.45));
       // a way from one land to another goes by the strait between the two, together with all the others
-      ends.set(far ? [a, b, N + topOf(landOf[a]), N + topOf(landOf[b])] : [a, b, -1, -1], 4 * k);
-      // all ways between two lands bend to the same side
-      way.set([far ? 0.10 * (topOf(landOf[a]) < topOf(landOf[b]) ? 1 : -1) : 0.035 * (k % 2 ? 1 : -1), far ? 1.25 : 0.95, guessed ? 2 : far ? 1 : 0, (1 / Math.sqrt(1 + Math.max(deg[a], deg[b]) / 45)) * Math.min(1, ((far ? 40 : 320) / many.get(pairOf(e))) ** 0.45)], 4 * k);
+      ends.set(far && ta >= 0 && tb >= 0 ? [a, b, N + ta, N + tb] : [a, b, -1, -1], 4 * k);
+      // all ways between two lands share one calm curved band
+      way.set([far && ta >= 0 && tb >= 0 ? straitBendFor(ta, tb) : 0.035 * (k % 2 ? 1 : -1), far ? 1.25 : 0.95, guessed ? 2 : far ? 1 : 0, baseSoft], 4 * k);
       from.set(mix(colour(a), look.ink, 0.2), 3 * k); into.set(mix(colour(b), look.ink, 0.2), 3 * k);
     });
     return { how, col, top, ends, way, from, into };
   }
   let dressState = null; // { how, col, top, ends, way, from, into, landRgb, hueByTop, effectiveHues }
+  const keptHues = keptData?.hues && typeof keptData.hues === 'object' ? { ...keptData.hues } : {};
   let stableTheme = null;
-  let stableFamilyByLandId = new Map(); // landId -> family name kept stable across live additions & day/night
+  let stableFamilyByLandId = new Map(); // landId -> family name kept stable across live additions, day/night, and reopens
   function dress(easeColour = false) {
     look = readDress();
     if (stableTheme !== look.theme) {
       stableTheme = look.theme;
       stableFamilyByLandId = new Map();
+      const savedForTheme = keptHues[look.theme];
+      if (savedForTheme && typeof savedForTheme === 'object') {
+        for (const [id, fam] of Object.entries(savedForTheme)) {
+          if (typeof fam === 'string' && fam) stableFamilyByLandId.set(id, fam);
+        }
+      }
     }
     document.documentElement.style.background = hex(look.ground);
     for (const [name, value] of Object.entries({ '--ground': hex(look.ground), '--ink': hex(look.ink), '--soft': hex(look.soft), '--accent': hex(look.accent), '--label': look.faces.label })) document.documentElement.style.setProperty(name, value);
     const of = lands.map(() => null);
     const namedTops = tops.filter(k => lands[k].name);
-    // Respect user/agent chosen colours first so neighbours never share a chosen land's colour.
+    // Respect explicit user-chosen colours first so neighbours never share a chosen land's colour.
+    // Temporary agent colour overrides are applied afterwards without repainting neighbouring lands.
     const fixed = new Map();
     if (arranged) {
       for (const k of namedTops) {
@@ -605,11 +925,11 @@ async function begin() {
         if (chosenIdx != null && chosenIdx >= 0 && chosenIdx < look.hues.length) {
           fixed.set(k, chosenIdx);
         } else {
-          const ov = arranged.colorOfLand(k);
-          if (ov) {
+          const exact = arranged.chosenExactColourOfLand(k);
+          if (exact) {
             let best = 0, bestD = Infinity;
             for (let h = 0; h < look.hues.length; h++) {
-              const d = oklabDistance(ov, look.hues[h]);
+              const d = oklabDistance(exact, look.hues[h]);
               if (d < bestD) { bestD = d; best = h; }
             }
             fixed.set(k, best);
@@ -617,7 +937,7 @@ async function begin() {
         }
       }
     }
-    // Preserve existing lands' families within the same theme (and across day/night) so adding a note/folder never shifts other lands.
+    // Preserve existing lands' families within the same theme (and across day/night) so adding a note/folder or stepping back never shifts other lands.
     const prev = new Map();
     for (const [id, fam] of stableFamilyByLandId) {
       const idx = look.families.indexOf(fam);
@@ -626,7 +946,7 @@ async function begin() {
     const hueByTop = assignLandHues(namedTops, lands, look.hues, { fixed, prev });
     for (const k of namedTops) {
       const h = hueByTop.get(k);
-      if (h != null && !fixed.has(k) && look.families[h]) {
+      if (h != null && !fixed.has(k) && look.families[h] && !stableFamilyByLandId.has(lands[k].id)) {
         stableFamilyByLandId.set(lands[k].id, look.families[h]);
       }
     }
@@ -654,6 +974,8 @@ async function begin() {
       }
     }
     const landRgb = of.map(c => stepContrast(mix(c, look.ink, 0.22), look.ground, look.ink, 4.5));
+    draw.dress(look);
+    names.dress(look);
     const next = buildDressBuffers(of);
     const nextState = { ...next, landRgb, hueByTop, effectiveHues: of };
     if (easeColour && dressState && !still.matches) {
@@ -687,8 +1009,6 @@ async function begin() {
       tint = landRgb.map(c => hex(c));
       draw.set({ how: next.how, tint: next.col, top: next.top, ends: next.ends, way: next.way, from: next.from, to: next.into });
     }
-    draw.dress(look);
-    names.dress(look);
     sched.wake();
   }
   function stepColourEase(dt) {
@@ -747,28 +1067,357 @@ async function begin() {
     const f = focus();
     for (const l of lands) l.lit = false;
     litGoal.fill(0);
-    if (f >= 0) {
+    if (localGraph && hover < 0) {
+      for (const i of localGraph.nodes) litGoal[i] = 1;
+      dimGoal = 0.85;
+    } else if (f >= 0) {
       litGoal[f] = 1;
       for (const k of tied[f]) (litGoal[edges[k].source] = 1), (litGoal[edges[k].target] = 1);
       // What is tied to nothing is seen among what lies beside it.
       if (!tied[f].length && landOf[f] >= 0) for (const i of lands[landOf[f]].own) litGoal[i] = 1;
       dimGoal = tied[f].length ? 1 : 0.6;
     } else if (chosenLink >= 0) (litGoal[edges[chosenLink].source] = litGoal[edges[chosenLink].target] = 1), (dimGoal = 1);
-    else if (hoverLand >= 0 && lands.length > 1) { for (const i of membersOf(hoverLand)) litGoal[i] = 1; for (let k = 0; k < lands.length; k++) for (let a = k; a >= 0; a = lands[a].parent) if (a === hoverLand) lands[k].lit = true; dimGoal = 0.72; }
-    else if (litSet) { for (const i of litSet) litGoal[i] = 1; dimGoal = 1; }
+    else if (chosenStrait) {
+      for (const i of chosenStrait.nodeSet) litGoal[i] = 1;
+      lands[chosenStrait.a].lit = true;
+      lands[chosenStrait.b].lit = true;
+      dimGoal = 1;
+    } else if (hoverLand >= 0 && lands.length > 1) { for (const i of membersOf(hoverLand)) litGoal[i] = 1; for (let k = 0; k < lands.length; k++) for (let a = k; a >= 0; a = lands[a].parent) if (a === hoverLand) lands[k].lit = true; dimGoal = 0.72; }
+    else if (hoverStrait) {
+      for (const i of hoverStrait.nodeSet) litGoal[i] = 1;
+      lands[hoverStrait.a].lit = true;
+      lands[hoverStrait.b].lit = true;
+      dimGoal = 0.72;
+    } else if (litSet) { for (const i of litSet) litGoal[i] = 1; dimGoal = 1; }
     else if (arranged?.litSet()) { for (const i of arranged.litSet()) litGoal[i] = 1; dimGoal = 1; }
     else (dimGoal = 0), litGoal.fill(1);
-    waysLit = f >= 0 && tied[f].length ? tied[f].length : edges.reduce((sum, e) => sum + (litGoal[e.source] && litGoal[e.target] ? 1 : 0), 0);
+    waysLit = f >= 0 && tied[f].length
+      ? tied[f].length
+      : chosenStrait && f < 0
+        ? chosenStrait.edges.length
+        : hoverStrait && f < 0 && hoverLand < 0
+          ? hoverStrait.edges.length
+          : edges.reduce((sum, e) => sum + (litGoal[e.source] && litGoal[e.target] ? 1 : 0), 0);
+    litDirty = true;
+    marksDirty = true;
     sched.wake();
   }
 
   // ---------- the hand ----------
   let pointer = [-1, -1];
+  const hasDrawAt = () => anyShut || Boolean((localGraph || localClosing) && localProg > 0);
   const X = i => (at[2 * i] - cam.x) * cam.k + W / 2, Y = i => (at[2 * i + 1] - cam.y) * cam.k + H / 2;
+  const SX = i => ((hasDrawAt() ? drawAt : at)[2 * i] - cam.x) * cam.k + W / 2;
+  const SY = i => ((hasDrawAt() ? drawAt : at)[2 * i + 1] - cam.y) * cam.k + H / 2;
   const inWorld = (x, y) => [(x - W / 2) / cam.k + cam.x, (y - H / 2) / cam.k + cam.y];
+  // Precompute cross-land straits so hovering or pressing the bundle between two lands can ask what ties them.
+  function buildStraits() {
+    const map = new Map();
+    for (let k = 0; k < edges.length; k++) {
+      const e = edges[k];
+      if (e.source === e.target) continue;
+      const ta = topOf(landOf[e.source]), tb = topOf(landOf[e.target]);
+      if (ta < 0 || tb < 0 || ta === tb) continue;
+      if (!lands[ta]?.name || !lands[tb]?.name) continue;
+      const a = Math.min(ta, tb), b = Math.max(ta, tb);
+      const key = `${a} ${b}`;
+      let st = map.get(key);
+      if (!st) {
+        st = {
+          id: `${lands[a].id}::${lands[b].id}`,
+          landIdA: lands[a].id,
+          landIdB: lands[b].id,
+          key,
+          a,
+          b,
+          edges: [],
+          nodeSet: new Set(),
+          crossCount: new Map(),
+        };
+        map.set(key, st);
+      }
+      st.edges.push(k);
+      st.nodeSet.add(e.source);
+      st.nodeSet.add(e.target);
+      st.crossCount.set(e.source, (st.crossCount.get(e.source) || 0) + 1);
+      st.crossCount.set(e.target, (st.crossCount.get(e.target) || 0) + 1);
+    }
+    for (const st of map.values()) {
+      st.topNodes = [...st.nodeSet].sort((u, v) => (st.crossCount.get(v) || 0) - (st.crossCount.get(u) || 0) || (rank[v] || 0) - (rank[u] || 0) || u - v);
+    }
+    return [...map.values()];
+  }
+  let straits = buildStraits();
+  function edgeBezierScreen(e, idx = 0) {
+    const ax = SX(e.source), ay = SY(e.source), bx = SX(e.target), by = SY(e.target);
+    const dx = bx - ax, dy = by - ay, len = Math.max(Math.hypot(dx, dy), 0.001);
+    const ta = topOf(landOf[e.source]), tb = topOf(landOf[e.target]);
+    const far = ta >= 0 && tb >= 0 && ta !== tb;
+    if (far) {
+      const howX = straitBendFor(ta, tb);
+      const laX = SX(N + ta), laY = SY(N + ta), lbX = SX(N + tb), lbY = SY(N + tb);
+      const gx = lbX - laX, gy = lbY - laY, gl = Math.max(Math.hypot(gx, gy), 0.001);
+      const sx = (laX + lbX) * 0.5 + (-gy / gl) * howX * Math.min(gl, 900) * 1.6;
+      const sy = (laY + lbY) * 0.5 + (gx / gl) * howX * Math.min(gl, 900) * 1.6;
+      return [ax, ay, laX, laY, sx, sy, lbX, lbY, bx, by];
+    }
+    const howX = 0.035 * (idx % 2 ? 1 : -1);
+    const bend = howX * Math.min(len, 900);
+    const mx = (ax + bx) * 0.5 + (-dy / len) * bend * 2;
+    const my = (ay + by) * 0.5 + (dx / len) * bend * 2;
+    return [ax, ay, mx, my, bx, by];
+  }
+  function evalEdgeCurve(c, t) {
+    const u = 1 - t;
+    if (c.length === 10) {
+      const spx = u * u * c[2] + 2 * u * t * c[4] + t * t * c[6];
+      const spy = u * u * c[3] + 2 * u * t * c[5] + t * t * c[7];
+      const wA = 1 - step(0, 0.42, t);
+      const wB = step(0.58, 1, t);
+      return [spx + (c[0] - c[2]) * wA + (c[8] - c[6]) * wB, spy + (c[1] - c[3]) * wA + (c[9] - c[7]) * wB];
+    }
+    return [u * u * c[0] + 2 * u * t * c[2] + t * t * c[4], u * u * c[1] + 2 * u * t * c[3] + t * t * c[5]];
+  }
+  function distToCurve(x, y, c, t0 = 0.08, t1 = 0.92, steps = 7) {
+    let best = Infinity;
+    let [px, py] = evalEdgeCurve(c, t0);
+    for (let s = 1; s <= steps; s++) {
+      const t = t0 + ((t1 - t0) * s) / steps;
+      const [qx, qy] = evalEdgeCurve(c, t);
+      const sx = qx - px, sy = qy - py, l2 = sx * sx + sy * sy;
+      const h = l2 > 1e-6 ? clamp(((x - px) * sx + (y - py) * sy) / l2, 0, 1) : 0;
+      const d = Math.hypot(px + sx * h - x, py + sy * h - y);
+      if (d < best) best = d;
+      px = qx; py = qy;
+    }
+    return best;
+  }
+  function straitMidpoint(st) {
+    if (!st || !st.edges.length) return null;
+    const stride = Math.max(1, Math.floor(st.edges.length / 24));
+    const sampleT = [0.5, 0.42, 0.58, 0.34, 0.66];
+    let fallback = null;
+    for (const t of sampleT) {
+      for (let idx = 0; idx < st.edges.length; idx += stride) {
+        const e = edges[st.edges[idx]];
+        if (!e || seen[e.source] < 0.4 || seen[e.target] < 0.4) continue;
+        const curve = edgeBezierScreen(e, st.edges[idx]);
+        const [px, py] = evalEdgeCurve(curve, t);
+        if (!fallback) fallback = [px, py];
+        if (px > 12 && px < W - 12 && py > 12 && py < H - 12 && noteAt(px, py) < 0 && landAt(px, py) < 0 && straitAt(px, py) === st) {
+          return [px, py];
+        }
+      }
+    }
+    return fallback;
+  }
+  function straitAt(x, y) {
+    if (!straits.length) return null;
+    let best = null, least = 12;
+    for (let si = 0; si < straits.length; si++) {
+      const st = straits[si];
+      const laX = SX(N + st.a), laY = SY(N + st.a), lbX = SX(N + st.b), lbY = SY(N + st.b);
+      const gx = lbX - laX, gy = lbY - laY, gl = Math.hypot(gx, gy);
+      if (gl < 18) continue;
+      const howX = straitBendFor(st.a, st.b);
+      const smx = (laX + lbX) * 0.5 + (-gy / gl) * howX * Math.min(gl, 900) * 1.6;
+      const smy = (laY + lbY) * 0.5 + (gx / gl) * howX * Math.min(gl, 900) * 1.6;
+      const pad = Math.max(lands[st.a].r, lands[st.b].r) * cam.k + 28;
+      if (x < Math.min(laX, lbX, smx) - pad || x > Math.max(laX, lbX, smx) + pad
+          || y < Math.min(laY, lbY, smy) - pad || y > Math.max(laY, lbY, smy) + pad) continue;
+      let anyVisible = false;
+      const stride = Math.max(1, Math.floor(st.edges.length / 32));
+      for (let idx = 0; idx < st.edges.length; idx += stride) {
+        const k = st.edges[idx], e = edges[k];
+        if (!e || seen[e.source] < 0.4 || seen[e.target] < 0.4) continue;
+        anyVisible = true;
+        const curve = edgeBezierScreen(e, k);
+        const ax = curve[0], ay = curve[1], bx = curve[curve.length - 2], by = curve[curve.length - 1];
+        if (Math.hypot(bx - ax, by - ay) < 16) continue;
+        const d = distToCurve(x, y, curve, 0.12, 0.88, 7);
+        if (d < least) { least = d; best = st; }
+      }
+      if (anyVisible && st.edges.length >= 2) {
+        const spine = [laX, laY, smx, smy, lbX, lbY];
+        const ds = distToCurve(x, y, spine, 0.2, 0.8, 7);
+        if (ds < least) { least = ds; best = st; }
+      }
+    }
+    return best;
+  }
+  function setChosenStrait(st, freeBox = null) {
+    chosenStrait = st || null;
+    chosenStraitMembers = st ? new Set([...membersOf(st.a), ...membersOf(st.b)]) : null;
+    cachedOnlyBase = undefined;
+    cachedOnlyStrait = undefined;
+    cachedOnlyCombined = null;
+    if (st) {
+      hover = -1;
+      hoverLand = -1;
+      hoverStrait = null;
+      const f = freeBox || room();
+      mine();
+      const v = holdingLands([st.a, st.b], { x: f.x + 24, y: f.y + 24, w: f.w - 48, h: f.h - 48 }, 3.2, 1.08);
+      goTo(v);
+    }
+    outstanding();
+    sched.wake();
+  }
+  function straitPayload(st, { about, aboutLink }) {
+    const landA = lands[st.a], landB = lands[st.b];
+    const nodeRows = st.topNodes.slice(0, 200).map(i => {
+      const top = topOf(landOf[i]);
+      const ln = top >= 0 && lands[top]?.name ? lands[top].name : '';
+      return { ...about(i), cross: st.crossCount.get(i) || 1, landId: top >= 0 ? lands[top].id : '', landName: ln };
+    });
+    const sortedEdges = st.edges.slice().sort((ka, kb) => {
+      const ea = edges[ka], eb = edges[kb];
+      const ga = ea.kind === 'mentions' ? 1 : 0, gb = eb.kind === 'mentions' ? 1 : 0;
+      return ga - gb || (eb.weight || 0) - (ea.weight || 0) || ka - kb;
+    });
+    const tieRows = sortedEdges.slice(0, 200).map(k => ({
+      ...aboutLink(k),
+      source: about(edges[k].source),
+      target: about(edges[k].target),
+    }));
+    return {
+      id: st.id,
+      a: { id: landA.id, name: landA.name },
+      b: { id: landB.id, name: landB.name },
+      edgeCount: st.edges.length,
+      nodeCount: st.nodeSet.size,
+      nodes: nodeRows,
+      ties: tieRows,
+    };
+  }
+  // Local radial graph around a chosen note (1 or 2 steps), purely a lens on drawAt without mutating real places or history.
+  function buildLocalLayout(centerIdx, depth) {
+    const cx = at[2 * centerIdx], cy = at[2 * centerIdx + 1];
+    const hop1Set = new Set();
+    for (const k of tied[centerIdx]) {
+      const e = edges[k];
+      const other = e.source === centerIdx ? e.target : e.source;
+      if (other !== centerIdx && other >= 0 && other < N) hop1Set.add(other);
+    }
+    const hop1 = [...hop1Set]
+      .sort((a, b) => topOf(landOf[a]) - topOf(landOf[b]) || (rank[b] || 0) - (rank[a] || 0) || a - b)
+      .slice(0, 140);
+    const hop1Kept = new Set(hop1);
+    const hop2Parent = new Map();
+    if (depth >= 2) {
+      for (const h1 of hop1) {
+        for (const k of tied[h1]) {
+          const e = edges[k];
+          const other = e.source === h1 ? e.target : e.source;
+          if (other === centerIdx || hop1Kept.has(other) || other < 0 || other >= N) continue;
+          if (!hop2Parent.has(other)) hop2Parent.set(other, h1);
+        }
+      }
+    }
+    const pos = new Map();
+    pos.set(centerIdx, [cx, cy]);
+    const m1 = hop1.length;
+    const r1 = clamp(82 + m1 * 7.2, 96, 260);
+    const ang1 = new Map();
+    for (let idx = 0; idx < m1; idx++) {
+      const i = hop1[idx];
+      const a = -Math.PI / 2 + (idx / Math.max(1, m1)) * Math.PI * 2;
+      ang1.set(i, a);
+      const rad = m1 > 28 && idx % 2 === 1 ? r1 * 1.24 : r1;
+      pos.set(i, [cx + Math.cos(a) * rad, cy + Math.sin(a) * rad]);
+    }
+    const hop2 = [...hop2Parent.keys()]
+      .sort((a, b) => (ang1.get(hop2Parent.get(a)) ?? 0) - (ang1.get(hop2Parent.get(b)) ?? 0) || (rank[b] || 0) - (rank[a] || 0) || a - b)
+      .slice(0, 180);
+    const m2 = hop2.length;
+    if (m2) {
+      const r2 = (m1 > 28 ? r1 * 1.24 : r1) + clamp(92 + m2 * 3.2, 100, 220);
+      for (let idx = 0; idx < m2; idx++) {
+        const i = hop2[idx];
+        const a = -Math.PI / 2 + ((idx + 0.5) / m2) * Math.PI * 2;
+        const rad = m2 > 40 && idx % 2 === 1 ? r2 * 1.18 : r2;
+        pos.set(i, [cx + Math.cos(a) * rad, cy + Math.sin(a) * rad]);
+      }
+    }
+    const nodeSet = new Set([centerIdx, ...hop1, ...hop2]);
+    const close = [
+      centerIdx,
+      ...hop1.slice().sort((a, b) => (rank[b] || 0) - (rank[a] || 0)).slice(0, 24),
+      ...hop2.slice().sort((a, b) => (rank[b] || 0) - (rank[a] || 0)).slice(0, 12),
+    ];
+    return { center: centerIdx, depth, nodes: nodeSet, hop1: hop1Kept, pos, close, cx, cy };
+  }
+  function setLocalGraph(idx, depth, freeBox = null) {
+    if (idx < 0 || !depth) {
+      if (localGraph) {
+        if (still.matches) {
+          localGraph = null;
+          localClosing = null;
+          localProg = 0;
+          localEasing = false;
+        } else {
+          localClosing = localGraph;
+          localGraph = null;
+          localEasing = true;
+        }
+        cachedOnlyBase = undefined;
+        cachedOnlyCombined = null;
+        drawAtDirty = true;
+        marksDirty = true;
+        posGen++;
+        outstanding();
+        sched.wake();
+      }
+      return;
+    }
+    localClosing = null;
+    localGraph = buildLocalLayout(idx, depth);
+    if (still.matches) {
+      localProg = 1;
+      localEasing = false;
+    } else {
+      if (localProg >= 0.99) localProg = 0.2;
+      localEasing = true;
+    }
+    hover = -1;
+    hoverLand = -1;
+    hoverStrait = null;
+    cachedOnlyBase = undefined;
+    cachedOnlyCombined = null;
+    drawAtDirty = true;
+    marksDirty = true;
+    posGen++;
+    const f = freeBox || room();
+    mine();
+    enteredLand = -1;
+    const pts = [...localGraph.pos.entries()].map(([i, [x, y]]) => [x, y, size[i] + 24]);
+    goTo(around(pts, f, 2.4, 1.32));
+    outstanding();
+    sched.wake();
+  }
   // Unified shut/only helpers sourced directly from the chronological timeline in `arranged`.
   const isLandDirectlyShut = k => Boolean(k >= 0 && arranged?.isLandShut(k));
-  const activeOnlySet = () => arranged?.onlySet() || null;
+  let cachedOnlyBase = undefined, cachedOnlyStrait = undefined, cachedOnlyLocal = undefined, cachedOnlyCombined = null;
+  const activeOnlySet = () => {
+    const base = arranged?.onlySet() || null;
+    const loc = localGraph?.nodes || null;
+    if (base === cachedOnlyBase && chosenStraitMembers === cachedOnlyStrait && loc === cachedOnlyLocal) return cachedOnlyCombined;
+    cachedOnlyBase = base;
+    cachedOnlyStrait = chosenStraitMembers;
+    cachedOnlyLocal = loc;
+    if (loc) {
+      cachedOnlyCombined = loc;
+    } else if (!chosenStraitMembers) {
+      cachedOnlyCombined = base;
+    } else if (!base) {
+      cachedOnlyCombined = chosenStraitMembers;
+    } else {
+      const both = new Set();
+      for (const i of chosenStraitMembers) if (base.has(i)) both.add(i);
+      cachedOnlyCombined = both;
+    }
+    return cachedOnlyCombined;
+  };
 
   function applyLandPositionsToSim(posByLandId) {
     if (!posByLandId || typeof posByLandId !== 'object') return;
@@ -860,50 +1509,89 @@ async function begin() {
 
   function noteAt(x, y) {
     let best = -1, least = Infinity;
-    const n = near();
+    const n = near(), k = cam.k, cx = cam.x, cy = cam.y, hw = W / 2, hh = H / 2;
+    const src = hasDrawAt() ? drawAt : at;
     for (let i = 0; i < N; i++) {
       if (seen[i] < 0.5 || (shutNodeLand[i] >= 0 && shutGoal[shutNodeLand[i]] > 0)) continue;
-      const d = Math.hypot(X(i) - x, Y(i) - y) - size[i] * n;
+      const sx = (src[2 * i] - cx) * k + hw, sy = (src[2 * i + 1] - cy) * k + hh;
+      const reach = size[i] * n + 7;
+      if (Math.abs(sx - x) > reach || Math.abs(sy - y) > reach) continue;
+      const d = Math.hypot(sx - x, sy - y) - size[i] * n;
       if (d < least) (least = d), (best = i);
     }
     return least < 7 ? best : -1;
   }
   const landAt = (x, y) => { for (const [k, l, t, r, b] of names.boxes) if (x > l && x < r && y > t && y < b) return k; return -1; };
   function linkAt(x, y) {
-    let best = -1, least = 6;
+    let best = -1, least = 7;
     edges.forEach((e, k) => {
-      const ax = X(e.source), ay = Y(e.source), bx = X(e.target), by = Y(e.target), dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
-      if (l2 < 100) return;
-      const t = clamp(((x - ax) * dx + (y - ay) * dy) / l2, 0.05, 0.95), d = Math.hypot(ax + dx * t - x, ay + dy * t - y);
+      if (seen[e.source] < 0.4 || seen[e.target] < 0.4) return;
+      const curve = edgeBezierScreen(e, k);
+      const ax = curve[0], ay = curve[1], bx = curve[curve.length - 2], by = curve[curve.length - 1];
+      if ((bx - ax) * (bx - ax) + (by - ay) * (by - ay) < 100) return;
+      const d = distToCurve(x, y, curve, 0.05, 0.95, 7);
       if (d < least) (least = d), (best = k);
     });
     return best;
   }
+  // Sticky click target: pressing a note slides the map (via aside()), so a second press without moving the mouse
+  // stays with that note and opens it instead of hitting whatever slid under the stationary pointer.
+  let lastPicked = null; // { i, x, y }
+  let justOpened = null; // { i, x, y, at }
+  const stickyPicked = (x, y) => (
+    lastPicked && chosen === lastPicked.i && chosen >= 0 && Math.hypot(x - lastPicked.x, y - lastPicked.y) <= 6
+      ? lastPicked.i
+      : -1
+  );
   function under(x, y) {
-    const i = noteAt(x, y), k = i >= 0 ? -1 : landAt(x, y);
-    if (i !== hover || k !== hoverLand) { hover = i; hoverLand = k; outstanding(); }
-    canvas.style.cursor = drag ? 'grabbing' : i >= 0 || k >= 0 ? 'pointer' : 'default';
+    const sticky = stickyPicked(x, y);
+    const i = sticky >= 0 ? sticky : noteAt(x, y), k = i >= 0 ? -1 : landAt(x, y);
+    const st = i < 0 && k < 0 ? straitAt(x, y) : null;
+    if (i !== hover || k !== hoverLand || st !== hoverStrait) { hover = i; hoverLand = k; hoverStrait = st; outstanding(); }
+    canvas.style.cursor = drag ? 'grabbing' : i >= 0 || k >= 0 || st ? 'pointer' : 'default';
   }
   canvas.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
     e.preventDefault(); // nothing is ever marked while you pull
     canvas.focus?.({ preventScroll: true });
     canvas.setPointerCapture(e.pointerId);
-    const i = noteAt(e.clientX, e.clientY), k = i >= 0 ? -1 : landAt(e.clientX, e.clientY);
+    const sticky = stickyPicked(e.clientX, e.clientY);
+    const i = sticky >= 0 ? sticky : noteAt(e.clientX, e.clientY), k = (i >= 0 || localGraph) ? -1 : landAt(e.clientX, e.clientY);
+    const inLocal = Boolean(localGraph);
     const landStart = k >= 0 ? lands.map((_, idx) => [at[2 * (N + idx)], at[2 * (N + idx) + 1]]) : null;
-    drag = { i, k, x: e.clientX, y: e.clientY, cx: to.x, cy: to.y, went: false, off: k >= 0 ? inWorld(e.clientX, e.clientY).map((v, a) => v - at[2 * (N + k) + a]) : null, landStart, landAt: null, v: [0, 0], last: performance.now() };
+    drag = { i, k, inLocal, sticky: sticky >= 0, x: e.clientX, y: e.clientY, cx: to.x, cy: to.y, went: false, off: k >= 0 ? inWorld(e.clientX, e.clientY).map((v, a) => v - at[2 * (N + k) + a]) : null, landStart, landAt: null, v: [0, 0], last: performance.now() };
   });
   canvas.addEventListener('pointermove', e => {
     pointer = [e.clientX, e.clientY];
+    if (lastPicked && Math.hypot(e.clientX - lastPicked.x, e.clientY - lastPicked.y) > 6) lastPicked = null;
     if (!drag) return under(e.clientX, e.clientY);
     if (drag.dropped) return;
     if (!drag.went && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
     drag.went = true;
+    lastPicked = null;
+    if (drag.sticky && noteAt(drag.x, drag.y) !== drag.i) drag.i = -1;
     mine();
     canvas.style.cursor = 'grabbing';
     const [wx, wy] = inWorld(e.clientX, e.clientY);
-    if (drag.i >= 0) worker.postMessage({ op: 'hold', i: drag.i, x: wx, y: wy });
+    if (drag.i >= 0) {
+      if (drag.inLocal || localGraph) {
+        if (localGraph?.pos?.has(drag.i)) {
+          localGraph.pos.set(drag.i, [wx, wy]);
+          drawAtDirty = true;
+          posGen++;
+        }
+      } else {
+        userMovedAny = true;
+        needsUntidiedUpgrade = false;
+        tidy.length = 0;
+        worker.postMessage({ op: 'hold', i: drag.i, x: wx, y: wy });
+      }
+    }
     else if (drag.k >= 0) {
+      userMovedAny = true;
+      needsUntidiedUpgrade = false;
+      tidy.length = 0;
+      if (lands[drag.k]) lands[drag.k].pinned = true;
       drag.landAt = [wx - drag.off[0], wy - drag.off[1]];
       worker.postMessage({ op: 'land', k: drag.k, x: drag.landAt[0], y: drag.landAt[1] });
     }
@@ -926,8 +1614,14 @@ async function begin() {
       return;
     }
     if (d.went) {
-      if (d.i >= 0) worker.postMessage({ op: 'drop', i: d.i });
+      if (d.i >= 0) {
+        if (!d.inLocal && !localGraph) {
+          userMovedAny = true;
+          worker.postMessage({ op: 'drop', i: d.i });
+        }
+      }
       else if (d.k >= 0) {
+        userMovedAny = true;
         worker.postMessage({ op: 'landDrop', k: d.k });
         const l = lands[d.k];
         if (l) {
@@ -951,19 +1645,38 @@ async function begin() {
       else if (performance.now() - d.last < 60 && !still.matches) { const [nx, ny] = keepIn(to.x + d.v[0] * 170, to.y + d.v[1] * 170); to.x = nx; to.y = ny; travels = true; } // it goes on a little
     } else if (e.type === 'pointerup') {
       if (d.k >= 0) {
+        lastPicked = null;
         if (isLandDirectlyShut(d.k)) openLandMenuAt(d.k, e.clientX, e.clientY, canvas);
         else goLand(d.k);
+      } else if (app) {
+        if (d.i >= 0 && d.i === chosen) {
+          lastPicked = null;
+          justOpened = { i: d.i, x: e.clientX, y: e.clientY, at: performance.now() };
+          app.opened(d.i, e.clientX, e.clientY);
+        } else if (d.i < 0) {
+          const st = straitAt(e.clientX, e.clientY);
+          if (st) {
+            lastPicked = null;
+            app.chooseStrait(st);
+          } else {
+            lastPicked = null;
+            app.choose(-1, e.clientX, e.clientY);
+          }
+        } else {
+          lastPicked = { i: d.i, x: e.clientX, y: e.clientY };
+          app.choose(d.i, e.clientX, e.clientY);
+        }
       }
-      else app ? (d.i >= 0 && d.i === chosen ? app.opened(d.i, e.clientX, e.clientY) : app.choose(d.i, e.clientX, e.clientY)) : null;
     }
     under(e.clientX, e.clientY);
     sched.wake();
   };
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
-  canvas.addEventListener('pointerleave', () => { if (!drag && (hover >= 0 || hoverLand >= 0)) { hover = hoverLand = -1; outstanding(); } });
+  canvas.addEventListener('pointerleave', () => { lastPicked = null; if (!drag && (hover >= 0 || hoverLand >= 0 || hoverStrait)) { hover = hoverLand = -1; hoverStrait = null; outstanding(); } });
   canvas.addEventListener('contextmenu', e => {
     e.preventDefault();
+    lastPicked = null;
     const i = noteAt(e.clientX, e.clientY);
     if (i >= 0) { landMenu.close(); return void app?.inspect(i, e.clientX, e.clientY); }
     const k = landAt(e.clientX, e.clientY);
@@ -972,8 +1685,13 @@ async function begin() {
     app?.inspect(-1, e.clientX, e.clientY);
   });
   canvas.addEventListener('dblclick', e => {
-    const i = noteAt(e.clientX, e.clientY);
-    if (i >= 0) return app?.opened(i, e.clientX, e.clientY);
+    if (justOpened && performance.now() - justOpened.at < 500 && Math.hypot(e.clientX - justOpened.x, e.clientY - justOpened.y) <= 6) {
+      justOpened = null;
+      return;
+    }
+    const sticky = stickyPicked(e.clientX, e.clientY);
+    const i = sticky >= 0 ? sticky : noteAt(e.clientX, e.clientY);
+    if (i >= 0) { lastPicked = null; return app?.opened(i, e.clientX, e.clientY); }
     const k = landAt(e.clientX, e.clientY);
     if (k >= 0 && isLandDirectlyShut(k)) {
       landMenu.close();
@@ -984,11 +1702,16 @@ async function begin() {
     if (k < 0) zoomAt(1.9, e.clientX, e.clientY);
   });
   function keepIn(x, y) {
-    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
-    for (let i = 0; i < N; i++) {
-      const px = at[2 * i], py = at[2 * i + 1];
-      if (px < l) l = px; if (px > r) r = px; if (py < t) t = py; if (py > b) b = py;
+    if (!worldBounds || worldBoundsGen !== posGen) {
+      let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+      for (let i = 0; i < N; i++) {
+        const px = at[2 * i], py = at[2 * i + 1];
+        if (px < l) l = px; if (px > r) r = px; if (py < t) t = py; if (py > b) b = py;
+      }
+      worldBounds = [l, t, r, b];
+      worldBoundsGen = posGen;
     }
+    const [l, t, r, b] = worldBounds;
     if (l > r) return [clamp(x, -200, 200), clamp(y, -200, 200)];
     // Include viewport room so even in a small window with the left bar open, every edge of the map stays reachable.
     const kSafe = Math.max(0.05, cam.k);
@@ -1005,6 +1728,7 @@ async function begin() {
   };
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
+    lastPicked = null;
     const kind = wheelKind(e);
     if (kind === 'pinch') return pinchBy(e);
     const unit = [1, 32, H][e.deltaMode] || 1;
@@ -1028,7 +1752,7 @@ async function begin() {
     e.preventDefault();
     pinchBy(e);
   }, { passive: false });
-  const mine = () => { follows = false; followLand = -1; slow = 0; };
+  const mine = () => { lastPicked = null; follows = false; followLand = -1; enteredTravel = false; slow = 0; };
   let wheeledOut = false;
   function zoomAt(times, x, y, direct = false) {
     mine();
@@ -1047,14 +1771,23 @@ async function begin() {
     }
     sched.wake();
   }
-  let enteredLand = -1, enteredZoom = 0, followLand = -1;
+  let enteredLand = -1, enteredZoom = 0, enteredTravel = false, followLand = -1;
+  const inLandTree = (k, ancestor) => {
+    for (let a = k; a >= 0; a = lands[a].parent) if (a === ancestor) return true;
+    return false;
+  };
   function goLand(k, { follow = false } = {}) {
+    lastPicked = null;
+    if (arranged && arranged.userOnlyLand() >= 0 && !inLandTree(k, arranged.userOnlyLand())) {
+      arranged.clearUserOnly();
+    }
     const f = room();
     mine();
     app?.went();
     const v = holdingLands([k], { x: f.x + 24, y: f.y + 24, w: f.w - 48, h: f.h - 48 }, 6, 1.04);
     enteredLand = k;
     enteredZoom = v[2];
+    enteredTravel = true;
     followLand = follow && (moving || goal != null) ? k : -1;
     goTo(v);
   }
@@ -1066,24 +1799,70 @@ async function begin() {
   function crumbs() {
     if (travels && !slow && clock % 0.12 > 0.03) return;
     const f = room(), mx = f.x + f.w / 2, my = f.y + f.h / 2;
+    const minDim = Math.min(f.w, f.h);
+    const descendFrom = start => {
+      let cur = start;
+      for (;;) {
+        const list = cur < 0 ? tops : lands[cur].kids;
+        let best = -1, bestD = Infinity;
+        for (let idx = 0; idx < list.length; idx++) {
+          const i = list[idx], l = lands[i];
+          if (!l?.name) continue;
+          const half = l.inner * cam.k;
+          if (half <= minDim * 0.36) continue;
+          const d = Math.hypot(X(N + i) - mx, Y(N + i) - my);
+          if (d < half && d < bestD) { best = i; bestD = d; }
+        }
+        if (best < 0) break;
+        cur = best;
+      }
+      return cur;
+    };
+    if (!travels) enteredTravel = false;
     let k = -1;
     const onlyLand = arranged ? arranged.userOnlyLand() : -1;
-    if (onlyLand >= 0 && lands[onlyLand]?.name) {
-      k = onlyLand;
+    if (chosenStrait) {
+      k = -1;
+      enteredLand = -1;
+    } else if (onlyLand >= 0 && lands[onlyLand]?.name) {
+      k = descendFrom(onlyLand);
+      if (k === onlyLand && enteredLand >= 0 && lands[enteredLand]?.name && inLandTree(enteredLand, onlyLand)) {
+        const dEntered = Math.hypot(X(N + enteredLand) - mx, Y(N + enteredLand) - my);
+        const reach = Math.max(lands[enteredLand].r * cam.k, 120);
+        if (enteredTravel || (cam.k >= enteredZoom * 0.7 && dEntered < reach)) k = enteredLand;
+        else enteredLand = -1;
+      }
     } else {
       if (follows) enteredLand = -1;
       if (!follows) {
-        for (let i = 0; i < lands.length; i++) {
-          const l = lands[i], half = l.inner * cam.k;
-          if (l.name && l.parent === (k < 0 ? -1 : k) && half > Math.min(f.w, f.h) * 0.36 && Math.hypot(X(N + i) - mx, Y(N + i) - my) < half) (k = i), (i = -1);
-          if (i < 0) i = k;
-        }
-        if (k < 0 && enteredLand >= 0 && lands[enteredLand]?.name) {
-          const reach = Math.max(lands[enteredLand].inner * cam.k * 1.4, 200);
-          if ((travels || cam.k >= enteredZoom * 0.7) && Math.hypot(X(N + enteredLand) - mx, Y(N + enteredLand) - my) < reach) {
-            k = enteredLand;
-          } else if (!travels) {
+        if (enteredTravel && enteredLand >= 0 && lands[enteredLand]?.name) {
+          k = enteredLand;
+        } else {
+          k = descendFrom(-1);
+          if (k >= 0 && enteredLand >= 0 && !inLandTree(k, enteredLand) && !inLandTree(enteredLand, k)) {
             enteredLand = -1;
+          }
+          if ((k < 0 || (enteredLand >= 0 && k !== enteredLand && inLandTree(enteredLand, k))) && enteredLand >= 0 && lands[enteredLand]?.name) {
+            const dEntered = Math.hypot(X(N + enteredLand) - mx, Y(N + enteredLand) - my);
+            const reach = Math.max(lands[enteredLand].r * cam.k, 120);
+            const enteredTop = topOf(enteredLand);
+            let overOtherTop = false;
+            if (k < 0) {
+              for (let ti = 0; ti < tops.length; ti++) {
+                const t = tops[ti];
+                if (t === enteredTop || !lands[t]?.name) continue;
+                const dt = Math.hypot(X(N + t) - mx, Y(N + t) - my);
+                if (dt < lands[t].r * cam.k || dt < dEntered) {
+                  overOtherTop = true;
+                  break;
+                }
+              }
+            }
+            if (!overOtherTop && cam.k >= enteredZoom * 0.7 && dEntered < reach) {
+              k = enteredLand;
+            } else {
+              enteredLand = -1;
+            }
           }
         }
       }
@@ -1124,16 +1903,32 @@ async function begin() {
     placeWay();
     wayBox = way.length ? [wayBack.offsetLeft, wayBack.offsetTop, wayBack.offsetLeft + wayBack.offsetWidth, wayBack.offsetTop + wayBack.offsetHeight] : null;
   }
+  let lastWayLeft = NaN, lastWayTop = NaN;
   const placeWay = () => {
     const f = app?.free();
     if (!f) return;
-    let left = f.x + 28;
+    const cardOnLeft = (chosen >= 0 || chosenLink >= 0 || Boolean(chosenStrait) || orphanList != null) && f.x > 0;
     const top = f.y + 26;
-    for (const b of app?.keep?.() || []) {
-      if (b[0] < 220 && b[1] < 90 && b[3] > top - 6 && b[2] + 12 > left) left = b[2] + 12;
+    const wBox = wayBack.offsetWidth || 0;
+    let left;
+    if (cardOnLeft) {
+      // Card stands on the left: place the way at the top-right corner so the card's side stays free and nothing collides with the folder's name.
+      let rightEdge = W - 28;
+      for (const b of app?.keep?.() || []) {
+        if (b[2] > W - 260 && b[1] < 90 && b[3] > top - 6 && b[0] - 12 < rightEdge) rightEdge = b[0] - 12;
+      }
+      left = Math.max(f.x + 16, rightEdge - wBox);
+    } else {
+      left = 28;
+      for (const b of app?.keep?.() || []) {
+        if (b[0] < 220 && b[1] < 90 && b[3] > top - 6 && b[2] + 12 > left) left = b[2] + 12;
+      }
     }
-    wayBack.style.left = left + 'px';
-    wayBack.style.top = top + 'px';
+    if (left !== lastWayLeft) { wayBack.style.left = left + 'px'; lastWayLeft = left; }
+    if (top !== lastWayTop) { wayBack.style.top = top + 'px'; lastWayTop = top; }
+    wayBox = wayBack.classList.contains('on') && wBox > 0
+      ? [left - 4, top - 4, left + wBox + 4, top + (wayBack.offsetHeight || 28) + 4]
+      : null;
   };
 
   // Keyboard shortcut to open the land menu when a land is hovered or reached (`ContextMenu` / `Shift+F10`),
@@ -1174,7 +1969,8 @@ async function begin() {
       let far = 0;
       for (let i = 0; i < 2 * M; i++) { const d = goal[i] - at[i]; at[i] += d * calm; if (Math.abs(d) > far) far = Math.abs(d); }
       drawAtDirty = true;
-      if (far < 0.02 && !moving) { at.set(goal); goal = null; } else if (!moving) sched.nudge();
+      posGen++;
+      if ((calm === 1 || far < 0.02) && !moving) { at.set(goal); goal = null; } else if (!moving) sched.nudge();
     }
     stepColourEase(dt);
     if (followLand >= 0 && (moving || goal != null) && !drag && chosen < 0) {
@@ -1215,54 +2011,104 @@ async function begin() {
       }
       if (shutFinishedOpen && !shutEasing) syncShutCache(false);
     }
-    const activeAt = anyShut ? drawAt : at;
-    if (anyShut && (drawAtDirty || moving || shutEasing)) {
-      drawAt.set(at);
-      for (let p = 0; p < shutActiveNodes.length; p++) {
-        const i = shutActiveNodes[p], sk = shutNodeLand[i], pr = shutProg[sk];
-        if (pr <= 0) continue;
-        const u = pr * pr * (3 - 2 * pr);
-        const cx = at[2 * (N + sk)], cy = at[2 * (N + sk) + 1];
-        drawAt[2 * i] = at[2 * i] + (cx - at[2 * i]) * u;
-        drawAt[2 * i + 1] = at[2 * i + 1] + (cy - at[2 * i + 1]) * u;
-      }
-      drawAtDirty = false;
+    // Ease local radial graph progress (~0.32 s, instant under reduced motion).
+    const localGoal = localGraph ? 1 : 0;
+    if (localProg !== localGoal) {
+      const stepLoc = still.matches ? 1 : dt / 0.32;
+      localProg = localGoal > localProg ? Math.min(1, localProg + stepLoc) : Math.max(0, localProg - stepLoc);
+      drawAtDirty = true;
+      marksDirty = true;
+      localEasing = localProg !== localGoal;
+      if (localProg === 0 && !localGraph) localClosing = null;
+    } else {
+      localEasing = false;
+      if (localProg === 0 && !localGraph) localClosing = null;
     }
-    const onlyRate = still.matches ? 1 : 1 - Math.exp(-dt / 0.14);
-    const growStep = still.matches ? 1 : dt / 0.36;
-    onlyEasing = false;
-    growing = false;
-    for (let i = 0; i < N; i++) {
-      lit[i] += (litGoal[i] - lit[i]) * e;
-      const og = !onlySet || onlySet.has(i) ? 1 : 0;
-      if (onlyVis[i] !== og) {
-        const nv = onlyVis[i] + (og - onlyVis[i]) * onlyRate;
-        onlyVis[i] = Math.abs(nv - og) < 0.01 ? og : nv;
-        if (onlyVis[i] !== og) onlyEasing = true;
-      }
-      if (grow[i] < 1) {
-        grow[i] = Math.min(1, grow[i] + growStep);
-        if (grow[i] < 1) growing = true;
-      }
-      let s = (back ? came.there(i) : 1) * onlyVis[i] * grow[i];
-      if (s > 0 && anyShut) {
-        const sk = shutNodeLand[i];
-        if (sk >= 0) {
-          const pr = shutProg[sk];
-          if (pr > 0) {
-            const u = pr * pr * (3 - 2 * pr);
-            // Nodes with links crossing out of the shut island stay anchored at its centre so edges end at the island.
-            s *= shutNodeHasOut[i] ? 1 - 0.15 * u : 1 - u;
-          }
+    const activeLocal = localGraph || localClosing;
+    const hasLocalPos = Boolean(activeLocal && localProg > 0);
+    const useDrawAt = anyShut || hasLocalPos;
+    const activeAt = useDrawAt ? drawAt : at;
+    if (useDrawAt && (drawAtDirty || moving || shutEasing || localEasing)) {
+      drawAt.set(at);
+      if (anyShut) {
+        for (let p = 0; p < shutActiveNodes.length; p++) {
+          const i = shutActiveNodes[p], sk = shutNodeLand[i], pr = shutProg[sk];
+          if (pr <= 0) continue;
+          const u = pr * pr * (3 - 2 * pr);
+          const cx = at[2 * (N + sk)], cy = at[2 * (N + sk) + 1];
+          drawAt[2 * i] = at[2 * i] + (cx - at[2 * i]) * u;
+          drawAt[2 * i + 1] = at[2 * i + 1] + (cy - at[2 * i + 1]) * u;
         }
       }
-      if (age < BORN_SPAN && s > 0) {
-        const l = landOf[i], cx = l < 0 ? 0 : at[2 * (N + l)], cy = l < 0 ? 0 : at[2 * (N + l) + 1];
-        const delay = Math.min(0.06, Math.hypot(at[2 * i] - cx, at[2 * i + 1] - cy) / 2400);
-        s *= 0.65 + 0.35 * step(0, 0.20, age - delay);
+      if (hasLocalPos) {
+        const u = localProg * localProg * (3 - 2 * localProg);
+        for (const [i, [tx, ty]] of activeLocal.pos) {
+          if (i < 0 || i >= N) continue;
+          drawAt[2 * i] = drawAt[2 * i] + (tx - drawAt[2 * i]) * u;
+          drawAt[2 * i + 1] = drawAt[2 * i + 1] + (ty - drawAt[2 * i + 1]) * u;
+        }
+        // Pull land strait anchors toward the local center so cross-land edges form clean radial spokes instead of bending toward hidden lands.
+        for (let k = 0; k < lands.length; k++) {
+          const idx = 2 * (N + k);
+          drawAt[idx] = drawAt[idx] + (activeLocal.cx - drawAt[idx]) * u;
+          drawAt[idx + 1] = drawAt[idx + 1] + (activeLocal.cy - drawAt[idx + 1]) * u;
+        }
       }
-      seen[i] = s;
-      marks[4 * i] = lit[i] * 255; marks[4 * i + 1] = s * 255; marks[4 * i + 2] = i === chosen || over?.has(i) ? 255 : 0;
+      drawAtDirty = false;
+      posGen++;
+    }
+    const bornActive = age < BORN_SPAN;
+    const needMarks = marksDirty || litDirty || onlyEasing || growing || anyShut || shutEasing || back || bornActive
+      || !lastBornDone || chosen !== lastMarksChosen || chosenLink !== lastMarksLink || onlySet !== lastMarksOnly || back !== lastMarksBack;
+    let uploadMarks = false;
+    if (needMarks) {
+      const onlyRate = still.matches ? 1 : 1 - Math.exp(-dt / 0.14);
+      const growStep = still.matches ? 1 : dt / 0.36;
+      onlyEasing = false;
+      growing = false;
+      let stillLit = false;
+      for (let i = 0; i < N; i++) {
+        const ld = litGoal[i] - lit[i];
+        if (Math.abs(ld) < 0.004) lit[i] = litGoal[i];
+        else { lit[i] += ld * e; stillLit = true; }
+        const og = !onlySet || onlySet.has(i) ? 1 : 0;
+        if (onlyVis[i] !== og) {
+          const nv = onlyVis[i] + (og - onlyVis[i]) * onlyRate;
+          onlyVis[i] = Math.abs(nv - og) < 0.01 ? og : nv;
+          if (onlyVis[i] !== og) onlyEasing = true;
+        }
+        if (grow[i] < 1) {
+          grow[i] = Math.min(1, grow[i] + growStep);
+          if (grow[i] < 1) growing = true;
+        }
+        let s = (back ? came.there(i) : 1) * onlyVis[i] * grow[i];
+        if (s > 0 && anyShut) {
+          const sk = shutNodeLand[i];
+          if (sk >= 0) {
+            const pr = shutProg[sk];
+            if (pr > 0) {
+              const u = pr * pr * (3 - 2 * pr);
+              // Nodes with links crossing out of the shut island stay anchored at its centre so edges end at the island.
+              s *= shutNodeHasOut[i] ? 1 - 0.15 * u : 1 - u;
+            }
+          }
+        }
+        if (bornActive && s > 0) {
+          const l = landOf[i], cx = l < 0 ? 0 : at[2 * (N + l)], cy = l < 0 ? 0 : at[2 * (N + l) + 1];
+          const delay = Math.min(0.06, Math.hypot(at[2 * i] - cx, at[2 * i + 1] - cy) / 2400);
+          s *= 0.65 + 0.35 * step(0, 0.20, age - delay);
+        }
+        seen[i] = s;
+        marks[4 * i] = lit[i] * 255; marks[4 * i + 1] = s * 255; marks[4 * i + 2] = i === chosen || over?.has(i) ? 255 : 0;
+      }
+      litDirty = stillLit;
+      marksDirty = false;
+      lastMarksChosen = chosen;
+      lastMarksLink = chosenLink;
+      lastMarksOnly = onlySet;
+      lastMarksBack = back;
+      lastBornDone = !bornActive;
+      uploadMarks = true;
     }
     if (fading.length) {
       const fadeStep = still.matches ? 1 : dt / 0.36;
@@ -1274,7 +2120,24 @@ async function begin() {
     const checkThere = back || Boolean(onlySet) || onlyEasing || growing;
     for (let k = 0; k < lands.length; k++) {
       const l = lands[k];
-      let baseThere = checkThere ? (l.own.length ? Math.max(...l.own.slice(0, 40).map(i => seen[i])) : Math.max(0, ...l.kids.map(c => lands[c].there))) : 1;
+      let baseThere = 1;
+      if (checkThere) {
+        baseThere = 0;
+        if (l.own.length) {
+          for (let oi = 0; oi < l.own.length; oi++) {
+            const v = seen[l.own[oi]];
+            if (v > baseThere) {
+              baseThere = v;
+              if (baseThere >= 1) break;
+            }
+          }
+        } else {
+          for (let ci = 0; ci < l.kids.length; ci++) {
+            const v = lands[l.kids[ci]].there;
+            if (v > baseThere) baseThere = v;
+          }
+        }
+      }
       if (anyShut) {
         let anc = -1;
         for (let a = k; a >= 0; a = lands[a].parent) if (shutGoal[a] > 0 || shutProg[a] > 0) anc = a;
@@ -1283,9 +2146,13 @@ async function begin() {
           baseThere *= 1 - u;
         }
       }
+      if (hasLocalPos) {
+        const u = localProg * localProg * (3 - 2 * localProg);
+        baseThere *= 1 - u;
+      }
       l.there = baseThere;
     }
-    if (checkThere) for (let k = lands.length - 1; k >= 0; k--) {
+    if (checkThere && !hasLocalPos) for (let k = lands.length - 1; k >= 0; k--) {
       if (anyShut && shutLandAnc[k] >= 0) continue;
       for (const c of lands[k].kids) lands[k].there = Math.max(lands[k].there, lands[c].there);
     }
@@ -1295,19 +2162,41 @@ async function begin() {
       frameNotes = frameNotes.filter(x => x.kind !== 'island' || membersOf(x.land).some(i => onlySet.has(i)));
     }
     const gatheredClose = f < 0 && frameNotes.length ? frameNotes.filter(x => x.kind === 'name' && Array.isArray(x.nodes)).flatMap(x => x.nodes) : [];
-    const closeNotes = f >= 0 && tied[f].length <= 14 ? tied[f].map(k => (edges[k].source === f ? edges[k].target : edges[k].source)) : gatheredClose.length <= 14 ? gatheredClose : [];
-    draw.frame({ at: activeAt, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, many: waysLit * (look.night ? 1 : 2.5), thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25) });
-    const hostKeep = app?.keep?.() || [];
-    const keepBoxes = wayBox ? [wayBox, ...hostKeep] : hostKeep;
-    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: keepBoxes, right: chosen >= 0 || chosenLink >= 0 ? room().x + room().w : W, close: closeNotes, notes: frameNotes, fading, reduced: still.matches });
+    const straitClose = f < 0 && (chosenStrait || hoverStrait) ? (chosenStrait || hoverStrait).topNodes.slice(0, 14) : [];
+    const orphanClose = f < 0 && orphanList?.length ? orphanList.slice(0, 24) : [];
+    const closeNotes = localGraph && hover < 0
+      ? localGraph.close
+      : f >= 0 && tied[f].length <= 14
+        ? tied[f].map(k => (edges[k].source === f ? edges[k].target : edges[k].source))
+        : straitClose.length
+          ? straitClose
+          : orphanClose.length
+            ? orphanClose
+            : gatheredClose.length <= 14
+              ? gatheredClose
+              : [];
+    const uploadAt = gpuAtGen !== posGen;
+    const drawFocus = localGraph && hover < 0 && localGraph.depth >= 2 ? -1 : f;
+    draw.frame({ at: activeAt, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: drawFocus, near: n, any: drawFocus >= 0 && !still.matches ? dimNow : 0, many: waysLit * (look.night ? 1 : 2.5), thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25), atDirty: uploadAt, marksDirty: uploadMarks });
+    gpuAtGen = posGen;
     crumbs();
-    app?.frame?.();
     placeWay();
+    const hostKeep = app?.keep?.() || [];
+    const fNow = room();
+    const cardOpen = chosen >= 0 || chosenLink >= 0 || Boolean(chosenStrait) || orphanList != null;
+    const cardKeep = cardOpen && fNow.x > 0 ? [[0, 0, fNow.x, H]] : [];
+    const keepBoxes = [...(wayBox ? [wayBox] : []), ...cardKeep, ...hostKeep];
+    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: keepBoxes, right: cardOpen ? fNow.x + fNow.w : W, close: closeNotes, notes: frameNotes, fading, reduced: still.matches, posGen, zooming: Boolean(travels || drag), hereLand: wayNow >= 0 ? wayNow : -1, wholeK: lastWholeK, straitBends, straitBendsGen });
+    if (!moving && !travels && !drag && look && names.boxes.length && straitCheckedGen !== posGen) {
+      straitCheckedGen = posGen;
+      if (recomputeStraitBends()) { refreshStraitBends(); sched.nudge(); }
+    }
+    app?.frame?.();
   }
   sched.loop(renderFrame);
   jump(whole_());
-  if (stays >= 0.5) publishLayout(at);
-  start(stays > 0.98 ? 0 : stays ? 0.18 : still.matches ? 0.4 : 0.9);
+  if (stays >= 0.5 && !needsUntidiedUpgrade) publishLayout(at);
+  start(isSkeleton ? 0 : needsUntidiedUpgrade ? (still.matches ? 0.14 : 0.26) : stays > 0.98 ? 0 : stays ? 0.18 : still.matches ? 0.4 : 0.9);
 
   // ---------- the app around it ----------
   const view = () => ({ x: to.x, y: to.y, k: to.k });
@@ -1315,8 +2204,11 @@ async function begin() {
   const aside = () => {
     if (follows) return (slow = 0), goTo(whole_());
     if (chosen < 0) return;
-    const f = room(), x = (at[2 * chosen] - to.x) * to.k + W / 2, over = x - (f.x + f.w - 90);
-    if (over > 0) (anchor = null), goTo([to.x + over / to.k, to.y, to.k]);
+    const f = room(), x = (at[2 * chosen] - to.x) * to.k + W / 2;
+    const overR = x - (f.x + f.w - 90);
+    const overL = f.x + 90 - x;
+    if (overR > 0 && f.x + f.w < W - 4) (anchor = null), goTo([to.x + overR / to.k, to.y, to.k]);
+    else if (overL > 0 && f.x > 4) (anchor = null), goTo([to.x - overL / to.k, to.y, to.k]);
   };
   arranged = createArranged({
     nodes, edges, lands, landOf, tied, membersOf,
@@ -1326,6 +2218,7 @@ async function begin() {
     setView: v => {
       if (!v) return;
       mine();
+      enteredLand = -1;
       const [nx, ny] = keepIn(v.x, v.y);
       goTo([nx, ny, v.k]);
     },
@@ -1343,12 +2236,16 @@ async function begin() {
         v[2] = nz;
       }
       const [nx, ny] = keepIn(v[0], v[1]);
+      enteredLand = lands[k]?.name ? k : -1;
+      enteredZoom = v[2];
+      enteredTravel = enteredLand >= 0;
       goTo([nx, ny, v[2]]);
     },
     frameNodes: (list, zoom) => {
       if (!list.length) return;
       const f = room();
       mine();
+      enteredLand = -1;
       const v = around(list.map(i => [at[2 * i], at[2 * i + 1], 14]), f, 4, 1.65);
       if (zoom != null) {
         const nz = clamp(zoom, limit(), NEAREST);
@@ -1361,7 +2258,7 @@ async function begin() {
       const [nx, ny] = keepIn(v[0], v[1]);
       goTo([nx, ny, v[2]]);
     },
-    frameWhole: () => { follows = true; slow = 0; goTo(whole_()); },
+    frameWhole: () => { follows = true; enteredLand = -1; slow = 0; goTo(whole_()); },
     holdNode: (i, x, y) => worker.postMessage({ op: 'hold', i, x, y, pin: true }),
     dropNode: i => worker.postMessage({ op: 'drop', i, pin: true }),
     onVisualChange: ({ colourChanged, lightChanged }) => {
@@ -1374,31 +2271,48 @@ async function begin() {
     onHistoryBranch: () => window.parent.postMessage({ type: 'graph.branched' }, location.origin),
   });
   const migratedColours = arranged.hydrateUser(rawAtlas);
-  if (migratedColours) saveUserAtlas();
+  if (migratedColours || offlineRenamedAtlas) saveUserAtlas();
   dress();
   syncShutCache(true);
   // Paint the opening frame synchronously before graph.ready so lands and names are readable the instant the veil lifts.
   renderFrame(performance.now(), 0.016);
-  let leaves = null;
+  let leaves = null, lastLandRenamedTo = null;
   const legend = createLegend();
   const h = hosted({
     graph, sched,
-    choose: i => { chosen = i; hover = -1; outstanding(); aside(); },
-    chooseLink: k => { chosenLink = k; hover = -1; outstanding(); aside(); },
+    choose: i => { if (lastPicked && i !== lastPicked.i) lastPicked = null; chosen = i; hover = -1; outstanding(); aside(); },
+    chooseLink: k => { lastPicked = null; chosenLink = k; hover = -1; outstanding(); aside(); },
+    chooseStrait: (st, freeBox) => setChosenStrait(st, freeBox),
+    local: (idx, depth, freeBox) => setLocalGraph(idx, depth, freeBox),
+    orphans: list => { orphanList = list; placeWay(); sched.wake(); },
+    straitPayload,
+    remapStrait: oldSt => {
+      if (!oldSt) return null;
+      const a = lastLandRenamedTo?.get(oldSt.landIdA) || oldSt.landIdA;
+      const b = lastLandRenamedTo?.get(oldSt.landIdB) || oldSt.landIdB;
+      const found = straits.find(s => (s.landIdA === a && s.landIdB === b) || (s.landIdA === b && s.landIdB === a)) || null;
+      chosenStrait = found;
+      chosenStraitMembers = found ? new Set([...membersOf(found.a), ...membersOf(found.b)]) : null;
+      cachedOnlyBase = undefined;
+      cachedOnlyStrait = undefined;
+      cachedOnlyCombined = null;
+      return found;
+    },
     light: set => { litSet = set && set.size ? set : set ? new Set() : null; outstanding(); },
     bring: (list, free) => {
       mine();
+      enteredLand = -1;
       const one = list.length === 1;
       const pts = (one ? [list[0], ...tied[list[0]].slice(0, 60).map(k => (edges[k].source === list[0] ? edges[k].target : edges[k].source))] : list).map(i => [at[2 * i], at[2 * i + 1], 14]);
       let v = around(pts, free, 3.4, 1.25);
       if (one) { const k = Math.max(v[2], Math.min(1.5, Math.max(cam.k, 1.1))); v = [at[2 * list[0]] + (W / 2 - free.x - free.w / 2) / k, at[2 * list[0] + 1] + (H / 2 - free.y - free.h / 2) / k, k]; }
       goTo(v);
     },
-    at: i => { const x = X(i), y = Y(i); return x < 0 || y < 0 || x > W || y > H ? null : [x, y]; },
+    at: i => { const x = SX(i), y = SY(i); return x < 0 || y < 0 || x > W || y > H ? null : [x, y]; },
     freed: () => { placeWay(); sched.wake(); },
     view,
-    giveBack: v => v && (mine(), goTo([v.x, v.y, v.k])),
-    restore: v => v && (mine(), jump([v.x, v.y, v.k])),
+    giveBack: (v, o) => { if (!v) return; if (o?.away === false) { lastPicked = null; follows = true; slow = 0; } else mine(); enteredLand = -1; goTo([v.x, v.y, v.k]); },
+    restore: (v, o) => { if (!v) return; if (o?.away === false) { lastPicked = null; follows = true; slow = 0; } else mine(); enteredLand = -1; jump([v.x, v.y, v.k]); },
     move: (dx, dy) => { mine(); anchor = null; to.x += (dx * W) / to.k; to.y += (dy * H) / to.k; travels = true; },
     zoom: times => { const f = room(); zoomAt(times, f.x + f.w / 2, f.y + f.h / 2); },
     zoomAt,
@@ -1407,7 +2321,7 @@ async function begin() {
       if (!wheeledOut || arranged?.userOnlyLand?.() >= 0) return false;
       const [, , wk] = whole_();
       if (to.k > wk * 1.04) return false;
-      const f = room(), laid = names.lay(at, to.k, N);
+      const f = room(), laid = names.lay(at, to.k, N, posGen);
       return tops.every(k => {
         const [l, t, r, b] = boxOf(k, to.k, laid);
         const sx0 = W / 2 + (l - to.x) * to.k, sx1 = W / 2 + (r - to.x) * to.k;
@@ -1415,7 +2329,7 @@ async function begin() {
         return sx0 >= f.x - 24 && sx1 <= f.x + f.w + 24 && sy0 >= f.y - 24 && sy1 <= f.y + f.h + 24;
       });
     },
-    whole: () => { if (arranged.userOnlyLand() >= 0) arranged.clearUserOnly(); follows = true; slow = 0; goTo(whole_()); },
+    whole: () => { lastPicked = null; if (arranged.userOnlyLand() >= 0) arranged.clearUserOnly(); follows = true; enteredLand = -1; slow = 0; goTo(whole_()); },
     pickLink: linkAt,
     hovered: () => hover,
     ink: () => null,
@@ -1423,6 +2337,7 @@ async function begin() {
   app = {
     free: h.free, keep: h.keep, went: h.went, frame: h.frame,
     choose: (i, x, y) => h.inspect(i, x, y),
+    chooseStrait: st => h.chooseStrait(st),
     inspect: h.inspect,
     opened: (i, x, y) => h.opened(i, x, y),
   };
@@ -1460,6 +2375,10 @@ async function begin() {
 
   async function applyLiveUpdate(changesHint = null, prefetchedGraph = null, opts = null) {
     const fromStale = Boolean(opts?.fromStale);
+    if (isSkeleton && !prefetchedGraph && staleFetchInFlight) {
+      staleReaskAfterLive = true;
+      return true;
+    }
     if (liveUpdating) {
       queuedLiveChanges = Array.isArray(queuedLiveChanges)
         ? queuedLiveChanges.concat(changesHint || []).slice(-100)
@@ -1474,6 +2393,9 @@ async function begin() {
             .then(r => (r.ok ? r.json() : null))
             .catch(() => null);
       if (!nextGraph || !Array.isArray(nextGraph.nodes)) return false;
+      if (!fromStale && !isSkeleton && !nextGraph.skeleton && atlasSig(nextGraph) === atlasSig(graph)) {
+        return true;
+      }
       const tStart = performance.now();
 
       const cur = goal || at;
@@ -1517,22 +2439,96 @@ async function begin() {
       const oldChosenId = chosen >= 0 ? nodes[chosen]?.id || null : null;
       const oldHoverId = hover >= 0 ? nodes[hover]?.id || null : null;
       const oldHoverLandId = hoverLand >= 0 ? lands[hoverLand]?.id || null : null;
+      const oldHoverStraitIds = hoverStrait ? [hoverStrait.landIdA, hoverStrait.landIdB] : null;
+      const oldFollowLandId = followLand >= 0 ? lands[followLand]?.id || null : null;
+      const oldEnteredLandId = enteredLand >= 0 ? lands[enteredLand]?.id || null : null;
       const oldLitIds = litSet ? new Set([...litSet].map(i => nodes[i]?.id).filter(Boolean)) : null;
 
       const nextNodes = nextGraph.nodes;
       const nextEdges = nextGraph.edges || [];
       const nextN = nextNodes.length;
-      const measured = measureGraph(nextNodes, nextEdges);
+      const wasSkeleton = isSkeleton;
+      const nextSkeleton = Boolean(nextGraph.skeleton);
+      const measured = measureGraph(nextNodes, nextEdges, nextSkeleton);
       const { lands: nextLands, landOf: nextLandOf } = readLands(nextNodes, nextGraph.lands || []);
       const laidPlace = layLands(nextNodes, nextLands, nextLandOf, measured.weight);
 
-      // Keep every existing land right where it stands; place only genuinely new lands in free space.
+      // Detect renamed folders (live) by >= 60% relative note path/label overlap at the same depth so renamed lands keep their place, pin, colour, and shut state.
+      const nextLandIdSet = new Set(nextLands.map(l => l.id));
+      const landRenamedTo = new Map();
+      const landRenamedFrom = new Map();
+      const relKeysForLand = (landArr, nodeArr, k) => {
+        const l = landArr[k];
+        const pfx = `note:${l.id}/`;
+        const paths = new Set(), labels = new Set(), indices = [];
+        const walk = idx => {
+          for (const i of landArr[idx].own) {
+            indices.push(i);
+            const n = nodeArr[i];
+            if (!n) continue;
+            if (n.id?.startsWith(pfx)) paths.add(n.id.slice(pfx.length));
+            if (n.label) labels.add(String(n.label).toLowerCase());
+          }
+          for (const c of landArr[idx].kids) walk(c);
+        };
+        walk(k);
+        return { paths, labels, indices };
+      };
+      const maxLandDepth = Math.max(0, ...lands.map(l => l.depth), ...nextLands.map(l => l.depth));
+      for (let d = 0; d <= maxLandDepth; d++) {
+        const remL = [];
+        lands.forEach((l, k) => { if (l.depth === d && !nextLandIdSet.has(l.id)) remL.push({ k, l, info: relKeysForLand(lands, nodes, k) }); });
+        const addL = [];
+        nextLands.forEach((l, k) => { if (l.depth === d && !oldLandById.has(l.id)) addL.push({ k, l, info: relKeysForLand(nextLands, nextNodes, k) }); });
+        if (!remL.length || !addL.length) continue;
+        const pairs = [];
+        for (const r of remL) {
+          const rParent = r.l.parent >= 0 ? lands[r.l.parent].id : null;
+          for (const a of addL) {
+            const aParent = a.l.parent >= 0 ? nextLands[a.l.parent].id : null;
+            if (d > 0 && rParent !== aParent && landRenamedTo.get(rParent) !== aParent) continue;
+            let shared = 0, denom = 0;
+            if (r.info.paths.size && a.info.paths.size) {
+              for (const p of r.info.paths) if (a.info.paths.has(p)) shared++;
+              denom = Math.max(r.info.paths.size, a.info.paths.size);
+            } else if (r.info.labels.size && a.info.labels.size) {
+              for (const lb of r.info.labels) if (a.info.labels.has(lb)) shared++;
+              denom = Math.max(r.info.labels.size, a.info.labels.size);
+            }
+            const ratio = denom > 0 ? shared / denom : 0;
+            if (shared >= 1 && ratio >= 0.6) pairs.push({ oldId: r.l.id, newId: a.l.id, oldInfo: r.info, newInfo: a.info, ratio, shared });
+          }
+        }
+        pairs.sort((x, y) => y.ratio - x.ratio || y.shared - x.shared);
+        for (const p of pairs) {
+          if (landRenamedTo.has(p.oldId) || landRenamedFrom.has(p.newId)) continue;
+          landRenamedTo.set(p.oldId, p.newId);
+          landRenamedFrom.set(p.newId, p.oldId);
+        }
+      }
+      if (landRenamedTo.size) {
+        for (const [oldId, newId] of landRenamedTo) {
+          if (stableFamilyByLandId.has(oldId)) {
+            stableFamilyByLandId.set(newId, stableFamilyByLandId.get(oldId));
+            stableFamilyByLandId.delete(oldId);
+          }
+          for (const hmap of Object.values(keptHues)) {
+            if (hmap && typeof hmap === 'object' && hmap[oldId]) {
+              hmap[newId] = hmap[oldId];
+              delete hmap[oldId];
+            }
+          }
+        }
+      }
+      const prevLandFor = id => oldLandById.get(id) || (landRenamedFrom.has(id) ? oldLandById.get(landRenamedFrom.get(id)) : null);
+
+      // Keep every existing (or renamed) land right where it stands; place only genuinely new lands in free space.
       const placedTopDiscs = [];
       for (const l of nextLands) {
         l.there = 1;
         l.lit = false;
         if (l.parent >= 0) continue;
-        const prev = oldLandById.get(l.id);
+        const prev = prevLandFor(l.id);
         if (prev) {
           l.x = prev.x; l.y = prev.y;
           l.hx = prev.x; l.hy = prev.y;
@@ -1542,7 +2538,7 @@ async function begin() {
         }
       }
       for (const l of nextLands) {
-        if (l.parent >= 0 || oldLandById.has(l.id)) continue;
+        if (l.parent >= 0 || prevLandFor(l.id)) continue;
         if (placedTopDiscs.length) {
           const [bx, by] = placeNewTopLand(l, placedTopDiscs);
           l.x = bx; l.y = by; l.hx = bx; l.hy = by;
@@ -1552,8 +2548,8 @@ async function begin() {
       for (const l of nextLands) {
         if (l.parent < 0) continue;
         const p = nextLands[l.parent];
-        const prev = oldLandById.get(l.id);
-        if (prev && prev.parentId === p.id) {
+        const prev = prevLandFor(l.id);
+        if (prev && (prev.parentId === p.id || landRenamedTo.get(prev.parentId) === p.id)) {
           l.x = prev.x; l.y = prev.y;
           l.hx = prev.x - p.x; l.hy = prev.y - p.y;
           l.ox = prev.ox; l.oy = prev.oy;
@@ -1564,13 +2560,30 @@ async function begin() {
         }
       }
 
-      // Pair renamed notes (from changesHint or same-folder removed <-> added) so they keep their exact place.
+      // Pair renamed notes (from changesHint, renamed folders, or same-folder removed <-> added) so they keep their exact place.
       const nextIdSet = new Set(nextNodes.map(n => n.id));
       const removedOld = nodes.filter(n => n && !nextIdSet.has(n.id));
       const addedNew = nextNodes.filter(n => n && !oldPosById.has(n.id));
       const renameNewToOld = new Map();
       const renameOldToNew = new Map();
       const usedOld = new Set();
+      if (landRenamedTo.size) {
+        const oldByIdMap = new Map(removedOld.map(n => [n.id, n]));
+        for (const n of addedNew) {
+          if (!n.id?.startsWith('note:')) continue;
+          for (const [oldId, newId] of landRenamedTo) {
+            const pfx = `note:${newId}/`;
+            if (!n.id.startsWith(pfx)) continue;
+            const candOldId = `note:${oldId}/${n.id.slice(pfx.length)}`;
+            if (oldByIdMap.has(candOldId) && !usedOld.has(candOldId)) {
+              renameNewToOld.set(n.id, candOldId);
+              renameOldToNew.set(candOldId, n.id);
+              usedOld.add(candOldId);
+            }
+            break;
+          }
+        }
+      }
       if (Array.isArray(changesHint)) {
         for (const c of changesHint) {
           if (!c || c.action !== 'renamed' || !c.from || !c.to) continue;
@@ -1600,19 +2613,26 @@ async function begin() {
         addByLand.set(k, list);
       }
       const tokensOf = s => new Set(String(s || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length >= 3));
-      const oldNeighborsById = new Map();
-      for (const e of edges) {
-        const a = nodes[e.source]?.id, b = nodes[e.target]?.id;
-        if (!a || !b || a === b) continue;
-        (oldNeighborsById.get(a) || (oldNeighborsById.set(a, new Set()), oldNeighborsById.get(a))).add(b);
-        (oldNeighborsById.get(b) || (oldNeighborsById.set(b, new Set()), oldNeighborsById.get(b))).add(a);
+      let needsRenameScore = false;
+      for (const [landKey, adds] of addByLand) {
+        const rems = remByLand.get(landKey);
+        if (rems && rems.length && (adds.length > 1 || rems.length > 1)) { needsRenameScore = true; break; }
       }
+      const oldNeighborsById = new Map();
       const nextNeighborsById = new Map();
-      for (const e of nextEdges) {
-        const a = nextNodes[e.source]?.id, b = nextNodes[e.target]?.id;
-        if (!a || !b || a === b) continue;
-        (nextNeighborsById.get(a) || (nextNeighborsById.set(a, new Set()), nextNeighborsById.get(a))).add(b);
-        (nextNeighborsById.get(b) || (nextNeighborsById.set(b, new Set()), nextNeighborsById.get(b))).add(a);
+      if (needsRenameScore) {
+        for (const e of edges) {
+          const a = nodes[e.source]?.id, b = nodes[e.target]?.id;
+          if (!a || !b || a === b) continue;
+          (oldNeighborsById.get(a) || (oldNeighborsById.set(a, new Set()), oldNeighborsById.get(a))).add(b);
+          (oldNeighborsById.get(b) || (oldNeighborsById.set(b, new Set()), oldNeighborsById.get(b))).add(a);
+        }
+        for (const e of nextEdges) {
+          const a = nextNodes[e.source]?.id, b = nextNodes[e.target]?.id;
+          if (!a || !b || a === b) continue;
+          (nextNeighborsById.get(a) || (nextNeighborsById.set(a, new Set()), nextNeighborsById.get(a))).add(b);
+          (nextNeighborsById.get(b) || (nextNeighborsById.set(b, new Set()), nextNeighborsById.get(b))).add(a);
+        }
       }
       for (const [landKey, adds] of addByLand) {
         const rems = remByLand.get(landKey);
@@ -1699,9 +2719,13 @@ async function begin() {
           if (lk >= 0) {
             const anc = landAnchor[lk], nth = anc.added++;
             const ang = (anc.count + nth) * 2.399963;
-            const spread = anc.count > 0
-              ? Math.max(18, Math.min(nextLands[lk].ownR * 0.9, 18 + Math.sqrt(anc.count + nth) * 10))
-              : Math.min(nextLands[lk].ownR * 0.7, 10 + nth * 8);
+            const prevL = oldLandById.get(nextLands[lk].id);
+            const isShutLand = Boolean(prevL && prevL.shutProg > 0.01);
+            const spread = isShutLand
+              ? Math.min(14, nextLands[lk].ownR * 0.35, 4 + nth * 2)
+              : anc.count > 0
+                ? Math.max(18, Math.min(nextLands[lk].ownR * 0.9, 18 + Math.sqrt(anc.count + nth) * 10))
+                : Math.min(nextLands[lk].ownR * 0.7, 10 + nth * 8);
             nextAt[2 * i] = anc.cx + Math.cos(ang) * spread;
             nextAt[2 * i + 1] = anc.cy + Math.sin(ang) * spread;
           } else {
@@ -1736,6 +2760,7 @@ async function begin() {
 
       // Swap live graph structures in place.
       graph = nextGraph;
+      isSkeleton = nextSkeleton;
       nodes = nextNodes;
       edges = nextEdges;
       N = nextN;
@@ -1747,6 +2772,7 @@ async function begin() {
       lands = nextLands;
       landOf = nextLandOf;
       tops = sortTops(lands);
+      straits = buildStraits();
 
       rows = nextRows;
       at = nextAt;
@@ -1754,13 +2780,18 @@ async function begin() {
       drawAt = new Float32Array(nextAt.length);
       drawAt.set(nextAt);
       drawAtDirty = true;
+      lastPicked = null;
+      justOpened = null;
+      posGen++;
+      marksDirty = true;
+      litDirty = true;
       shutNodeLand = new Int32Array(N).fill(-1);
       shutNodeHasOut = new Uint8Array(N);
       shutLandAnc = new Int32Array(lands.length).fill(-1);
       shutProg = new Float32Array(lands.length);
       shutGoal = new Float32Array(lands.length);
       lands.forEach((l, k) => {
-        const prev = oldLandById.get(l.id);
+        const prev = prevLandFor(l.id);
         if (prev) shutProg[k] = prev.shutProg;
       });
       lit = nextLit;
@@ -1779,10 +2810,24 @@ async function begin() {
         const mapped = renameOldToNew.get(id) || id;
         return newNodeById.has(mapped) ? newNodeById.get(mapped) : -1;
       };
+      const mapLandId = id => {
+        if (!id) return -1;
+        const mapped = landRenamedTo.get(id) || id;
+        return newLandById.has(mapped) ? newLandById.get(mapped) : -1;
+      };
       chosen = mapNodeId(oldChosenId);
       hover = mapNodeId(oldHoverId);
-      hoverLand = oldHoverLandId && newLandById.has(oldHoverLandId) ? newLandById.get(oldHoverLandId) : -1;
-      followLand = -1;
+      hoverLand = mapLandId(oldHoverLandId);
+      hoverStrait = oldHoverStraitIds
+        ? (() => {
+            const a = landRenamedTo.get(oldHoverStraitIds[0]) || oldHoverStraitIds[0];
+            const b = landRenamedTo.get(oldHoverStraitIds[1]) || oldHoverStraitIds[1];
+            return straits.find(s => (s.landIdA === a && s.landIdB === b) || (s.landIdA === b && s.landIdB === a)) || null;
+          })()
+        : null;
+      followLand = mapLandId(oldFollowLandId);
+      enteredLand = mapLandId(oldEnteredLandId);
+      if (enteredLand < 0) enteredZoom = 0;
       if (chosenLink >= edges.length) chosenLink = -1;
       if (oldLitIds) {
         const nextSet = new Set();
@@ -1794,33 +2839,48 @@ async function begin() {
       }
       if (drag) {
         drag.i = mapNodeId(oldDragNodeId);
-        drag.k = oldDragLandId && newLandById.has(oldDragLandId) ? newLandById.get(oldDragLandId) : -1;
+        drag.k = mapLandId(oldDragLandId);
         if ((oldDragNodeId && drag.i < 0) || (oldDragLandId && drag.k < 0)) {
           drag.dropped = true;
           canvas.style.cursor = 'default';
         }
         if (oldDragLandStartById) {
-          drag.landStart = lands.map((l, k) => oldDragLandStartById.get(l.id) || [at[2 * (N + k)], at[2 * (N + k) + 1]]);
+          drag.landStart = lands.map((l, k) => oldDragLandStartById.get(l.id) || oldDragLandStartById.get(landRenamedFrom.get(l.id)) || [at[2 * (N + k)], at[2 * (N + k) + 1]]);
         }
       }
 
-      arranged.update({ nodes, edges, lands, landOf, tied, membersOf, renamedTo: renameOldToNew });
+      const arrangedRes = arranged.update({ nodes, edges, lands, landOf, tied, membersOf, renamedTo: renameOldToNew, landRenamedTo });
+      if (arrangedRes?.userChanged) saveUserAtlas();
       const activeOnly = arranged.onlySet();
       if (activeOnly) {
         for (let i = 0; i < N; i++) {
           if (!oldPosById.has(nodes[i].id) && !renameNewToOld.has(nodes[i].id) && !activeOnly.has(i)) onlyVis[i] = 0;
         }
       }
+      lastLandRenamedTo = landRenamedTo.size ? landRenamedTo : null;
       wayNow = -2;
       names.update({ nodes, lands, size, rank, edges, landOf });
       h.update(nextGraph, { renamedTo: renameOldToNew });
+      lastLandRenamedTo = null;
       syncShutCache(false);
       dress(false);
       outstanding();
 
       const pinnedNodes = arranged.pinnedNodes();
-      const gentleAlpha = prevN === 0 && N > 0 ? (still.matches ? 0.35 : 0.65) : structuralChange ? 0.035 : 0;
+      const shouldTidyNow = wasSkeleton && !nextSkeleton && (!stays || needsUntidiedUpgrade) && !userMovedAny && (follows || followLand >= 0);
+      if (shouldTidyNow) {
+        tidy.length = 0;
+        tidy.push(...(stays ? [0.16] : [0.42, 0.16]));
+      }
+      const gentleAlpha = prevN === 0 && N > 0
+        ? (still.matches ? 0.35 : 0.65)
+        : shouldTidyNow
+          ? (stays ? (still.matches ? 0.18 : 0.3) : (still.matches ? 0.4 : 0.9))
+          : wasSkeleton && !nextSkeleton
+            ? (still.matches ? 0.02 : 0.035)
+            : structuralChange ? 0.035 : 0;
       moving = gentleAlpha > 0 || (drag && (drag.i >= 0 || drag.k >= 0));
+      if (wasSkeleton && !nextSkeleton && follows && !drag && chosen < 0 && !still.matches) slow = 1;
       worker.postMessage({
         op: 'update',
         places: at.slice(0, 2 * N),
@@ -1836,8 +2896,12 @@ async function begin() {
       });
       if (prevN === 0 && N > 0 && follows && !drag) jump(whole_());
       keptAt = null;
+      if (!moving && (landRenamedTo.size > 0 || renameOldToNew.size > 0)) keepPlaces(true);
       liveUpdates++;
       if (!fromStale) liveGen++;
+      if (wasSkeleton && !nextSkeleton && window.parent !== window) {
+        window.parent.postMessage({ type: 'atlas.reconciled' }, location.origin);
+      }
       const elapsed = performance.now() - tStart;
       if (elapsed > maxUpdateMs) maxUpdateMs = elapsed;
       sched.wake();
@@ -1848,6 +2912,10 @@ async function begin() {
         const nextHint = queuedLiveChanges;
         queuedLiveChanges = null;
         void applyLiveUpdate(nextHint);
+      } else if (deferredFresh) {
+        const df = deferredFresh;
+        deferredFresh = null;
+        void settleFresh(df.freshGraph, df.startedGen);
       } else if (staleReaskAfterLive && stalePending) {
         staleReaskAfterLive = false;
         retryStaleNow();
@@ -1873,13 +2941,17 @@ async function begin() {
       get size() { return size; },
       get updates() { return liveUpdates; },
       get maxUpdateMs() { return maxUpdateMs; },
+      get skeleton() { return isSkeleton; },
+      get tidied() { return didTidy && !isSkeleton; },
       update: applyLiveUpdate,
       cam, to, names, arranged, landMenu,
       openLandMenu: (k, x, y) => openLandMenuAt(k, x, y, canvas),
       userAtlas: () => ({ ...arranged.exportUserState(), onlyLand: arranged.userOnlyLand() }),
-      get at() { return at; }, get moving() { return moving || goal != null; }, get travels() { return travels; },
+      get at() { return at; }, get drawAt() { return drawAt; }, get chosen() { return chosen; }, get chosenStrait() { return chosenStrait; }, get straits() { return straits; }, get localGraph() { return localGraph; }, get localProg() { return localProg; }, get orphanList() { return orphanList; }, get moving() { return moving || goal != null || isSkeleton; }, get travels() { return travels; },
       get resizeCount() { return resizeCount; }, get bufferResizeCount() { return bufferResizeCount; },
-      X, Y, noteAt, landAt,
+      edgeWay: () => dressState?.way || null,
+      edgePoint: (idx, t) => (edges[idx] ? evalEdgeCurve(edgeBezierScreen(edges[idx], idx), t) : null),
+      X, Y, SX, SY, near, noteAt, landAt, straitAt, straitMidpoint,
       look: () => look && { theme: look.theme, night: look.night, ground: look.ground, ink: look.ink, hues: look.hues.slice(), families: look.families?.slice() },
       landColors: () => tops.filter(k => lands[k].name).map(k => ({
         id: lands[k].id, name: lands[k].name, x: lands[k].x, y: lands[k].y, r: lands[k].r,

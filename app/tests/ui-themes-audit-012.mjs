@@ -19,6 +19,7 @@ const t = await openBare([
   'css/page.css',
   'css/desk.css',
   'css/studio-table.css',
+  'css/front.css',
   'css/settings.css',
   'css/mind.css',
   'css/notes.css',
@@ -35,6 +36,7 @@ const p = await t.page({
     <div id="main">
       <div class="reader-place">
         <div class="page studio studio-table even"><header class="tb-head"><h1 class="tb-title-text">The Pond in Winter</h1></header><textarea class="tb-slip-editor">philosophy</textarea></div>
+        <div class="page studio studio-front even"><header class="sf-head"><h1 class="sf-title">The Pond in Winter</h1></header></div>
       </div>
     </div>
     <div class="desk-host">
@@ -83,9 +85,13 @@ await t.runner.check('folded Studio dashboard clears #rail-corner across all 11 
       h.dataset.railFolded = 'true';
       h.dataset.surface = 'studio';
       delete h.dataset.railPeek;
-      return parseFloat(getComputedStyle(document.querySelector('#main .page.studio-table')).paddingTop);
+      return {
+        table: parseFloat(getComputedStyle(document.querySelector('#main .page.studio-table')).paddingTop),
+        front: parseFloat(getComputedStyle(document.querySelector('#main .page.studio-front')).paddingTop),
+      };
     }, theme);
-    ok(padTop >= 44, `${theme}: expected studio-table paddingTop >= 44px when folded, got ${padTop}px`);
+    ok(padTop.table >= 44, `${theme}: expected studio-table paddingTop >= 44px when folded, got ${padTop.table}px`);
+    ok(padTop.front >= 44, `${theme}: expected studio-front paddingTop >= 44px when folded, got ${padTop.front}px`);
   }
 });
 

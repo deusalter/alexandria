@@ -1,5 +1,6 @@
 /* Choosing on the page of a note as in one text: from the paragraph you write in on into the next, by keyboard or with
    the mouse, or all of it. The page stays drawn; what you take out, cut, copy or write over is its Markdown, to the letter. */
+import { isMac } from '../commands.js';
 import { carry, endsOf, plain, withEnds } from './line-ends.js';
 import { linksByName } from './markdown.js';
 import { mergeText } from './merge.js';
@@ -356,7 +357,7 @@ export function chooser(page) {
 
   // ---------- by keyboard ----------
   /** Where a place in the source is on the page. */
-  function spot(pos) {
+  function spot(pos, asEnd = false) {
     const i = Math.max(
         0,
         page.blocks.findLastIndex(b => page.moved(b.start) <= pos),
@@ -366,7 +367,7 @@ export function chooser(page) {
       { L, D } = maps(i);
     if (!L) return [el, (pos - start) * 2 > b.end - b.start ? i + 1 : i];
     const p = pos - start,
-      m = L.from.findIndex(x => x >= p),
+      m = asEnd ? L.from.findIndex(x => x >= p) : L.to.findIndex(x => x > p),
       n = m < 0 ? L.text.length : m,
       run = k => D.runs.findLast(r => r.n <= k),
       gap = n ? page.src.slice(start + L.to[n - 1], pos) : '';
@@ -405,7 +406,7 @@ export function chooser(page) {
   }
   function choose(from, to) {
     el.focus({ preventScroll: true });
-    getSelection().setBaseAndExtent(...spot(from), ...spot(to));
+    getSelection().setBaseAndExtent(...spot(from, false), ...spot(to, true));
     writing = true;
   }
   function all() {
@@ -419,11 +420,12 @@ export function chooser(page) {
     const s = getSelection(),
       whole = e.ctrlKey || e.metaKey || e.altKey,
       [node, offset] = [s.focusNode, s.focusOffset];
-    if (/^(Home|End)$/.test(e.key) && whole) {
-      s.extend(el, e.key === 'Home' ? top() : page.blocks.length);
+    if ((/^(Home|End)$/.test(e.key) && whole) || (isMac && e.metaKey && !e.altKey && !e.ctrlKey && /^Arrow(Up|Down)$/.test(e.key))) {
+      s.extend(el, /^(Home|ArrowUp)$/.test(e.key) ? top() : page.blocks.length);
       return show();
     }
-    const by = /^Page/.test(e.key) ? 'line' : /^(Home|End)$/.test(e.key) ? 'lineboundary' : /^Arrow(Up|Down)$/.test(e.key) ? (whole ? 'paragraph' : 'line') : whole ? 'word' : 'character';
+    const lineEdge = isMac && e.metaKey && !e.altKey && !e.ctrlKey && /^Arrow(Left|Right)$/.test(e.key);
+    const by = /^Page/.test(e.key) ? 'line' : /^(Home|End)$/.test(e.key) || lineEdge ? 'lineboundary' : /^Arrow(Up|Down)$/.test(e.key) ? (whole ? 'paragraph' : 'line') : whole ? 'word' : 'character';
     for (let k = /^Page/.test(e.key) ? 15 : 1; k; k--) s.modify('extend', STEPS[e.key], by);
     const end = el.children[page.blocks.length];
     if (!el.contains(s.focusNode) || (end && end.contains(s.focusNode))) {
@@ -675,6 +677,7 @@ export function chooser(page) {
     key,
     beyond,
     now: chosen,
+    select: choose,
     shown,
     destroy() {
       removeEventListener('pointermove', move);

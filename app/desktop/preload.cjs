@@ -17,6 +17,8 @@ const ALLOWED_MENU_ACTIONS = new Set([
   'go-forward',
   'toggle-light',
   'open-goto',
+  'open-note',
+  'open-guide',
   'open-help',
   'open-settings',
   'new-manuscript',
@@ -486,8 +488,8 @@ function findOpenUnsavedComposers() {
       }
       continue;
     }
-    // What stands in the line of a question was never sent, also when it was there as the line opened again.
-    const base = el.matches('.dl-line') ? '' : composerBaselines.has(el) ? composerBaselines.get(el) : String(el.defaultValue || '');
+    // What stands in the line of an unkept question was never sent, also when it was there as the line opened again.
+    const base = el.matches('.dl-line, .qk-line') ? '' : composerBaselines.has(el) ? composerBaselines.get(el) : String(el.defaultValue || '');
     // Ignore empty fields AND untouched pre-filled edit fields (e.g. opening an existing note without editing it).
     if (val.trim().length > 0 && val !== base) {
       fields.push(el);
@@ -573,7 +575,9 @@ ipcRenderer.on('desktop:prepare-close', async (_event, opts) => {
     const kept = await pageWords;
     ipcRenderer.send(
       'desktop:close-ready',
-      kept || result.dirty ? result : { saved: false, dirty: true, reason: 'open-composer' }
+      kept
+        ? result
+        : { ...result, saved: false, dirty: true, reason: 'open-composer', unsaved: Boolean(result.unsaved || (result.dirty && result.reason !== 'open-composer')) }
     );
   };
   // A note in a margin is saved when it is left. One that was refused before is tried once more.
@@ -584,8 +588,8 @@ ipcRenderer.on('desktop:prepare-close', async (_event, opts) => {
   await notes;
   await copyUnsaved('last');
   if (studio) {
-    // The manuscript is kept, here if not in the archive. What is half typed beside it is not: you are asked, as you are everywhere else.
-    const asking = findOpenUnsavedComposers().filter((el) => saved || el.matches('.dl-line'));
+    // The manuscript is kept, here if not in the archive. Only an unkept composer beside it would be lost on close.
+    const asking = findOpenUnsavedComposers().filter((el) => saved || el.matches('.dl-line, .qk-line'));
     if (freeze) for (const field of asking) field.readOnly = true;
     ready(asking.length ? { saved: false, dirty: true, reason: 'open-composer', unsaved: !saved } : { saved, dirty: !saved });
     return;
@@ -666,8 +670,14 @@ ipcRenderer.on('desktop:unfreeze-editor', () => {
     info.editor.readOnly = false;
     if (info.titleEl) info.titleEl.readOnly = false;
   }
-  for (const field of document.querySelectorAll('textarea, form.live-mem-form input[type="text"], .summon.composer input[type="text"]')) {
+  for (const field of document.querySelectorAll('textarea, form.live-mem-form input[type="text"], .summon.composer input[type="text"], input.ask-input, [data-kept]')) {
     field.readOnly = false;
+  }
+});
+
+ipcRenderer.on('desktop:power-state', (_event, state) => {
+  if (state === 'sleep' || state === 'wake') {
+    window.dispatchEvent(new Event(state === 'sleep' ? 'alexandria:sleep' : 'alexandria:wake'));
   }
 });
 
@@ -803,12 +813,22 @@ ipcRenderer.on(MENU_ACTION_CHANNEL, (_event, payload) => {
     }
     case 'open-goto': {
       const btn = document.getElementById('to-search') || document.getElementById('goto-btn');
-      if (btn) btn.click();
+      if (btn && !btn.closest('[inert]')) btn.click();
+      else window.dispatchEvent(new CustomEvent('alexandria:command', { detail: { id: 'search' } }));
+      break;
+    }
+    case 'open-note': {
+      window.dispatchEvent(new CustomEvent('alexandria:command', { detail: { id: 'open-note' } }));
+      break;
+    }
+    case 'open-guide': {
+      window.dispatchEvent(new CustomEvent('alexandria:command', { detail: { id: 'guide' } }));
       break;
     }
     case 'open-settings': {
       const btn = document.getElementById('to-settings');
-      if (btn) btn.click();
+      if (btn && !btn.closest('[inert]')) btn.click();
+      else window.location.hash = '#settings';
       break;
     }
     case 'open-help': {

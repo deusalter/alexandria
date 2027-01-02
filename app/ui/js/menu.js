@@ -14,7 +14,7 @@ function studioWritingOf(hash) {
   const parts = hash.replace(/^#/, '').split('?')[0].split('/');
   if (parts[0] !== 'studio') return null;
   const [, id, tail] = parts;
-  if (!id || id === 'projects' || id === 'folder' || tail === 'home' || tail === 'table') return null;
+  if (!id || id === 'projects' || id === 'folder' || tail === 'home' || tail === 'table' || tail === 'letters') return null;
   return id;
 }
 
@@ -48,7 +48,7 @@ function shut({ focus = true, immediate = false } = {}) {
   if (!open) return false;
   const { el, button, prevFocus } = open;
   open = null;
-  button.setAttribute('aria-expanded', 'false');
+  button?.setAttribute('aria-expanded', 'false');
   if (focus) restoreFocus(button, prevFocus, el);
   emit('menu:shut');
   if (immediate) {
@@ -74,7 +74,7 @@ export function closeMenu(focus = true, { immediate = false } = {}) {
 
 // A button that says it has a menu opens it with the arrow down as well, in every place. Only on the Graph the arrows walk the drawing, also from here.
 if (typeof document !== 'undefined') document.addEventListener('keydown', e => {
-  const button = e.key === 'ArrowDown' && !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) && e.target.closest?.('button[aria-haspopup="menu"]:not(.gfoot-which)');
+  const button = e.key === 'ArrowDown' && !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) && e.target.closest?.('button[aria-haspopup="menu"]:not(.gfoot-which, .sf-switch)'); // .sf-switch hears its own (studio/switcher.js)
   if (!button) return;
   e.preventDefault(); e.stopPropagation();
   if (!e.repeat && open?.button !== button) button.click();
@@ -108,8 +108,9 @@ export function dots() {
     items: { label, act, on }, or null for a line between. on (true or false) makes it one of a few to choose from.
     within: the element whose inks it takes; the page's own if there is none. label: its spoken name.
     Arrows, Home, End and first letters move; Enter chooses; Esc, Tab or a press outside closes. */
-export function openMenu(button, items, { within = document.body, label = button.textContent.trim() } = {}) {
-  if (open && open.button === button) { closeMenu(); return; }
+export function openMenu(button, items, { within = document.body, label = button?.textContent?.trim() || 'Choose', first = false } = {}) {
+  const anchored = Boolean(button && button.isConnected);
+  if (anchored && open && open.button === button) { closeMenu(); return; }
   const prevFocus = open ? open.prevFocus : document.activeElement;
   closeMenu(false, { immediate: true });
   leaving?.finish();
@@ -122,8 +123,10 @@ export function openMenu(button, items, { within = document.body, label = button
       onclick: i.disabled ? null : () => { closeMenu(); i.act(); },
     }, i.label, i.note ? h('span', { class: 'menu-note' }, i.note) : null)
     : h('hr'))));
-  const b = button.getBoundingClientRect(), gap = 4, below = innerHeight - b.bottom - 2 * gap, above = b.top - 2 * gap;
-  const guessDown = items.length * 36 + 12 <= below || below >= above;
+  const b = anchored ? button.getBoundingClientRect() : null, gap = 4;
+  const below = b ? innerHeight - b.bottom - 2 * gap : innerHeight - 2 * gap;
+  const above = b ? b.top - 2 * gap : 0;
+  const guessDown = !b || items.length * 36 + 12 <= below || below >= above;
   calm(el, { from: guessDown ? 'down' : 'up', pace: 'quick' });
   const rows = [...el.querySelectorAll('button:not(:disabled)')];
   el.addEventListener('keydown', e => {
@@ -143,48 +146,63 @@ export function openMenu(button, items, { within = document.body, label = button
   el.addEventListener('pointermove', e => { const r = e.target.closest('button:not(:disabled)'); if (r) r.focus({ preventScroll: true }); }); // one row lit, by hand or by key
   el.addEventListener('mousedown', e => { if (!e.target.closest('button')) e.preventDefault(); }); // its edge, a line or its scroll bar: the focus stays in the row
   within.append(el);
-  button.setAttribute('aria-haspopup', 'menu');
-  button.setAttribute('aria-expanded', 'true');
+  if (anchored) {
+    button.setAttribute('aria-haspopup', 'menu');
+    button.setAttribute('aria-expanded', 'true');
+  }
   const reg = registerOverlay({
     el,
     group: 'menu',
     coexist: true,
     dismissOutside: true,
-    trigger: button,
+    trigger: anchored ? button : null,
     handleFocus: false,
     onClose: ({ restoreFocus, immediate }) => shut({ focus: restoreFocus, immediate }),
   });
   const openedHash = hashNow();
-  open = { el, button, reg, prevFocus, studioProject: studioWritingOf(openedHash), query: queryOf(openedHash), bx: b.left, by: b.top };
-  reg.open({ from: button, trigger: button });
+  open = { el, button: anchored ? button : null, reg, prevFocus, studioProject: studioWritingOf(openedHash), query: queryOf(openedHash), bx: b ? b.left : 0, by: b ? b.top : 0 };
+  reg.open({ from: anchored ? button : null, trigger: anchored ? button : null });
   el.showPopover();
   // Under the button, or over it when there is more room there; from its left edge, or up to its right one where
   // the margin of the page would be crossed; always whole inside the window and clear of an open left column.
+  // When opened without a live anchor button, place it centered in the free viewport area.
   const head = document.getElementById('head');
-  const inHead = Boolean(head && head.contains(button));
+  const inHead = Boolean(anchored && head && head.contains(button));
   const hs = inHead ? { top: 0, left: 0 } : headSpace();
   const minLeft = hs.left ? Math.max(gap, hs.left + gap) : gap;
   if (hs.left) el.style.maxWidth = Math.max(160, innerWidth - minLeft - gap) + 'px';
-  const down = el.offsetHeight <= below || below >= above;
-  el.dataset.ovFrom = down ? 'down' : 'up';
-  el.style.maxHeight = Math.max(down ? below : above, 80) + 'px';
-  // Let the first letters of the menu begin directly under the first letters of its button.
-  const alignText = button.tagName === 'BUTTON' && b.width > 0 && rows[0];
-  const shift = alignText
-    ? Math.max(0, (parseFloat(getComputedStyle(rows[0]).paddingLeft) || 0) + (parseFloat(getComputedStyle(el).borderLeftWidth) || 0)
-      - (parseFloat(getComputedStyle(button).paddingLeft) || 0) - (parseFloat(getComputedStyle(button).borderLeftWidth) || 0))
-    : 0;
-  const aligned = b.left - shift;
-  const from = aligned + el.offsetWidth <= innerWidth - 32 ? aligned : b.right - el.offsetWidth;
-  el.style.left = Math.max(minLeft, Math.min(from, innerWidth - el.offsetWidth - gap)) + 'px';
-  el.style.top = (down ? b.bottom + gap : b.top - gap - el.offsetHeight) + 'px';
-  setOrigin(el, b, { edge: down ? 'down' : 'up' });
-  (rows.find(r => r.classList.contains('on')) || rows[0])?.focus();
+  if (!b) {
+    el.dataset.ovFrom = 'down';
+    el.style.maxHeight = Math.max(innerHeight - 2 * gap - (hs.top || 0), 80) + 'px';
+    const availW = Math.max(0, innerWidth - minLeft - gap);
+    const left = minLeft + Math.max(0, Math.round((availW - el.offsetWidth) / 2));
+    const minTop = Math.max(gap, (hs.top || 0) + gap);
+    const availH = Math.max(0, innerHeight - minTop - gap);
+    const top = minTop + Math.max(0, Math.round((availH - el.offsetHeight) / 2));
+    el.style.left = Math.max(minLeft, Math.min(left, innerWidth - el.offsetWidth - gap)) + 'px';
+    el.style.top = Math.max(minTop, Math.min(top, innerHeight - el.offsetHeight - gap)) + 'px';
+  } else {
+    const down = el.offsetHeight <= below || below >= above;
+    el.dataset.ovFrom = down ? 'down' : 'up';
+    el.style.maxHeight = Math.max(down ? below : above, 80) + 'px';
+    // Let the first letters of the menu begin directly under the first letters of its button.
+    const alignText = button.tagName === 'BUTTON' && b.width > 0 && rows[0];
+    const shift = alignText
+      ? Math.max(0, (parseFloat(getComputedStyle(rows[0]).paddingLeft) || 0) + (parseFloat(getComputedStyle(el).borderLeftWidth) || 0)
+        - (parseFloat(getComputedStyle(button).paddingLeft) || 0) - (parseFloat(getComputedStyle(button).borderLeftWidth) || 0))
+      : 0;
+    const aligned = b.left - shift;
+    const from = aligned + el.offsetWidth <= innerWidth - 32 ? aligned : b.right - el.offsetWidth;
+    el.style.left = Math.max(minLeft, Math.min(from, innerWidth - el.offsetWidth - gap)) + 'px';
+    el.style.top = (down ? b.bottom + gap : b.top - gap - el.offsetHeight) + 'px';
+    setOrigin(el, b, { edge: down ? 'down' : 'up' });
+  }
+  ((!first && rows.find(r => r.classList.contains('on'))) || rows[0])?.focus();
   return el;
 }
 
 const sameStudioProject = () => {
-  if (!open || !open.studioProject || !open.button.isConnected) return false;
+  if (!open || !open.studioProject || !open.button?.isConnected) return false;
   const h = hashNow();
   return studioWritingOf(h) === open.studioProject && queryOf(h) === open.query;
 };
@@ -194,7 +212,7 @@ if (typeof addEventListener === 'function') {
   addEventListener('blur', () => { if (open) closeMenu(open.el.contains(document.activeElement)); });
   addEventListener('resize', e => {
     if (!open) return;
-    if (!e.isTrusted && open.button.isConnected) {
+    if (!e.isTrusted && open.button?.isConnected) {
       const r = open.button.getBoundingClientRect();
       if (Math.abs(r.left - open.bx) < 2 && Math.abs(r.top - open.by) < 2) return;
     }

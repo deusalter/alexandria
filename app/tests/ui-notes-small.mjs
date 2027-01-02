@@ -299,17 +299,31 @@ try {
       await waitForCondition(() => !onDisk().includes('Paragraph two') && !onDisk().includes('Paragraph three'), 'paragraphs 2-3 not removed');
     };
 
+    const clickStepBack = async () => {
+      const done = page.waitForResponse(
+        r => r.url().includes('/api/notes/file') && r.request().method() === 'PUT' && (r.request().postData() || '').includes('Paragraph two'),
+      );
+      await page.click('#toast button:has-text("Step back")');
+      await done;
+    };
+
+    const resetEight = async (label) => {
+      // Leave the note cleanly before resetting the fixture file so test teardown never creates a conflict with an in-flight save.
+      await page.goto('about:blank');
+      assert.deepEqual(folderFiles(), ['Eight.md', 'Other.md'], `leaving after ${label} must not create a conflict copy`);
+      fs.writeFileSync(noteAbs, EIGHT);
+      await openEight();
+    };
+
     // 2. External edit on disk before Step back -> both removed paragraphs AND external line stand on disk
     await deleteTwoAndThree();
     fs.appendFileSync(noteAbs, '\nAdded by another program.\n');
-    await page.click('#toast button:has-text("Step back")');
+    await clickStepBack();
     await waitForCondition(() => onDisk().includes('Paragraph two') && onDisk().includes('Added by another program.'), 'Step back failed to merge over external disk edit: ' + onDisk());
     assert.ok(onDisk().includes('Paragraph three ends the drag.'), 'paragraph 3 missing after external merge');
     assert.deepEqual(folderFiles(), ['Eight.md', 'Other.md'], 'no conflict copy after external merge');
 
-    // Reset note to EIGHT cleanly
-    fs.writeFileSync(noteAbs, EIGHT);
-    await openEight();
+    await resetEight('external merge');
 
     // 3. Type more words in paragraph 8 before pressing Step back -> removed paragraphs return AND newly typed words stay
     await deleteTwoAndThree();
@@ -319,14 +333,12 @@ try {
     await page.keyboard.type(' Typed later.');
     await page.locator('.ns-title').click();
     await waitForCondition(() => onDisk().includes('Typed later.'), 'later typing did not save');
-    await page.click('#toast button:has-text("Step back")');
+    await clickStepBack();
     await waitForCondition(() => onDisk().includes('Paragraph two') && onDisk().includes('Typed later.'), 'Step back dropped later typing or did not restore removal: ' + onDisk());
     assert.ok(onDisk().includes('Paragraph three ends the drag.'), 'paragraph 3 missing after typing merge');
     assert.deepEqual(folderFiles(), ['Eight.md', 'Other.md'], 'no conflict copy after typing merge');
 
-    // Reset note to EIGHT cleanly
-    fs.writeFileSync(noteAbs, EIGHT);
-    await openEight();
+    await resetEight('typing merge');
 
     // 4a. Leave to Other.md, return to Eight.md, type at the end, then press Step back -> merges into Eight.md with ZERO "(yours)" copy
     await deleteTwoAndThree();
@@ -340,13 +352,11 @@ try {
     await page.keyboard.type(' Returned edit.');
     await page.locator('.ns-title').click();
     await waitForCondition(() => onDisk().includes('Returned edit.'), 'returned edit did not save');
-    await page.click('#toast button:has-text("Step back")');
+    await clickStepBack();
     await waitForCondition(() => onDisk().includes('Paragraph two') && onDisk().includes('Returned edit.'), 'Step back after return failed: ' + onDisk());
     assert.deepEqual(folderFiles(), ['Eight.md', 'Other.md'], 'Step back after return must NEVER create a (yours) copy');
 
-    // Reset note to EIGHT cleanly
-    fs.writeFileSync(noteAbs, EIGHT);
-    await openEight();
+    await resetEight('return merge');
 
     // 4b. Leave to Other.md and press Step back while still on Other.md -> restores Eight.md on disk and hides toast
     await deleteTwoAndThree();
