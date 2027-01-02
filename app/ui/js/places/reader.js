@@ -15,7 +15,7 @@ import { agentGloss, answersFor, drawFurniture, drawOpening, said } from '../pag
 import { bookEnd } from './book-end.js';
 import { announce, emptyState, nothing, toast } from '../pieces.js';
 import { readOn, readThrough } from '../read.js';
-import { behind, go, lastText } from '../router.js';
+import { behind, go, readableId, readerTarget } from '../router.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -191,10 +191,8 @@ const context = shell => ({
 
 // ---------- what to open ----------
 /** What an address opens: the chapter or book it names, else the chapter you had last, else the first book with chapters. */
-const chaptersIn = work => work.chapterCount ?? (work.anchorTexts || []).length;
-const indexing = () => Boolean(A.meta && A.meta.indexing && A.meta.indexing.active);
-const readable = id => canOpen(id) && (isChapter(id) || (A.typeOf(id) === 'work' && (chaptersIn(A.get(id)) > 0 || (indexing() && !A.isWorkTextsLoaded(id)))));
-const toOpen = arg => [arg, lastText('reader'), defaultText(), ...A.works.map(w => w.id)].find(readable) || null;
+const readable = readableId;
+const toOpen = arg => readerTarget(arg)?.id || (readable(arg) ? arg : null);
 /** A book that is here, but without a word in it. No other book is opened in its place. */
 const wordless = id => A.typeOf(id) === 'work' && !!A.get(id) && !readable(id);
 /** Whether the list of its book's chapters is here. */
@@ -296,7 +294,7 @@ export function mount(main, route, shell) {
     /** Another light, theme or arrangement, and the same book: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route, r = it.reader; if (now !== it || surface !== 'reader' || !r?.flow || (arg && ![it.arg, r.work, r.flow.active?.id].includes(arg))) return false; refold(r.flow, lay); r.again(); return true; },
     destroy() {
-      if (now === it && state.route.surface !== 'reader' && it.reader?.canSuspend?.()) {
+      if (now === it && it.reader?.canSuspend?.()) {
         evidence.close();
         it.suspended = true;
         it.stamp = bookStamp(it.reader.work);
