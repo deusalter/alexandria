@@ -33,6 +33,11 @@ const RAIL_MAX_W = 480;
 const RAIL_DEF_W = 256;
 const SMALL_W = 1199; // below 1200px (e.g. 1100x700 and 1024x720) the column overlays instead of pressing the page
 const EDGE_PX = 5;
+const MAC_RESIZE_EDGE_PX = 4; // macOS windowed left resize border (0..4px)
+const MAC_EDGE_OUTER_PX = 10; // inner side of #rail-edge active on windowed Mac
+const MAC_LIGHTS_TOP_PX = 52; // macOS windowed traffic-lights safe band (y: 0..52)
+const MAC_FS_MENU_TOP_PX = 28; // macOS full-screen auto-hide menu bar band (y: 0..28)
+const MAC_DOCK_BOT_PX = 24; // macOS bottom-left resize corner / Dock band
 const EDGE_REST_MS = 240; // pointer must rest at the edge or unfold sign with no button down before floating out
 const EDGE_MOVE_TOL = 5;
 const BORDER_BUFFER_PX = 20; // close right-edge buffer (scrollbar / resize edge) where bar stays indefinitely
@@ -2121,8 +2126,21 @@ export function initRail() {
     return inHandleBand(y) ? handleBandW() : EDGE_PX;
   }
 
+  function inLeftEdgeStrip(x, y) {
+    const html = document.documentElement;
+    if (!html.classList.contains('desktop-mac')) return x <= leftStripW(y);
+    const fs = html.classList.contains('desktop-fullscreen');
+    if (y < (fs ? MAC_FS_MENU_TOP_PX : MAC_LIGHTS_TOP_PX)) return false;
+    if (y > innerHeight - MAC_DOCK_BOT_PX) return false;
+    if (!fs) {
+      if (x <= MAC_RESIZE_EDGE_PX) return false;
+      return x <= Math.max(MAC_EDGE_OUTER_PX, leftStripW(y));
+    }
+    return x <= leftStripW(y);
+  }
+
   function isOnEdgeCue(x, y) {
-    if (x <= leftStripW(y)) return true;
+    if (inLeftEdgeStrip(x, y)) return true;
     const corner = document.getElementById('rail-corner');
     if (!corner || corner.hidden || !foldBtn || foldBtn.hidden) return false;
     const cs = getComputedStyle(corner);

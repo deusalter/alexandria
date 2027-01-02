@@ -253,6 +253,13 @@ html[data-nav="left"] #rail-edge {
 }
 html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #rail-edge {
   top: 52px;
+  bottom: 24px;
+  left: 4px;
+  width: calc(10 * var(--u));
+}
+html.desktop-mac[data-nav="left"].desktop-fullscreen #rail-edge {
+  top: 28px;
+  bottom: 24px;
 }
 html[data-nav="left"] #rail-edge[hidden] { display: none; }
 /* In facing pages, keep the edge handle compact vertically so the outer left margin still turns the page back.
