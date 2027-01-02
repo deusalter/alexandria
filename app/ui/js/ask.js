@@ -1312,6 +1312,11 @@ export async function showLastAnswer() {
   if (!saved) return;
   await openAt(last.hash + (last.target && last.hash.startsWith('#reader') ? '?at=' + last.target : ''), { ...saved, anchor: { ...saved.anchor, block: last.target || (saved.anchor || {}).block } });
 }
+/** Opens a kept question again on the already-open Reader page (no navigation). */
+export function openQuestionHere(saved) {
+  if (!saved) return null;
+  return openThread(saved, null);
+}
 /** Opens a kept question again: beside what it was about, or where you are if that has no page of its own. */
 export async function showQuestion(id) {
   const saved = A.get(id), { ref, textId, block } = (saved || {}).anchor || {};
