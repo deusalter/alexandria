@@ -254,7 +254,8 @@ export function buildTrace(text, from, to, otherText = null) {
 
   const isLikeLine = (line, idx) => {
     if (idx >= anchorL0 && idx <= anchorL1) return false;
-    return line.vis === anchorVis0 || (revVis !== null && line.vis === revVis);
+    if (line.vis === anchorVis0) return true;
+    return revVis !== null && line.vis === revVis && idx !== anchorL0 - 1 && idx !== anchorL1 + 1;
   };
 
   const { ab, bl, abIn, blIn, abUniq, blUniq } = hoodOf(lines, anchorL0, anchorL1, isLikeLine, salt, lineFreq);
@@ -269,16 +270,17 @@ export function buildTrace(text, from, to, otherText = null) {
   const spanLen = anchorL1 - anchorL0 + 1;
   const otherStarts = [];
   const sameIdxs = byVis.get(anchorVis0) || [];
+  let ldup = false;
   for (const i of sameIdxs) {
     if (i >= anchorL0 && i <= anchorL1) continue;
     if (i + spanLen > lines.length) continue;
     let same = true;
     for (let k = 1; k < spanLen; k++) if (lines[i + k].vis !== lines[anchorL0 + k].vis) { same = false; break; }
-    if (same) { dup = true; otherStarts.push(i); }
+    if (same) { dup = true; ldup = true; otherStarts.push(i); }
   }
   if (revVis !== null && spanLen === 1) {
     for (const i of byVis.get(revVis) || []) {
-      if (i !== anchorL0) otherStarts.push(i);
+      if (i !== anchorL0 && i !== anchorL0 - 1 && i !== anchorL0 + 1) otherStarts.push(i);
     }
   }
   for (const i of otherStarts) {
@@ -375,6 +377,7 @@ export function buildTrace(text, from, to, otherText = null) {
     ...(blt && { blt }),
     ...(hasColon && { col: 1 }),
     ...(dup && { dup: 1 }),
+    ...(ldup && { ldup: 1 }),
     ...(oabSet.size && { oab: [...oabSet] }),
     ...(oblSet.size && { obl: [...oblSet] }),
     ...(nlhSet.size && { nlh: [...nlhSet] }),
@@ -571,7 +574,7 @@ function pickByNeighbourhood(tr, lines, candidates, now, spanLen, rep, altTr = n
     }
     const ownAbHit = abEff.some((x) => thenAbSet.has(x));
     const ab0Match = abEff.length > 0 && thenAbSet.has(abEff[0]);
-    const vetoed = otherAbCloser || (otherBlCloser && !ab0Match);
+    const vetoed = otherAbCloser || (otherBlCloser && (!ab0Match || !thenBl.length));
     let headSimilar = false;
     if (!ownAbHit && !vetoed && abtSet) {
       const aboveVis = firstAboveVis(c.l0);
@@ -585,20 +588,22 @@ function pickByNeighbourhood(tr, lines, candidates, now, spanLen, rep, altTr = n
     return { ...c, h, abEff, blEff, abSet: new Set(abEff), blSet: new Set(blEff), vetoed, headSimilar };
   });
 
-  // Adjacent duplicate-copy pair guard: if two exact candidates stand right beside each other with no
-  // distinguishing line between them (every non-blank line between them also appears in the second's `bl`
-  // or the first's `ab`), they are duplicated copies of the same block -> share their outer context so
-  // neither falsely wins alone.
-  const exactSorted = enriched.filter((c) => c.exact).sort((a, b) => a.l0 - b.l0);
-  for (let i = 0; i + 1 < exactSorted.length; i++) {
-    const a = exactSorted[i], b = exactSorted[i + 1];
-    const between = [];
-    for (let k = a.l1 + 1; k < b.l0; k++) {
-      if (!isSepLine(lines[k].vis)) between.push(sHash(salt, lines[k].vis));
-    }
-    if (between.length <= HOOD_MAX && (between.length === 0 || between.every((h) => b.blSet.has(h)) || between.every((h) => a.abSet.has(h)))) {
-      for (const x of a.abSet) b.abSet.add(x);
-      for (const x of b.blSet) a.blSet.add(x);
+  // Adjacent duplicate-copy pair guard: when the anchor line stood only once in `then` (`!tr.ldup`), if two
+  // non-vetoed exact candidates now stand right beside each other with no distinguishing line between them
+  // (every non-blank line between them also appears in the second's `bl` or the first's `ab`), they are
+  // duplicated copies of the same block -> share their outer context so neither falsely wins alone.
+  if (!tr.ldup) {
+    const exactSorted = enriched.filter((c) => c.exact && !c.vetoed).sort((a, b) => a.l0 - b.l0);
+    for (let i = 0; i + 1 < exactSorted.length; i++) {
+      const a = exactSorted[i], b = exactSorted[i + 1];
+      const between = [];
+      for (let k = a.l1 + 1; k < b.l0; k++) {
+        if (!isSepLine(lines[k].vis)) between.push(sHash(salt, lines[k].vis));
+      }
+      if (between.length <= HOOD_MAX && (between.length === 0 || between.every((h) => b.blSet.has(h)) || between.every((h) => a.abSet.has(h)))) {
+        for (const x of a.abSet) b.abSet.add(x);
+        for (const x of b.blSet) a.blSet.add(x);
+      }
     }
   }
 
