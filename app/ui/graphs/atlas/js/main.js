@@ -224,7 +224,7 @@ async function begin() {
     anchor = null, // the place in the world that stays under the pointer while you go nearer
     W = innerWidth, H = innerHeight, dpr = 1, grain = 1, grown = null, travels = false, titlesMove = true, born = still.matches ? -1e9 : 0, clock = 0;
   const sched = createRest({
-    busy: () => travels || titlesMove || moving || drag != null || dimNow !== dimGoal || shutEasing || onlyEasing || growing || fading.length > 0 || colourT < 1 || clock - born < BORN_SPAN || (hover >= 0 && !still.matches && dimNow > 0),
+    busy: () => travels || titlesMove || moving || drag != null || dimNow !== dimGoal || litDirty || shutEasing || onlyEasing || growing || fading.length > 0 || colourT < 1 || clock - born < BORN_SPAN || (hover >= 0 && !still.matches && dimNow > 0),
     hasDecor: () => false,
     onResize: () => resize(),
     onShow: () => {
@@ -276,7 +276,7 @@ async function begin() {
   /** The part of the window that nothing of the app covers now. Its card is there only while something is chosen. */
   const room = () => { const f = app?.free() || { x: 0, y: 0, w: W, h: H - 64 }; return chosen < 0 && chosenLink < 0 ? { ...f, w: W - f.x } : f; };
   /** Where a land lies now, with its name as it is at this zoom: [left, top, right, bottom]. */
-  function boxOf(k, zoom, laid = names.lay(at, zoom, N)) {
+  function boxOf(k, zoom, laid = names.lay(at, zoom, N, posGen)) {
     const s = laid[k];
     let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
     for (const i of membersOf(k)) { const x = at[2 * i], y = at[2 * i + 1]; if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y; }
@@ -290,7 +290,7 @@ async function begin() {
   /** The view that holds these lands. Their names are larger in the world the further away you are, so it is looked for three times. */
   function holdingLands(list, free, most, air) {
     let v = null;
-    for (let turn = 0, zoom = 0.6; turn < 3; turn++, zoom = v[2]) { const laid = names.lay(at, zoom, N); v = holding(list.map(k => boxOf(k, zoom, laid)), free, most, air); }
+    for (let turn = 0, zoom = 0.6; turn < 3; turn++, zoom = v[2]) { const laid = names.lay(at, zoom, N, posGen); v = holding(list.map(k => boxOf(k, zoom, laid)), free, most, air); }
     return v;
   }
   const holding = (boxes, free, most, air) => around(boxes.flatMap(([l, t, r, b]) => [[l, t], [r, b]]), free, most, air);
@@ -307,7 +307,9 @@ async function begin() {
   // Reusable draw buffer & precomputed shut-land tables so 60 fps holds even with thousands of shut notes.
   let drawAt = new Float32Array(at.length);
   drawAt.set(at);
-  let drawAtDirty = true, anyShut = false;
+  let drawAtDirty = true, anyShut = false, posGen = 1, gpuAtGen = 0;
+  let worldBounds = null, worldBoundsGen = -1;
+  let marksDirty = true, litDirty = true, lastMarksChosen = -2, lastMarksLink = -2, lastMarksOnly = null, lastMarksBack = false, lastBornDone = false;
   let shutNodeLand = new Int32Array(N).fill(-1);
   let shutNodeHasOut = new Uint8Array(N);
   let shutLandAnc = new Int32Array(lands.length).fill(-1);
@@ -340,6 +342,8 @@ async function begin() {
       shutNodeHasOut.fill(0);
       shutActiveNodes = [];
       drawAtDirty = true;
+      marksDirty = true;
+      posGen++;
       if (changed) sched.wake();
       return;
     }
@@ -363,6 +367,8 @@ async function begin() {
       }
     }
     drawAtDirty = true;
+    marksDirty = true;
+    posGen++;
     if (changed) sched.wake();
   }
   function buildSimLinks() {
@@ -765,6 +771,8 @@ async function begin() {
     else if (arranged?.litSet()) { for (const i of arranged.litSet()) litGoal[i] = 1; dimGoal = 1; }
     else (dimGoal = 0), litGoal.fill(1);
     waysLit = f >= 0 && tied[f].length ? tied[f].length : edges.reduce((sum, e) => sum + (litGoal[e.source] && litGoal[e.target] ? 1 : 0), 0);
+    litDirty = true;
+    marksDirty = true;
     sched.wake();
   }
 
@@ -866,10 +874,13 @@ async function begin() {
 
   function noteAt(x, y) {
     let best = -1, least = Infinity;
-    const n = near();
+    const n = near(), k = cam.k, cx = cam.x, cy = cam.y, hw = W / 2, hh = H / 2;
     for (let i = 0; i < N; i++) {
       if (seen[i] < 0.5 || (shutNodeLand[i] >= 0 && shutGoal[shutNodeLand[i]] > 0)) continue;
-      const d = Math.hypot(X(i) - x, Y(i) - y) - size[i] * n;
+      const sx = (at[2 * i] - cx) * k + hw, sy = (at[2 * i + 1] - cy) * k + hh;
+      const reach = size[i] * n + 7;
+      if (Math.abs(sx - x) > reach || Math.abs(sy - y) > reach) continue;
+      const d = Math.hypot(sx - x, sy - y) - size[i] * n;
       if (d < least) (least = d), (best = i);
     }
     return least < 7 ? best : -1;
@@ -990,11 +1001,16 @@ async function begin() {
     if (k < 0) zoomAt(1.9, e.clientX, e.clientY);
   });
   function keepIn(x, y) {
-    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
-    for (let i = 0; i < N; i++) {
-      const px = at[2 * i], py = at[2 * i + 1];
-      if (px < l) l = px; if (px > r) r = px; if (py < t) t = py; if (py > b) b = py;
+    if (!worldBounds || worldBoundsGen !== posGen) {
+      let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+      for (let i = 0; i < N; i++) {
+        const px = at[2 * i], py = at[2 * i + 1];
+        if (px < l) l = px; if (px > r) r = px; if (py < t) t = py; if (py > b) b = py;
+      }
+      worldBounds = [l, t, r, b];
+      worldBoundsGen = posGen;
     }
+    const [l, t, r, b] = worldBounds;
     if (l > r) return [clamp(x, -200, 200), clamp(y, -200, 200)];
     // Include viewport room so even in a small window with the left bar open, every edge of the map stays reachable.
     const kSafe = Math.max(0.05, cam.k);
@@ -1130,6 +1146,7 @@ async function begin() {
     placeWay();
     wayBox = way.length ? [wayBack.offsetLeft, wayBack.offsetTop, wayBack.offsetLeft + wayBack.offsetWidth, wayBack.offsetTop + wayBack.offsetHeight] : null;
   }
+  let lastWayLeft = NaN, lastWayTop = NaN;
   const placeWay = () => {
     const f = app?.free();
     if (!f) return;
@@ -1138,8 +1155,8 @@ async function begin() {
     for (const b of app?.keep?.() || []) {
       if (b[0] < 220 && b[1] < 90 && b[3] > top - 6 && b[2] + 12 > left) left = b[2] + 12;
     }
-    wayBack.style.left = left + 'px';
-    wayBack.style.top = top + 'px';
+    if (left !== lastWayLeft) { wayBack.style.left = left + 'px'; lastWayLeft = left; }
+    if (top !== lastWayTop) { wayBack.style.top = top + 'px'; lastWayTop = top; }
   };
 
   // Keyboard shortcut to open the land menu when a land is hovered or reached (`ContextMenu` / `Shift+F10`),
@@ -1180,6 +1197,7 @@ async function begin() {
       let far = 0;
       for (let i = 0; i < 2 * M; i++) { const d = goal[i] - at[i]; at[i] += d * calm; if (Math.abs(d) > far) far = Math.abs(d); }
       drawAtDirty = true;
+      posGen++;
       if (far < 0.02 && !moving) { at.set(goal); goal = null; } else if (!moving) sched.nudge();
     }
     stepColourEase(dt);
@@ -1233,42 +1251,60 @@ async function begin() {
         drawAt[2 * i + 1] = at[2 * i + 1] + (cy - at[2 * i + 1]) * u;
       }
       drawAtDirty = false;
+      posGen++;
     }
-    const onlyRate = still.matches ? 1 : 1 - Math.exp(-dt / 0.14);
-    const growStep = still.matches ? 1 : dt / 0.36;
-    onlyEasing = false;
-    growing = false;
-    for (let i = 0; i < N; i++) {
-      lit[i] += (litGoal[i] - lit[i]) * e;
-      const og = !onlySet || onlySet.has(i) ? 1 : 0;
-      if (onlyVis[i] !== og) {
-        const nv = onlyVis[i] + (og - onlyVis[i]) * onlyRate;
-        onlyVis[i] = Math.abs(nv - og) < 0.01 ? og : nv;
-        if (onlyVis[i] !== og) onlyEasing = true;
-      }
-      if (grow[i] < 1) {
-        grow[i] = Math.min(1, grow[i] + growStep);
-        if (grow[i] < 1) growing = true;
-      }
-      let s = (back ? came.there(i) : 1) * onlyVis[i] * grow[i];
-      if (s > 0 && anyShut) {
-        const sk = shutNodeLand[i];
-        if (sk >= 0) {
-          const pr = shutProg[sk];
-          if (pr > 0) {
-            const u = pr * pr * (3 - 2 * pr);
-            // Nodes with links crossing out of the shut island stay anchored at its centre so edges end at the island.
-            s *= shutNodeHasOut[i] ? 1 - 0.15 * u : 1 - u;
+    const bornActive = age < BORN_SPAN;
+    const needMarks = marksDirty || litDirty || onlyEasing || growing || anyShut || shutEasing || back || bornActive
+      || !lastBornDone || chosen !== lastMarksChosen || chosenLink !== lastMarksLink || onlySet !== lastMarksOnly || back !== lastMarksBack;
+    let uploadMarks = false;
+    if (needMarks) {
+      const onlyRate = still.matches ? 1 : 1 - Math.exp(-dt / 0.14);
+      const growStep = still.matches ? 1 : dt / 0.36;
+      onlyEasing = false;
+      growing = false;
+      let stillLit = false;
+      for (let i = 0; i < N; i++) {
+        const ld = litGoal[i] - lit[i];
+        if (Math.abs(ld) < 0.004) lit[i] = litGoal[i];
+        else { lit[i] += ld * e; stillLit = true; }
+        const og = !onlySet || onlySet.has(i) ? 1 : 0;
+        if (onlyVis[i] !== og) {
+          const nv = onlyVis[i] + (og - onlyVis[i]) * onlyRate;
+          onlyVis[i] = Math.abs(nv - og) < 0.01 ? og : nv;
+          if (onlyVis[i] !== og) onlyEasing = true;
+        }
+        if (grow[i] < 1) {
+          grow[i] = Math.min(1, grow[i] + growStep);
+          if (grow[i] < 1) growing = true;
+        }
+        let s = (back ? came.there(i) : 1) * onlyVis[i] * grow[i];
+        if (s > 0 && anyShut) {
+          const sk = shutNodeLand[i];
+          if (sk >= 0) {
+            const pr = shutProg[sk];
+            if (pr > 0) {
+              const u = pr * pr * (3 - 2 * pr);
+              // Nodes with links crossing out of the shut island stay anchored at its centre so edges end at the island.
+              s *= shutNodeHasOut[i] ? 1 - 0.15 * u : 1 - u;
+            }
           }
         }
+        if (bornActive && s > 0) {
+          const l = landOf[i], cx = l < 0 ? 0 : at[2 * (N + l)], cy = l < 0 ? 0 : at[2 * (N + l) + 1];
+          const delay = Math.min(0.06, Math.hypot(at[2 * i] - cx, at[2 * i + 1] - cy) / 2400);
+          s *= 0.65 + 0.35 * step(0, 0.20, age - delay);
+        }
+        seen[i] = s;
+        marks[4 * i] = lit[i] * 255; marks[4 * i + 1] = s * 255; marks[4 * i + 2] = i === chosen || over?.has(i) ? 255 : 0;
       }
-      if (age < BORN_SPAN && s > 0) {
-        const l = landOf[i], cx = l < 0 ? 0 : at[2 * (N + l)], cy = l < 0 ? 0 : at[2 * (N + l) + 1];
-        const delay = Math.min(0.06, Math.hypot(at[2 * i] - cx, at[2 * i + 1] - cy) / 2400);
-        s *= 0.65 + 0.35 * step(0, 0.20, age - delay);
-      }
-      seen[i] = s;
-      marks[4 * i] = lit[i] * 255; marks[4 * i + 1] = s * 255; marks[4 * i + 2] = i === chosen || over?.has(i) ? 255 : 0;
+      litDirty = stillLit;
+      marksDirty = false;
+      lastMarksChosen = chosen;
+      lastMarksLink = chosenLink;
+      lastMarksOnly = onlySet;
+      lastMarksBack = back;
+      lastBornDone = !bornActive;
+      uploadMarks = true;
     }
     if (fading.length) {
       const fadeStep = still.matches ? 1 : dt / 0.36;
@@ -1302,10 +1338,12 @@ async function begin() {
     }
     const gatheredClose = f < 0 && frameNotes.length ? frameNotes.filter(x => x.kind === 'name' && Array.isArray(x.nodes)).flatMap(x => x.nodes) : [];
     const closeNotes = f >= 0 && tied[f].length <= 14 ? tied[f].map(k => (edges[k].source === f ? edges[k].target : edges[k].source)) : gatheredClose.length <= 14 ? gatheredClose : [];
-    draw.frame({ at: activeAt, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, many: waysLit * (look.night ? 1 : 2.5), thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25) });
+    const uploadAt = gpuAtGen !== posGen;
+    draw.frame({ at: activeAt, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, many: waysLit * (look.night ? 1 : 2.5), thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25), atDirty: uploadAt, marksDirty: uploadMarks });
+    gpuAtGen = posGen;
     const hostKeep = app?.keep?.() || [];
     const keepBoxes = wayBox ? [wayBox, ...hostKeep] : hostKeep;
-    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: keepBoxes, right: chosen >= 0 || chosenLink >= 0 ? room().x + room().w : W, close: closeNotes, notes: frameNotes, fading, reduced: still.matches });
+    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: keepBoxes, right: chosen >= 0 || chosenLink >= 0 ? room().x + room().w : W, close: closeNotes, notes: frameNotes, fading, reduced: still.matches, posGen, zooming: Boolean(travels || drag) });
     crumbs();
     app?.frame?.();
     placeWay();
@@ -1413,7 +1451,7 @@ async function begin() {
       if (!wheeledOut || arranged?.userOnlyLand?.() >= 0) return false;
       const [, , wk] = whole_();
       if (to.k > wk * 1.04) return false;
-      const f = room(), laid = names.lay(at, to.k, N);
+      const f = room(), laid = names.lay(at, to.k, N, posGen);
       return tops.every(k => {
         const [l, t, r, b] = boxOf(k, to.k, laid);
         const sx0 = W / 2 + (l - to.x) * to.k, sx1 = W / 2 + (r - to.x) * to.k;
@@ -1767,6 +1805,9 @@ async function begin() {
       drawAt = new Float32Array(nextAt.length);
       drawAt.set(nextAt);
       drawAtDirty = true;
+      posGen++;
+      marksDirty = true;
+      litDirty = true;
       shutNodeLand = new Int32Array(N).fill(-1);
       shutNodeHasOut = new Uint8Array(N);
       shutLandAnc = new Int32Array(lands.length).fill(-1);
