@@ -1173,7 +1173,7 @@ export function mount(host, route, ctx) {
     const active = Boolean(on);
     buttons.full.setAttribute('aria-pressed', String(active));
     buttons.full.textContent = active ? 'Leave full' : 'Full';
-    buttons.full.title = active ? 'Leave whole screen (Esc)' : (isMac ? 'Whole screen (⇧ F / ⌃⌘ F)' : 'Whole screen (Shift+F / F11)');
+    buttons.full.title = active ? 'Leave whole screen (Esc)' : `Whole screen (${keyLabel(isMac ? 'Shift F / ⌃⌘ F' : 'Shift F / F11')})`;
     fitFootNow();
   };
   let leaveFullReader = ctx.quote ? null : fullscreen.enterReader(syncFull);
