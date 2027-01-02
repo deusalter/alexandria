@@ -1288,7 +1288,18 @@ export function column(P) {
     if (!P.page.isConnected) return;
     list.scrollTop = 0;
     updateWindows({ force: true });
-    if (focusFirst) {
+    if (moving && !movingFocusDest) {
+      const firstFolder = flatIndex.find(x => x.isDir);
+      if (firstFolder) {
+        if (focusFirst) focusLogical(firstFolder);
+        else if (P.col.contains(document.activeElement) || document.activeElement === document.body) {
+          way.querySelector('.nc-here')?.focus({ preventScroll: true });
+        }
+        announce(`Move ${moveLabel()} to ${stem(viewFolder)}, Put it here`);
+      } else {
+        top.querySelector('.nc-top-move button')?.focus({ preventScroll: true });
+      }
+    } else if (focusFirst) {
       if (flatIndex.length) focusLogical(flatIndex[0]);
       else way.querySelector('.nc-here')?.focus({ preventScroll: true });
     } else if (P.col.contains(document.activeElement) || document.activeElement === document.body) {
