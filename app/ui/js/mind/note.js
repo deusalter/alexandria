@@ -230,12 +230,13 @@ export async function note(P, at) {
     text: mine ? mine.text : n.content,
     ctx,
     prompt: 'Write',
-    onChange: () => {
+    onChange: (_text, opts) => {
       keepaliveSent = null;
       names.sync();
       if (untitled && !title.value.trim()) fit();
       clearTimeout(timer);
-      timer = setTimeout(save, patience(pace));
+      if (opts?.immediate) void save();
+      else timer = setTimeout(save, patience(pace));
     },
     onRemove: rec => {
       let used = false;

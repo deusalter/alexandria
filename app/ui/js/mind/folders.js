@@ -2091,8 +2091,53 @@ async function undoBatch(completed, { alreadyReverted = false } = {}) {
   const undone = [];
   let anyFollowed = false, failedErr = null;
   await enqueueOp(async () => {
-    for (let i = 0; i < completed.length; i++) {
-      const it = completed[completed.length - 1 - i];
+    const ordered = [...completed].reverse();
+    if (ordered.length > 1) {
+      const reqItems = ordered.map(it => ({
+        from: it.to,
+        to: it.from,
+        ...(it.undoId ? { undoId: it.undoId } : {}),
+      }));
+      for (const it of ordered) markMovingAway(it.to);
+      const posted = api('POST', '/api/notes/move-batch', { items: reqItems, updateLinks: true });
+      for (const it of ordered) {
+        const one = { over: false, from: it.to, to: it.from };
+        one.done = posted.then(
+          res => {
+            one.over = true;
+            const ok = (res?.moved || []).some(m => m.moved?.from === it.to && m.moved?.to === it.from);
+            return ok ? { from: it.to, to: it.from } : null;
+          },
+          () => ((one.over = true), null),
+        );
+        moves.push(one);
+      }
+      try {
+        const res = await posted;
+        await portraits;
+        const okSet = new Set((res.moved || []).map(m => `${m.moved.from}\0${m.moved.to}`));
+        if (res.followed) anyFollowed = true;
+        for (let i = 0; i < ordered.length; i++) {
+          const it = ordered[i], p = revPatches[i];
+          if (okSet.has(`${it.to}\0${it.from}`)) {
+            await applyMoveRecord({ from: it.to, to: it.from, isFolder: it.isFolder });
+            if (p) settleMovePatch(p);
+            markDirty([parent(it.to), parent(it.from)], { deep: it.isFolder });
+            undone.push({ from: it.to, to: it.from, isFolder: it.isFolder });
+          } else {
+            if (p) revertMoveItem(p);
+            const f = (res.failed || []).find(x => x.from === it.to);
+            failedErr = new Error(f?.error || 'Could not put back.');
+          }
+        }
+      } catch (e) {
+        for (const p of revPatches) if (p) revertMoveItem(p);
+        failedErr = e;
+      }
+      return;
+    }
+    for (let i = 0; i < ordered.length; i++) {
+      const it = ordered[i];
       const p = revPatches[i];
       markMovingAway(it.to);
       const posted = api('POST', '/api/notes/move', { from: it.to, to: it.from, updateLinks: true, ...(it.undoId ? { undoId: it.undoId } : {}) }),
@@ -2199,6 +2244,53 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
   toast(initialMsg, 12000, { label: 'Step back', run: onStepBack });
 
   await enqueueOp(async () => {
+    if (plan.length > 1) {
+      const reqItems = plan.map(it => {
+        const name = it.path.split('/').pop();
+        return { from: it.path, to: (dest ? dest + '/' : '') + name };
+      });
+      for (const reqIt of reqItems) markMovingAway(reqIt.from);
+      const posted = api('POST', '/api/notes/move-batch', { items: reqItems, updateLinks: true });
+      for (const reqIt of reqItems) {
+        const one = { over: false, from: reqIt.from, to: reqIt.to };
+        one.done = posted.then(
+          res => {
+            one.over = true;
+            const ok = (res?.moved || []).some(m => m.moved?.from === reqIt.from && m.moved?.to === reqIt.to);
+            return ok ? { from: reqIt.from, to: reqIt.to } : null;
+          },
+          () => ((one.over = true), null),
+        );
+        moves.push(one);
+      }
+      try {
+        const res = await posted;
+        await portraits;
+        const byFrom = new Map((res.moved || []).map(m => [m.moved.from, m]));
+        if (res.followed) anyFollowed = true;
+        for (let i = 0; i < plan.length; i++) {
+          const it = plan[i], p = patches[i], reqIt = reqItems[i];
+          const done = byFrom.get(reqIt.from);
+          if (done) {
+            await applyMoveRecord({ from: done.moved.from, to: done.moved.to, isFolder: it.isFolder });
+            settleMovePatch(p);
+            markDirty([parent(it.path), dest], { deep: it.isFolder });
+            completed.push({ from: done.moved.from, to: done.moved.to, isFolder: it.isFolder, undoId: done.undoId || null });
+            for (const f of done.updatedFiles || []) updatedNotePaths.add(f.path);
+            for (const f of done.updatedBeyond || []) updatedBeyondPaths.add(f.path);
+            if (done.followed) anyFollowed = true;
+          } else {
+            revertMoveItem(p);
+            const f = (res.failed || []).find(x => x.from === reqIt.from);
+            failedErr = new Error(f?.error || 'Could not move.');
+          }
+        }
+      } catch (e) {
+        for (const p of patches) revertMoveItem(p);
+        failedErr = e;
+      }
+      return;
+    }
     for (let i = 0; i < plan.length; i++) {
       const it = plan[i], p = patches[i];
       const name = it.path.split('/').pop(),
