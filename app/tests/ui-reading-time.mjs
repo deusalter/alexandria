@@ -83,6 +83,14 @@ await check('idle threshold scales with spread size and pace, never under two mi
   const p2 = await t.page(chapter, { init: () => {
     window.__clockCalls = [];
     window.__clockPace = null;
+    window.__paceTicks = 0;
+    const origSI = window.setInterval.bind(window);
+    window.setInterval = (fn, ms, ...a) => {
+      if (ms === 5000 && typeof fn === 'function') {
+        return origSI((...x) => { window.__paceTicks++; return fn(...x); }, ms, ...a);
+      }
+      return origSI(fn, ms, ...a);
+    };
     const orig = window.fetch;
     window.fetch = async (u, o) => {
       const res = await orig.call(window, u, o);
@@ -139,16 +147,24 @@ await check('idle threshold scales with spread size and pace, never under two mi
   const idleBlur = afterIdle.find(c => c.event === 'blur' && c.idle >= Math.floor(thresholdMs / 1000));
   const blurIdx = afterIdle.indexOf(idleBlur);
   equal(afterIdle.slice(blurIdx + 1).filter(c => c.event === 'pulse').length, 0, 'no pulses after idle blur');
-  // Advance another 30s while still idle: remains completely silent (zero pulses).
+  // Advance another 30s while still idle: remains completely silent (zero pulses AND zero 5s interval wakeups).
   const countAtBlur = afterIdle.length;
+  await p2.evaluate(() => { window.__paceTicks = 0; });
   await p2.clock.fastForward(30_000);
   await new Promise(r => setTimeout(r, 150));
   equal(await p2.evaluate(() => window.__clockCalls.length), countAtBlur, 'remains completely silent while idle');
+  equal(await p2.evaluate(() => window.__paceTicks), 0, 'zero 5s interval wakeups while idle');
   // Turning the page counts as reading and resumes immediately.
   await p2.evaluate(() => { window.__clockCalls.length = 0; });
   await p2.keyboard.press('ArrowRight');
   await p2.clock.runFor(1000);
   await waitClock(cs => cs.some(c => c.event === 'focus' || c.event === 'move'), 'page turn resumes clock');
+  // Blurring the window also stops the 5s interval completely until focus returns.
+  await p2.evaluate(() => { window.dispatchEvent(new Event('blur')); window.__paceTicks = 0; window.__clockCalls.length = 0; });
+  await p2.clock.fastForward(30_000);
+  await new Promise(r => setTimeout(r, 150));
+  equal(await p2.evaluate(() => window.__paceTicks), 0, 'zero 5s interval wakeups while blurred');
+  equal(await p2.evaluate(() => window.__clockCalls.filter(c => c.event === 'pulse').length), 0, 'no pulses while blurred');
 });
 await check('one choice stops the clock across windows', async () => {
   const p = await t.page('#settings/archive', { ready: '[aria-label="Reading time"]' });
