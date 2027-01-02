@@ -132,9 +132,11 @@ function setFailed(slot, rec, { immediate = false } = {}) {
   if (!slot || !slot.key) return;
   const q = String(rec?.question || '').trim();
   if (!q) return clearFailed(slot, { immediate });
+  const agents = Array.isArray(rec?.agents) ? [...new Set(rec.agents.filter(Boolean))] : [];
   const entry = {
     question: q,
-    agent: rec.agent || null,
+    agent: rec.agent || agents[0] || null,
+    ...(agents.length > 1 ? { agents } : {}),
     error: String(rec.error || '').trim(),
     ...(rec.errorCode ? { errorCode: rec.errorCode } : {}),
     ...(rec.shut ? { shut: rec.shut } : {}),
@@ -1218,9 +1220,18 @@ function begin(about, { id = null, turns = [], crux = null, keptNote = null } = 
       o.extra = without(o.extra, words);
       saveBoxDraft(o, o.view.words, '', { immediate: true });
       const have = usableAgents(knownAgentList() || []);
-      const agent = (fail.agent && have.includes(fail.agent)) ? fail.agent : o.view.agent;
+      const named = addressee(words, have);
+      const say = withoutHandle(words, have) || words;
+      if (!named && Array.isArray(fail.agents) && fail.agents.length > 1) {
+        const both = fail.agents.filter(a => !have.length || have.includes(a));
+        if (both.length > 1) {
+          askTwo(o, say, both);
+          return;
+        }
+      }
+      const agent = named || (fail.agent && have.includes(fail.agent) ? fail.agent : o.view.agent);
       if (agent) o.view.draw({ agent, notice: '' });
-      ask(o, { agent: agent || fail.agent, prompt: words });
+      ask(o, { agent: agent || fail.agent, prompt: say });
     },
     through: () => through(o.about),
     errand: (yes = true) => errand(o, yes),
@@ -1859,14 +1870,15 @@ function send(o, words) {
 }
 
 /** The question goes to two or three at once, and their answers have a page of their own. The words stay here until it is on its way. */
-async function askTwo(o, prompt) {
+async function askTwo(o, prompt, agents = o.view.two) {
   if (o.off) return;
+  const chosenAgents = Array.isArray(agents) && agents.length ? [...agents] : o.view.two;
   o.off = true;
   draw(o, '');
   try {
     const renaming = pendingRename(o.about.refs || o.about.ref);
     if (renaming) await renaming;
-    const { conversation: c } = await api('POST', '/api/two', { agents: o.view.two, prompt, anchor: anchorOf(o.about), place: o.about.place });
+    const { conversation: c } = await api('POST', '/api/two', { agents: chosenAgents, prompt, anchor: anchorOf(o.about), place: o.about.place });
     if (open === o) closeSent(o);
     else {
       const slot = draftSlotOf(o.about);
@@ -1876,6 +1888,15 @@ async function askTwo(o, prompt) {
   } catch (e) {
     o.off = false;
     const shut = e.data?.private; // of one agent the refused answer says it; here there is none yet
+    if (!unloading && !o.skipDraft && prompt?.trim()) {
+      keepRefused(o, prompt.trim(), {
+        agent: chosenAgents?.[0] || null,
+        ...(chosenAgents?.length > 1 ? { agents: chosenAgents } : {}),
+        error: e.message || 'That could not be sent.',
+        shut: shut || null,
+        at: new Date().toISOString(),
+      });
+    }
     if (open === o) draw(o, shut ? shutName(shut) + ' is private.' : e.message || 'That could not be sent.', shut ? { shut } : null);
   }
 }
@@ -2074,13 +2095,15 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
     }
     // Once, when it is all there: never word by word.
     if (open === o && !lays) announce(status === 'stopped' ? 'Stopped.' : heard());
-    const heardFrom = exchanges(o.turns).some(x => x.asked === question && x.answers.some(t => t !== turn && t.text?.trim())); // by another agent: it stands in the conversation, answered
+    const ex = exchanges(o.turns).find(x => x.asked === question);
+    const heardFrom = Boolean(ex?.answers.some(t => t !== turn && t.text?.trim())); // by another agent: it stands in the conversation, answered
     if (!unloading && !o.skipDraft && !heardFrom && question?.text?.trim() && ((status === 'failed' && !turn.text.trim()) || (status === 'stopped' && question.unsent && !turn.text.trim()))) {
+      const failedAgents = [...new Set((ex?.answers || [turn]).filter(t => t.status === 'failed' && !t.text?.trim() && t.by).map(t => t.by))];
       keepRefused(
         o,
         question.text.trim(),
         status === 'failed'
-          ? { agent: turn.by, error: turn.error || '', errorCode: turn.errorCode || null, shut: turn.shut || null, leftOut: turn.leftOut || null, at: turn.at || new Date().toISOString() }
+          ? { agent: turn.by, ...(failedAgents.length > 1 ? { agents: failedAgents } : {}), error: turn.error || '', errorCode: turn.errorCode || null, shut: turn.shut || null, leftOut: turn.leftOut || null, at: turn.at || new Date().toISOString() }
           : null,
       );
     }

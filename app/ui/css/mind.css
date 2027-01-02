@@ -382,7 +382,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sheet.is-empty > .sheet-end[data-prompt]:hover::before { background: var(--accent, currentColor); }
 .db-text .sheet > .md-block { content-visibility: visible; }
 /* Reached by keyboard it says what it is: an outlined empty box reads as a field you could type in. */
-.sheet:not(.is-empty) > .sheet-end:focus-visible { outline: none !important; display: flex; align-items: flex-start; padding: 0; border: 0; background: none; font: inherit; color: var(--ink-soft); }
+.sheet:not(.is-empty) > .sheet-end:focus-visible { outline: none !important; box-shadow: none !important; display: flex; align-items: flex-start; padding: 0; border: 0; background: none; font: inherit; color: var(--ink-soft); }
 .sheet:not(.is-empty) > .sheet-end:focus-visible::after { content: 'Write at the end'; border-bottom: 2px solid var(--accent, currentColor); }
 .db-text .sheet-end { min-height: calc(24 * var(--u)); margin-top: 0; }
 .md-edit { display: block; width: 100%; border: 0; background: none; color: inherit; font: inherit; resize: none; padding: 0; overflow: hidden; }

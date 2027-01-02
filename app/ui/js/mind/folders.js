@@ -2461,15 +2461,17 @@ function renameNote(P, notePath) {
   nameIt(P, stem(notePath), async name => {
     const clean = fileName(name);
     if (!clean) return;
-    to = [dir, clean + ext].filter(Boolean).join('/');
-    await move(notePath, to, false, { stay: true });
+    const next = [dir, clean + ext].filter(Boolean).join('/');
+    await move(notePath, next, false, { stay: true });
+    to = next;
   }, P.col.querySelector(`.nc-note-row[data-note-row="${CSS.escape(notePath)}"]`), false, () => to);
 }
 function renameFolder(P, folder) {
   let to = folder;
   nameIt(P, folder.split('/').pop(), async name => {
-    to = [parent(folder), name].filter(Boolean).join('/');
-    await move(folder, to, true, { stay: true });
+    const next = [parent(folder), name].filter(Boolean).join('/');
+    await move(folder, next, true, { stay: true });
+    to = next;
   }, P.col.querySelector(`.nc-row[data-branch="${CSS.escape(folder)}"]`), false, () => normFolder(to));
 }
 async function folderMenu(P, button, targetFolder = viewFolder) {

@@ -46,7 +46,7 @@ export async function refsFollow(archiveDir, { from, to, isDir, filing }) {
   }
   const noteDraftPrefix = 'human-memory:note:';
   const folderDraftPrefix = 'human-memory:note-folder:';
-  const draftMoved = await updateStateKey(archiveDir, 'ask.drafts', (cur) => {
+  const moveSlotMap = (cur) => {
     if (!cur || typeof cur !== 'object' || Array.isArray(cur)) return cur;
     let changed = false;
     const next = {};
@@ -71,7 +71,9 @@ export async function refsFollow(archiveDir, { from, to, isDir, filing }) {
     if (!changed) return cur;
     for (const [k, v] of moved) next[k] = v;
     return next;
-  }).catch(() => null);
-  if (draftMoved?.changed && !wrote.includes('state.json')) wrote.push('state.json');
+  };
+  const draftMoved = await updateStateKey(archiveDir, 'ask.drafts', moveSlotMap).catch(() => null);
+  const failedMoved = await updateStateKey(archiveDir, 'ask.failed', moveSlotMap).catch(() => null);
+  if ((draftMoved?.changed || failedMoved?.changed) && !wrote.includes('state.json')) wrote.push('state.json');
   return wrote;
 }

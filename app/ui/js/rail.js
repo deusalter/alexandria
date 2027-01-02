@@ -1121,7 +1121,7 @@ function markClosedByHand() {
   restAfterPlace = lastMouseX >= 0 ? { x: lastMouseX, y: lastMouseY } : null;
 }
 
-function setPeek(on, { hold = false, fromEdge = false, immediate = false, fromTurn = false } = {}) {
+function setPeek(on, { hold = false, fromEdge = false, immediate = false, fromTurn = false, keepCorner = false } = {}) {
   if (!isLeft() || !isFolded()) on = false;
   clearTimeout(enterTimer);
   enterTimer = 0;
@@ -1140,6 +1140,7 @@ function setPeek(on, { hold = false, fromEdge = false, immediate = false, fromTu
     onWaysNav = false;
     edgeGuard = false;
     peekOrigin = null;
+    openedFrom = null;
     swallowHeadClick = false;
     afterPlacePending = false;
   } else {
@@ -1165,7 +1166,7 @@ function setPeek(on, { hold = false, fromEdge = false, immediate = false, fromTu
   if (!peeking && isFolded()) {
     const head = document.getElementById('head');
     const corner = document.getElementById('rail-corner');
-    if (head?.contains(document.activeElement) || corner?.contains(document.activeElement)) {
+    if (head?.contains(document.activeElement) || (!keepCorner && corner?.contains(document.activeElement))) {
       document.getElementById('main')?.focus({ preventScroll: true });
     }
   }
@@ -3263,6 +3264,10 @@ export function initRail() {
     let to = null;
     if (!e.shiftKey && at === top.at(-1)) to = bar[0];
     else if (e.shiftKey && at === bar[0]) to = top.at(-1);
+    else if (e.shiftKey && at === top[0]) {
+      setPeek(false, { immediate: true, keepCorner: true });
+      return;
+    }
     else if (!e.shiftKey && at === bar.at(-1)) {
       setPeek(false, { immediate: true });
       to = document.getElementById('main');
@@ -3278,10 +3283,10 @@ export function initRail() {
       if (!e.target?.matches?.('input, textarea, select')) {
         e.preventDefault();
         e.stopImmediatePropagation();
+        const returnTo = openedFrom;
         setPeek(false, { immediate: true });
         markClosedByHand();
-        const back = openedFrom?.isConnected && openedFrom !== document.body && !openedFrom.closest('[inert], [hidden]') ? openedFrom : document.getElementById('main');
-        openedFrom = null;
+        const back = returnTo?.isConnected && returnTo !== document.body && !returnTo.closest('[inert], [hidden]') ? returnTo : document.getElementById('main');
         back?.focus({ preventScroll: true });
       }
     }
