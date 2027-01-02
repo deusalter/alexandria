@@ -390,7 +390,7 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .read-foot button[aria-pressed=true] { color: var(--p-you); }
 .read-foot .middle { min-width: 0; display: grid; justify-items: center; } .read-foot .middle > * { grid-area: 1 / 1; }
 .read-place { font-family: var(--f-text); font-size: var(--t-2); line-height: var(--l-2); font-variant-numeric: oldstyle-nums; color: var(--ground-soft); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.reading-host .read-place { display: flex; align-items: center; } .reading-host .read-place > :is(.read-book, .read-name, .way-back) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .read-n { flex: none; }   /* a long name gives way, a number is never cut */
+.reading-host .read-place { display: flex; align-items: center; } .reading-host .read-place > :is(.read-book, .read-name, .way-back) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .reading-host .read-place:has(> .way-back:not([hidden])) > .read-book { min-width: 10ch; } .reading-host .read-place > .way-back { flex: 0 3 auto; min-width: 7ch; max-width: 22ch; } .read-n { flex: none; }   /* a long name gives way, a number is never cut */
 .read-book { max-width: 24ch; white-space: nowrap; color: var(--ground-ink); text-decoration: none; }
 .read-book:hover { text-decoration: underline; text-underline-offset: 3px; }
 .read-book:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
@@ -404,6 +404,7 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .reading-host:not(.desk-host) > .read-foot.foot-compact .acts { gap: 0; margin-inline-start: calc(-1 * var(--s-1)); }
 .reading-host:not(.desk-host) > .read-foot.foot-compact .acts.far { margin-inline-end: calc(-1 * var(--s-1)); }
 .reading-host:not(.desk-host) > .read-foot.foot-compact .acts button, .reading-host:not(.desk-host) > .read-foot.foot-compact .way-back { padding: 0 var(--s-1); }
+.reading-host:not(.desk-host) > .read-foot.foot-compact .way-back { max-width: 14ch; }
 .reading-host:not(.desk-host) > .read-foot.foot-no-name { padding: 0 var(--s-2); column-gap: var(--s-1); }
 .reading-host:not(.desk-host) > .read-foot.foot-least .acts > .listen { display: none; }
 .reading-host:not(.desk-host) > .read-foot.foot-least .acts.is-aloud > :not(.aloud-act) { display: none; }
