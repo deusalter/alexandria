@@ -704,7 +704,24 @@ try {
       }, { wid: rangeId, cid: wantChId }, { timeout: 15000 });
       await page.waitForTimeout(150);
       lastRows = await readRows();
+      const diag = await page.evaluate(async ({ wid, cid }) => {
+        const [{ createBookPageModel }, { measuredChapterMaps, estimatePageAt }] = await Promise.all([
+          import('/ui/js/places/book-pages-count.js'),
+          import('/ui/js/found-headings.js'),
+        ]);
+        const w = window.ALEXANDRIA?.get?.(wid);
+        const m = w ? createBookPageModel(w) : null;
+        const maps = m ? measuredChapterMaps(m, cid) : null;
+        const a = (window.ALEXANDRIA?.annotations || []).find((x) => x.textId === cid);
+        return {
+          breaksLen: maps?.breaksByChapter?.get(cid)?.length ?? null,
+          hasPos: Boolean(maps?.blockPositions?.get(cid)),
+          est: w && a && m ? estimatePageAt(w, { textId: a.textId, block: a.target, start: a.start }, m, null, maps) : null,
+          ann: a ? { target: a.target, block: a.block, start: a.start } : null,
+        };
+      }, { wid: rangeId, cid: wantChId });
       const hit = lastRows.find((r) => r.group === wantGroup && r.under.includes('Soundings by Range') && r.page > 0 && r.under.includes(chapterWord));
+      if (hit) hit._diag = diag;
       await page.keyboard.press('Escape');
       await page.waitForFunction(() => !document.querySelector('#finder .fi-sheet'), null, { timeout: 5000 }).catch(() => {});
       return hit;
