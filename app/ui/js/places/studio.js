@@ -66,7 +66,10 @@ function put({ id, st, title }) {
 }
 on('search:open', () => syncLive());
 on('studio:only', () => now?.studio.only?.());
-on('studio:panel', (what) => now?.studio.panel?.(what));
+on('studio:panel', (arg) => {
+  const what = typeof arg === 'string' ? arg : arg?.which;
+  now?.studio.panel?.(what, typeof arg === 'object' ? arg : undefined);
+});
 on('ask:beside', ({ P }) => { if (P && P === now?.page) now.studio.clear?.(); });
 // A reading may have begun before your last words were saved, and bring the older ones: what stands here, or stood here a moment ago, is newer.
 on('archive:changed', () => { if (left) put(left); syncLive(true); });
@@ -228,7 +231,7 @@ export function mount(main, route, shell) {
   if (wantHome && !route.arg) {
     const msId = homeManuscriptId();
     if (msId) {
-      shell.replace('#studio/' + msId + '/home');
+      shell.replace('#studio/' + msId + '/home', { picked: false });
       route = state.route;
     }
   }

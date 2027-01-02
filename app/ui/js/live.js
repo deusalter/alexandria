@@ -58,7 +58,7 @@ function show() {
   if (state.place?.follow) { state.place.follow(); return; }
   if (state.route.surface !== 'library' && !(state.route.surface === 'human-memory' && days())) return;
   const at = inPage(document.activeElement) ? document.activeElement : null;
-  const name = x => [x.tagName, x.getAttribute('href') || x.getAttribute('aria-label') || x.textContent, x.getAttribute('role')].join();
+  const name = x => [x.tagName, x.getAttribute('href') || '', x.getAttribute('aria-label') || x.textContent, x.getAttribute('role')].join('\0');
   const was = at && name(at);
   redraw();
   const same = at && pageAll('a[href], button, [tabindex]').find(x => name(x) === was);

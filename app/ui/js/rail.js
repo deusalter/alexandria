@@ -8,7 +8,7 @@
 import { dec, enc } from './address.js';
 import { addFrom, howMany, urlLine, waitsFor } from './adding.js';
 import { A, api, isChapter, known, openBook } from './archive.js';
-import { estimatePageAt, headingAt, headingIndexAt, headingsOf, loadBookPageModel } from './found-headings.js';
+import { chapterNameAt, displayHeadingTitle, estimatePageAt, headingIndexAt, headingsOf, loadBookPageModel } from './found-headings.js';
 import { emit, on } from './bus.js';
 import { keyed } from './commands.js';
 import { h } from './dom.js';
@@ -82,6 +82,7 @@ let afterPlacePending = false;
 let pointerDown = false;
 let railPointerDown = false;
 let railDragging = false;
+let menuOpenedByPointer = false;
 let railBusyUntil = 0;
 let lastRailScrollAt = 0;
 let programmaticScroll = false;
@@ -239,11 +240,7 @@ const isStudioWriting = () => {
   if (state.route?.surface !== 'studio') return false;
   if (document.querySelector('#main .writing-page')) return true;
   const arg = String(state.route.arg || '');
-  if (!arg) {
-    const id = studioTarget()?.ms?.id || '';
-    return Boolean(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
-  }
-  return arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/home') && !arg.endsWith('/table');
+  return !!arg && arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/table');
 };
 const isReaderSurface = () => state.route?.surface === 'reader';
 
@@ -641,14 +638,24 @@ function syncPeekWidth() {
   const colLeft = col ? col.getBoundingClientRect().left : 0;
   const fit = colLeft > 0 ? Math.floor(colLeft - 12) : 0;
   const lo = RAIL_MIN_W;
-  const z = currentZoom();
-  const u = parseFloat(getComputedStyle(html).getPropertyValue('--u')) || 1;
-  const defaultW = innerWidth >= 1600 ? Math.max(320, Math.round(286 * u)) : innerWidth <= 1366 ? Math.round(256 * Math.max(u, z)) : Math.round(272 * Math.max(u, z));
+  const cs = getComputedStyle(html);
+  const rootFs = parseFloat(cs.fontSize) || 16;
+  const axScale = parseFloat(cs.getPropertyValue('--ax-scale')) || 1;
+  const u = (rootFs / 16) * axScale;
+  const maxVw = Math.round(innerWidth * 0.42);
+  const defaultW = Math.min(
+    maxVw,
+    innerWidth >= 1600
+      ? Math.max(320, Math.round(286 * u), Math.round(20 * rootFs))
+      : innerWidth <= 1366
+        ? Math.max(Math.round(256 * u), Math.round(16 * rootFs))
+        : Math.max(Math.round(272 * u), Math.round(17 * rootFs)),
+  );
   const baseW = savedRailW >= lo ? savedRailW : defaultW;
   const target = fit > 0 ? Math.min(baseW, Math.max(lo, fit)) : lo;
   if (target < baseW) html.style.setProperty('--rail-peek-w', target + 'px');
   else html.style.removeProperty('--rail-peek-w');
-  if (target < 252) html.dataset.railNarrow = 'true';
+  if (target < Math.round(252 * Math.max(1, u))) html.dataset.railNarrow = 'true';
   else delete html.dataset.railNarrow;
 }
 
@@ -1004,7 +1011,8 @@ function setPeek(on, { hold = false, fromEdge = false, immediate = false } = {})
   peeking = on;
   if (!peeking && isFolded()) {
     const head = document.getElementById('head');
-    if (head?.contains(document.activeElement)) {
+    const corner = document.getElementById('rail-corner');
+    if (head?.contains(document.activeElement) || corner?.contains(document.activeElement)) {
       document.getElementById('main')?.focus({ preventScroll: true });
     }
   }
@@ -1052,7 +1060,17 @@ function keepRailOpen({ focus = false } = {}) {
 
 export function peekRail(on, opts) {
   if (!isLeft()) return;
-  if (!on && (peekHold || isBarInUse())) return;
+  if (!on) {
+    if (!peeking || peekHold || isBarInUse() || enterTimer) return;
+    const head = document.getElementById('head');
+    const corner = document.getElementById('rail-corner');
+    const r = head?.getBoundingClientRect();
+    const pointerOnBar = Boolean(
+      head?.matches(':hover') || corner?.matches(':hover')
+      || (lastMouseX >= 0 && r && r.right > 2 && lastMouseX <= r.right + BORDER_BUFFER_PX && lastMouseY >= r.top && lastMouseY <= r.bottom)
+    );
+    if (pointerOnBar) return;
+  }
   setPeek(on, opts);
 }
 
@@ -1411,10 +1429,7 @@ function drawReaderRail(host, seq) {
   } else if ((A.summons || []).length) {
     bookQuestionsLoading ||= import('./book-questions.js').then((m) => {
       bookQuestionsMod = m;
-      if (state.route?.surface === 'reader') {
-        if (isRailOpen()) drawReaderRail(host, contextSeq);
-        else deferredRailDraw = true;
-      }
+      if (state.route?.surface === 'reader') drawReaderRail(host, contextSeq);
     }).catch(() => { bookQuestionsLoading = null; });
   }
   const bookmarks = store.get('bookmarks.' + work.id, []) || [];
@@ -1459,6 +1474,7 @@ function drawReaderRail(host, seq) {
         const pg = state.place?.pageLabelFor?.({ textId: hd.textId, block: hd.blockId, frac: hd.frac })
           || estimatePageAt(work, hd, null, () => { if (seq === contextSeq && state.route?.surface === 'reader') drawReaderRail(host, seq); });
         const on = i === activeIdx;
+        const hdTitle = displayHeadingTitle(hd.title);
         const target = '#reader/' + hd.textId + '?at=' + encodeURIComponent(hd.blockId);
         list.append(h('a', {
           href: target,
@@ -1467,7 +1483,7 @@ function drawReaderRail(host, seq) {
           'data-block': hd.blockId,
           'data-heading-idx': String(i),
           'aria-current': on ? 'location' : null,
-          title: pg ? `${hd.title}, p.\u00a0${pg}` : hd.title,
+          title: pg ? `${hdTitle}, p.\u00a0${pg}` : hdTitle,
           onclick: (e) => {
             if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
             e.preventDefault();
@@ -1475,7 +1491,7 @@ function drawReaderRail(host, seq) {
             else go('#reader/' + hd.textId, { state: { block: hd.blockId, at: 0 } });
             if (isOverlayMode()) setPeek(false);
           },
-        }, h('span', { class: 'rh-ch-t' }, hd.title), pg ? h('span', { class: 'rh-ch-p' }, pg) : null));
+        }, h('span', { class: 'rh-ch-t' }, hdTitle), pg ? h('span', { class: 'rh-ch-p' }, pg) : null));
       }
     } else if (!chapters.length && !A.isWorkTextsLoaded(work.id)) {
       list.append(h('p', { class: 'rh-empty' }, 'Loading chapters…'));
@@ -1521,8 +1537,7 @@ function drawReaderRail(host, seq) {
   } else if (readerTab === 'questions') {
     for (const q of questionsList) {
       const ch = A.get(q.textId);
-      const foundHd = headingsOf(work).length ? headingAt(work, q) : null;
-      const chName = foundHd ? foundHd.title : (ch?.title || ch?.label || '');
+      const chName = chapterNameAt(work, q, ch);
       const pg = state.place?.pageLabelFor?.(q) || '';
       const meta = [chName, pg ? `p.\u00a0${pg}` : ''].filter(Boolean).join(' · ');
       list.append(h('a', {
@@ -1543,7 +1558,8 @@ function drawReaderRail(host, seq) {
     for (const bm of bookmarks) {
       const ch = A.get(bm.textId);
       const target = `#reader/${bm.textId}${bm.block ? '?at=' + bm.block : ''}`;
-      const label = bm.label || ch?.title || ch?.label || 'Bookmark';
+      const chName = chapterNameAt(work, bm, ch);
+      const label = bm.label || chName || 'Bookmark';
       list.append(h('a', {
         href: target,
         class: 'rh-item',
@@ -2282,33 +2298,37 @@ export function initRail() {
     edgeY = -1;
   }
 
-  function armUnlockCheck(delayMs) {
+  function armUnlockCheck(delayMs, opts = {}) {
     clearTimeout(unlockTimer);
     unlockTimer = setTimeout(() => {
       unlockTimer = 0;
-      checkLeaveAfterUnlock();
+      checkLeaveAfterUnlock(opts);
     }, Math.max(40, delayMs));
   }
 
-  function checkLeaveAfterUnlock({ fromFocusOut = false } = {}) {
+  function checkLeaveAfterUnlock({ fromFocusOut = false, ignoreLinkFocus = false, afterDrag = false } = {}) {
     if (!peeking || peekHold) return;
     const corner = document.getElementById('rail-corner');
     const r = head.getBoundingClientRect();
-    const pointerInside = lastMouseX >= 0
-      ? (lastMouseX <= r.right + BORDER_BUFFER_PX && lastMouseY >= r.top && lastMouseY <= r.bottom)
-      : (head.matches(':hover') || Boolean(corner?.matches(':hover')));
+    const hovered = head.matches(':hover') || Boolean(corner?.matches(':hover'));
+    const pointerInside = afterDrag
+      ? hovered
+      : (lastMouseX >= 0
+        ? (lastMouseX <= r.right + BORDER_BUFFER_PX && lastMouseY >= r.top && lastMouseY <= r.bottom)
+        : hovered);
     if (pointerInside && !afterPlacePending && !fromFocusOut) return;
-    if (pointerInside && fromFocusOut && (head.matches(':hover') || corner?.matches(':hover'))) return;
-    const rem = barUseRemainingMs({ ignoreLinkFocus: afterPlacePending });
+    if (pointerInside && fromFocusOut && hovered) return;
+    const skipFocus = Boolean(ignoreLinkFocus || afterPlacePending);
+    const rem = barUseRemainingMs({ ignoreLinkFocus: skipFocus });
     if (rem === 0) {
       leaveDeferred = false;
       const delay = afterPlacePending
         ? 120
         : (lastMouseX >= 0 && lastMouseX <= r.right + WIDE_MARGIN_PX ? LEAVE_MARGIN_MS : LEAVE_FAR_MS);
-      scheduleLeave(delay, { fromPlace: afterPlacePending });
+      scheduleLeave(delay, { fromPlace: skipFocus });
     } else if (Number.isFinite(rem)) {
       leaveDeferred = false;
-      scheduleLeave(Math.max(60, rem + 20), { fromPlace: afterPlacePending });
+      scheduleLeave(Math.max(60, rem + 20), { fromPlace: skipFocus });
     } else {
       leaveDeferred = true;
     }
@@ -2470,9 +2490,13 @@ export function initRail() {
     clearTimeout(leaveTimer);
     leaveTimer = 0;
   }, true);
-  const endRailDrag = ({ immediate = false } = {}) => {
+  const endRailDrag = ({ immediate = false, event = null } = {}) => {
     const had = railDragging;
     railDragging = false;
+    if (event && (event.clientX || event.clientY)) {
+      lastMouseX = event.clientX;
+      lastMouseY = event.clientY;
+    }
     if (!had && !deferredRailDraw) return;
     if (had) {
       railBusyUntil = immediate ? 0 : Date.now() + 400;
@@ -2483,17 +2507,28 @@ export function initRail() {
         drawRailContext({ background: true });
       }
       if (had) {
-        if (immediate) checkLeaveAfterUnlock();
-        else armUnlockCheck(420);
+        if (immediate) checkLeaveAfterUnlock({ ignoreLinkFocus: true, afterDrag: true });
+        else armUnlockCheck(420, { ignoreLinkFocus: true, afterDrag: true });
       }
     });
   };
-  document.addEventListener('dragend', () => endRailDrag(), true);
-  document.addEventListener('drop', () => endRailDrag(), true);
+  document.addEventListener('dragover', (e) => {
+    if (!railDragging) return;
+    if (e.clientX || e.clientY) {
+      lastMouseX = e.clientX;
+      lastMouseY = e.clientY;
+    }
+  }, true);
+  document.addEventListener('dragend', (e) => endRailDrag({ event: e }), true);
+  document.addEventListener('drop', (e) => endRailDrag({ event: e }), true);
   const onIdleMoveEndDrag = (e) => { if (railDragging && e.buttons === 0) endRailDrag({ immediate: true }); };
   document.addEventListener('pointermove', onIdleMoveEndDrag, true);
   document.addEventListener('mousemove', onIdleMoveEndDrag, true);
   document.addEventListener('pointerup', () => { if (railDragging) endRailDrag({ immediate: true }); }, true);
+  document.addEventListener('mouseup', () => {
+    if (railPointerDown) onPointerRelease();
+    if (railDragging) endRailDrag({ immediate: true });
+  }, true);
   document.addEventListener('keydown', (e) => { if (railDragging && e.key === 'Escape') endRailDrag({ immediate: true }); }, true);
   window.addEventListener('blur', () => { if (railDragging) endRailDrag({ immediate: true }); });
   on('notes:dragend', () => endRailDrag({ immediate: true }));
@@ -2519,6 +2554,7 @@ export function initRail() {
     const corner = document.getElementById('rail-corner');
     pointerDown = true;
     railPointerDown = Boolean(head.contains(e.target) || corner?.contains(e.target));
+    if (railPointerDown) menuOpenedByPointer = true;
     onWays = Boolean(e.button === 0 && e.pointerType !== 'touch' && e.target?.closest?.('#back, #forward'));
     cancelEdgeWait();
     railDismissedClick = false;
@@ -2605,11 +2641,16 @@ export function initRail() {
       return;
     }
     if (wasRailDown && peeking && !peekHold) {
-      armUnlockCheck(40);
+      armUnlockCheck(40, { ignoreLinkFocus: true });
     }
   };
   document.addEventListener('pointerup', onPointerRelease, true);
   document.addEventListener('pointercancel', onPointerRelease, true);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' || /^(Shift|Control|Alt|Meta|AltGraph)$/.test(e.key)) return;
+    const corner = document.getElementById('rail-corner');
+    if (head.contains(e.target) || corner?.contains(e.target)) menuOpenedByPointer = false;
+  }, true);
   document.addEventListener('selectionchange', () => {
     const sel = window.getSelection?.();
     if (sel && !sel.isCollapsed && sel.anchorNode) {
@@ -2740,12 +2781,14 @@ export function initRail() {
   }
 
   on('menu:shut', () => {
+    const byPointer = menuOpenedByPointer;
+    menuOpenedByPointer = false;
     requestAnimationFrame(() => {
       if (deferredRailDraw && !isRailInteractionBusy()) {
         deferredRailDraw = false;
         drawRailContext({ background: true });
       }
-      checkLeaveAfterUnlock();
+      checkLeaveAfterUnlock({ ignoreLinkFocus: byPointer });
     });
   });
   on('studio:drawer', (drawer) => {
@@ -2834,7 +2877,7 @@ export function initRail() {
         const badge = row.querySelector('.rh-ch-p');
         if (badge && pg && badge.textContent !== pg) {
           badge.textContent = pg;
-          row.title = `${hd.title}, p.\u00a0${pg}`;
+          row.title = `${displayHeadingTitle(hd.title)}, p.\u00a0${pg}`;
         }
       });
     }

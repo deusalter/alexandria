@@ -121,7 +121,7 @@ html[data-nav="left"] #head {
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
 }
-html[data-nav="left"] #head > :where(:not(#rail-face):not(#skip):not(#rail-resize)) {
+html[data-nav="left"] #head > :not(#rail-face):not(#skip):not(#rail-resize) {
   position: relative;
   z-index: 2;
 }
@@ -212,7 +212,9 @@ html[data-nav="left"][data-rail-peek="true"] #head {
   }
 }
 /* Never let top-bar quiet / writing / book-away opacity rules fight left-rail visibility; always opaque over facing pages */
+html[data-theme][data-nav="left"].book-pages #head,
 html[data-nav="left"].book-pages #head {
+  background: var(--ground);
   background-color: var(--ground);
   backdrop-filter: none;
 }
@@ -431,7 +433,7 @@ html[data-nav="left"] #head .wordmark {
 }
 @container (max-width: 249px) {
   html[data-nav="left"] #head .wordmark {
-    margin: calc(36 * var(--u)) 0 0;
+    margin: calc(40 * var(--u)) 0 0;
     padding: 0 var(--rail-pad);
     max-width: 100%;
     min-height: 0;
@@ -440,7 +442,7 @@ html[data-nav="left"] #head .wordmark {
   }
 }
 html[data-nav="left"][data-rail-narrow="true"] #head .wordmark {
-  margin: calc(36 * var(--u)) 0 0;
+  margin: calc(40 * var(--u)) 0 0;
   padding: 0 var(--rail-pad);
   max-width: 100%;
   min-height: 0;
@@ -728,7 +730,7 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-tabs 
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-list {
   flex: 1 1 0;
   min-height: 0;
-  padding: var(--s-1) 0 var(--s-3);
+  padding: var(--s-1) 0 var(--s-2);
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row {
   padding: calc(4 * var(--u)) var(--rail-pad);
@@ -799,7 +801,8 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-edit 
   margin-inline-end: 0;
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-end {
-  padding: var(--s-2) var(--rail-pad) 0;
+  flex: none;
+  padding: var(--s-1) calc(var(--rail-pad) - var(--s-2));
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-notes-pane {
   flex: 1 1 0;
