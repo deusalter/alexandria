@@ -48,6 +48,7 @@ let openPage = null;
 export const nowOpen = () => openPage;
 export const setOpen = P => {
   openPage = P;
+  if (!P) { clearReadingRetry(); readingRetries = 0; sawPartial = false; }
   if (P && heard) { clearTimeout(heard); heard = null; forget(); }
   return P;
 };
@@ -357,6 +358,7 @@ async function afresh(ready = false) {
   drawing = true;
   while (more) {
     more = false;
+    partialInDraw = false;
     const target = openPage;
     // The change is told of before the list of notes has it: asked this way, the list is brought up to date first.
     if (!ready) await ask('/api/notes/tree', { sync: 1 }).catch(() => {});
@@ -367,29 +369,76 @@ async function afresh(ready = false) {
     }
   }
   drawing = false;
+  if (partialInDraw) {
+    if (readingActive === false) scheduleReadingRetry();
+    else sawPartial = true;
+  } else {
+    sawPartial = false;
+    readingRetries = 0;
+    clearReadingRetry();
+  }
 }
 /** A change of a note, or of another file among them (a canvas); without a name when some news was missed. */
 export const ofNotes = c => c.kind === 'note-doc' || c.kind === 'note-file';
-let readingActive = null, sawPartial = false;
-function noteReading(res) {
-  if (!res?.reading) return;
-  if (readingActive === false) {
+const READING_WAITS = [400, 1000, 2500, 5000];
+let readingActive = null, sawPartial = false, readingRetries = 0, readingTimer = 0, partialInDraw = false;
+const clearReadingRetry = () => { clearTimeout(readingTimer); readingTimer = 0; };
+function scheduleReadingRetry() {
+  if (readingTimer || !openPage || readingActive !== false) return;
+  const delay = READING_WAITS[Math.min(Math.max(0, readingRetries - 1), READING_WAITS.length - 1)];
+  readingTimer = setTimeout(() => {
+    readingTimer = 0;
+    if (!openPage || readingActive === true) return;
+    readingRetries++;
     firstFolder = null;
     clearTimeout(heard);
     void afresh(true);
+  }, delay);
+}
+function noteReading(res) {
+  if (!res?.reading) return;
+  if (drawing) {
+    partialInDraw = true;
+    if (readingActive !== false) sawPartial = true;
+    return;
+  }
+  if (readingActive === false) {
+    if (readingRetries === 0 && !readingTimer) {
+      readingRetries = 1;
+      firstFolder = null;
+      clearTimeout(heard);
+      void afresh(true);
+    } else {
+      scheduleReadingRetry();
+    }
   } else {
     sawPartial = true;
   }
 }
-on('search:reading', ({ active }) => { readingActive = Boolean(active); });
+on('search:reading', ({ active }) => {
+  readingActive = Boolean(active);
+  if (readingActive) { clearReadingRetry(); readingRetries = 0; }
+});
 on('reading:idle', () => {
   readingActive = false;
   if (!sawPartial) return;
   sawPartial = false;
+  if (readingRetries === 0 && !readingTimer) {
+    readingRetries = 1;
+    firstFolder = null;
+    if (openPage) { clearTimeout(heard); void afresh(true); }
+  } else {
+    scheduleReadingRetry();
+  }
+});
+on('reading:done', () => {
+  readingActive = false;
+  sawPartial = false;
+  readingRetries = 0;
+  clearReadingRetry();
   firstFolder = null;
   if (openPage) { clearTimeout(heard); void afresh(true); }
 });
-on('reading:done', () => { readingActive = false; sawPartial = false; firstFolder = null; if (openPage) { clearTimeout(heard); void afresh(true); } });
 on('elsewhere', ({ changes, own }) => {
   const notes = changes && changes.filter(ofNotes);
   if (notes && !notes.length) return;
