@@ -74,18 +74,20 @@ try {
     const cardCheck = await page.evaluate(() => {
       const cards = [...document.querySelectorAll('.ph-stone-card')];
       const cr = cards[0].getBoundingClientRect();
+      const horizonY = window.innerHeight * 0.74;
       const overlaps = [...document.querySelectorAll('.ph-stone:not(.is-lit)')].filter((el) => {
         const r = el.getBoundingClientRect();
         return !(cr.right < r.left || cr.left > r.right || cr.bottom < r.top || cr.top > r.bottom);
       }).map((el) => el.textContent.trim());
+      const belowHorizon = [...document.querySelectorAll('.ph-stone')].filter((el) => el.getBoundingClientRect().bottom > horizonY).map((el) => el.textContent.trim());
       const cueHidden = document.querySelector('.ph-cue')?.hidden === true;
-      return { count: cards.length, overlaps, cueHidden };
+      return { count: cards.length, overlaps, belowHorizon, cueHidden };
     });
-    if (cardCheck.count !== 1 || !cardCheck.cueHidden || cardCheck.overlaps.length) {
+    if (cardCheck.count !== 1 || !cardCheck.cueHidden || cardCheck.overlaps.length || cardCheck.belowHorizon.length) {
       throw new Error('Station 2 opened card check failed: ' + JSON.stringify(cardCheck));
     }
 
-    // Continue into Station 3: Tab from editor lands on Quote before Continue; Quote moves passage into sheet, hides right card and cue; Undo brings card back cleanly
+    // Continue into Station 3: Tab from editor lands on Quote before Continue; Quote moves passage into sheet without jumping sheet left edge, hides right card and cue; Undo brings card back cleanly
     await page.locator('.ph-card-next').click();
     await page.waitForSelector('.ph-s3 .ph-editor');
     await page.locator('.ph-editor').focus();
@@ -93,7 +95,12 @@ try {
     if (!(await page.evaluate(() => document.activeElement?.classList?.contains('ph-quote-btn')))) {
       throw new Error('Tab from Station 3 editor should land on Quote before Continue');
     }
+    const sheetBeforeLeft = await page.evaluate(() => document.querySelector('.ph-sheet').getBoundingClientRect().left);
     await page.locator('.ph-quote-btn').click();
+    const sheetAfterLeft = await page.evaluate(() => document.querySelector('.ph-sheet').getBoundingClientRect().left);
+    if (Math.abs(sheetAfterLeft - sheetBeforeLeft) > 2) {
+      throw new Error(`Station 3 sheet jumped horizontally on Quote: ${sheetBeforeLeft} -> ${sheetAfterLeft}`);
+    }
     if (!(await page.evaluate(() => document.querySelector('.ph-carry')?.hidden === true && document.querySelector('.ph-s3 .ph-cue')?.hidden === true))) {
       throw new Error('Right quote card and Station 3 cue should hide once quoted into the sheet');
     }
@@ -105,11 +112,13 @@ try {
     await page.setViewportSize({ width: 960, height: 640 });
     const s3Quote = await page.evaluate(() => {
       const q = document.querySelector('.ph-sheet-quote');
+      const undo = document.querySelector('.ph-unquote-btn');
       const ed = document.querySelector('.ph-editor');
       const btn = document.querySelector('.ph-continue');
-      const qr = q.getBoundingClientRect(), er = ed.getBoundingClientRect(), br = btn.getBoundingClientRect();
+      const qr = q.getBoundingClientRect(), ur = undo.getBoundingClientRect(), er = ed.getBoundingClientRect(), br = btn.getBoundingClientRect();
       return {
         visible: !q.hidden && qr.top >= 0 && qr.bottom <= window.innerHeight + 1 && qr.height >= 40,
+        undoVisible: ur.top >= qr.top - 1 && ur.bottom <= qr.bottom + 1 && ur.height >= 14,
         editorFits: er.height >= 80 && er.bottom <= window.innerHeight + 1,
         continueFits: br.top >= 0 && br.bottom <= window.innerHeight + 1 && br.height >= 28,
         quoteText: document.querySelector('.ph-sq-text')?.textContent || '',
@@ -117,7 +126,7 @@ try {
         editorVal: ed.value || '',
       };
     });
-    if (!s3Quote.visible || !s3Quote.editorFits || !s3Quote.continueFits || !s3Quote.quoteText.startsWith('\u201c') || !s3Quote.srcText.includes('Moby-Dick, Loomings') || /[>*]/.test(s3Quote.editorVal)) {
+    if (!s3Quote.visible || !s3Quote.undoVisible || !s3Quote.editorFits || !s3Quote.continueFits || !s3Quote.quoteText.startsWith('\u201c') || !s3Quote.srcText.includes('Moby-Dick, Loomings') || /[>*]/.test(s3Quote.editorVal)) {
       throw new Error('Station 3 quote failed layout or formatting at 960x640: ' + JSON.stringify(s3Quote));
     }
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -319,13 +328,21 @@ try {
       const moby = document.querySelector('.ph-stone.is-lit .ph-gem')?.getBoundingClientRect();
       const dante = [...document.querySelectorAll('.ph-stone:not(.is-lit)')].find((el) => /Divine Comedy/i.test(el.textContent || ''))?.getBoundingClientRect();
       const overlapDante = Boolean(moby && dante && !(moby.right < dante.left || moby.left > dante.right || moby.bottom < dante.top || moby.top > dante.bottom));
+      const horizonY = window.innerHeight * 0.74;
+      const cardOverlaps = [...document.querySelectorAll('.ph-stone:not(.is-lit)')].filter((el) => {
+        const r = el.getBoundingClientRect();
+        return Boolean(card && !(card.right < r.left || card.left > r.right || card.bottom < r.top || card.top > r.bottom));
+      }).map((el) => el.textContent.trim());
+      const belowHorizon = [...document.querySelectorAll('.ph-stone')].filter((el) => el.getBoundingClientRect().bottom > horizonY).map((el) => el.textContent.trim());
       return {
         footInsideCard: Boolean(card && foot && foot.top >= card.top && foot.bottom <= card.bottom + 1),
         footInView: Boolean(foot && foot.bottom <= window.innerHeight + 1),
         overlapDante,
+        cardOverlaps,
+        belowHorizon,
       };
     });
-    if (!s2Compact.footInsideCard || !s2Compact.footInView || s2Compact.overlapDante) {
+    if (!s2Compact.footInsideCard || !s2Compact.footInView || s2Compact.overlapDante || s2Compact.cardOverlaps.length || s2Compact.belowHorizon.length) {
       throw new Error('Compact 1024x677 Station 2 check failed: ' + JSON.stringify(s2Compact));
     }
 

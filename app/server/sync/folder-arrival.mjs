@@ -1,4 +1,4 @@
-// Per-computer tracking of folders arriving from outside the app in a shared archive
+// Per-computer tracking of folders and files arriving from outside the app in a shared archive
 // (`.alexandria/known-folders-<localKey>.json`).
 // Shared across the main server, standalone connector processes, and restarts.
 // Archives used on one computer keep exact existing behaviour (immediate no-op).
@@ -19,25 +19,25 @@ let folderHoldMs = DEFAULT_FOLDER_HOLD_MS;
 
 const isObject = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
 
-/** Override external folder hold duration (used by tests). Pass null to reset to default. */
+/** Override external arrival hold duration (used by tests). Pass null to reset to default. */
 export function setExternalFolderHoldMs(ms) {
   folderHoldMs = typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? ms : DEFAULT_FOLDER_HOLD_MS;
 }
 
-/** Path to this computer's local folder arrival state file for `archiveDir`. */
+/** Path to this computer's local folder/file arrival state file for `archiveDir`. */
 export function localFoldersStatePath(archiveDir) {
   const base = path.resolve(archiveDir);
   return path.join(base, '.alexandria', `known-folders-${localMarkerKey(base)}.json`);
 }
 
-function normalizeFolder(raw) {
+function normalizeRel(raw) {
   return String(raw || '')
     .replace(/\\/g, '/')
     .replace(/^\/+|\/+$/g, '');
 }
 
 function ancestorFolderList(folderRel) {
-  const norm = normalizeFolder(folderRel);
+  const norm = normalizeRel(folderRel);
   if (!norm || norm === '.') return [];
   const parts = norm.split('/').filter(Boolean);
   const out = [];
@@ -47,25 +47,35 @@ function ancestorFolderList(folderRel) {
   return out;
 }
 
-/** List all subfolder relative paths inside `memory/notes/` (sorted, POSIX). */
-export async function listNoteFolders(archiveDir) {
+/** Walk `memory/notes/` returning sorted POSIX `{ folders, files }`. */
+export async function listNotePaths(archiveDir) {
   const root = safeResolve(archiveDir, 'memory', 'notes');
   const folders = [];
+  const files = [];
   async function walk(dir, rel) {
     const entries = await fs.readdir(dir, { withFileTypes: true }).catch((err) => {
       if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return [];
       throw err;
     });
     for (const e of entries) {
-      if (e.name.startsWith('.')) continue;
-      if (!e.isDirectory()) continue;
+      if (e.name.startsWith('.') && !e.name.endsWith('.icloud')) continue;
+      if (e.isFile() && isSyncTempFile(e.name)) continue;
       const next = rel ? `${rel}/${e.name}` : e.name;
-      folders.push(next);
-      await walk(path.join(dir, e.name), next);
+      if (e.isDirectory()) {
+        folders.push(next);
+        await walk(path.join(dir, e.name), next);
+      } else if (e.isFile()) {
+        files.push(next);
+      }
     }
   }
   await walk(root, '');
-  return folders.sort();
+  return { folders: folders.sort(), files: files.sort() };
+}
+
+/** List all subfolder relative paths inside `memory/notes/` (sorted, POSIX). */
+export async function listNoteFolders(archiveDir) {
+  return (await listNotePaths(archiveDir)).folders;
 }
 
 function isRulesCopyName(name, beside) {
@@ -152,16 +162,28 @@ async function folderSnapshot(notesRoot, folderRel) {
   return { snapshot, hasPlaceholder };
 }
 
+async function fileSnapshot(notesRoot, fileRel) {
+  const abs = path.join(notesRoot, ...fileRel.split('/'));
+  const st = await fs.stat(abs).catch(() => null);
+  const hasPlaceholder = Boolean(detectCloudPlaceholder(path.posix.basename(fileRel), st));
+  return { size: st ? st.size : -1, hasPlaceholder };
+}
+
 async function readState(statePath) {
   const raw = await readJsonIfExists(statePath, null).catch(() => null);
   if (!isObject(raw)) return null;
   const known = Array.isArray(raw.known) ? raw.known.filter((x) => typeof x === 'string' && x) : [];
   const arrived = isObject(raw.arrived) ? { ...raw.arrived } : {};
+  const hasKnownFiles = Array.isArray(raw.knownFiles);
+  const knownFiles = hasKnownFiles ? raw.knownFiles.filter((x) => typeof x === 'string' && x) : null;
+  const arrivedFiles = isObject(raw.arrivedFiles) ? { ...raw.arrivedFiles } : {};
   return {
     version: 1,
     sharedSeen: Boolean(raw.sharedSeen),
     known,
     arrived,
+    knownFiles,
+    arrivedFiles,
   };
 }
 
@@ -172,6 +194,8 @@ async function writeState(statePath, state) {
       sharedSeen: Boolean(state.sharedSeen),
       known: [...new Set(state.known)].sort(),
       arrived: state.arrived || {},
+      knownFiles: [...new Set(state.knownFiles || [])].sort(),
+      arrivedFiles: state.arrivedFiles || {},
     });
   } catch {
     // Non-fatal on read-only paths.
@@ -192,16 +216,19 @@ export async function isArchiveSeenShared(archiveDir) {
 }
 
 /**
- * Advance `rulesSig` on held arrived folders whose recorded `rulesSig` matches `prevSig`,
+ * Advance `rulesSig` on held arrived folders and files whose recorded `rulesSig` matches `prevSig`,
  * so a purely local write to `privacy/exclusions.json` on this computer never falsely
- * releases a folder waiting for settings from another computer.
+ * releases a folder or file waiting for settings from another computer.
  */
 export async function noteOwnRulesWrite(archiveDir, prevSig) {
   if (!archiveDir || !prevSig) return;
   const base = path.resolve(archiveDir);
   const statePath = localFoldersStatePath(base);
   const state = await readState(statePath);
-  if (!state || !Object.keys(state.arrived).length) return;
+  if (!state) return;
+  const hasArrivedFolders = Object.keys(state.arrived).length > 0;
+  const hasArrivedFiles = Object.keys(state.arrivedFiles).length > 0;
+  if (!hasArrivedFolders && !hasArrivedFiles) return;
 
   const after = await inspectRulesSig(base);
   if (!after.ready || after.sig === prevSig) return;
@@ -213,28 +240,39 @@ export async function noteOwnRulesWrite(archiveDir, prevSig) {
       dirty = true;
     }
   }
+  for (const [k, entry] of Object.entries(state.arrivedFiles)) {
+    if (entry && entry.rulesSig === prevSig) {
+      state.arrivedFiles[k] = { ...entry, rulesSig: after.sig };
+      dirty = true;
+    }
+  }
   if (dirty) {
     await writeState(statePath, state);
   }
 }
 
 /**
- * Explicitly release folder(s) from `arrived` into `known` when the person on this computer
- * sets an explicit rule on them (for instance, opening a waiting folder in the folder menu).
+ * Explicitly release folder(s) (and any waiting files inside them) from `arrived` into `known`
+ * when the person on this computer sets an explicit rule on them.
  */
 export async function releaseArrivedFolders(archiveDir, folderRelList) {
   if (!archiveDir) return;
   const list = (Array.isArray(folderRelList) ? folderRelList : [folderRelList])
-    .map(normalizeFolder)
+    .map(normalizeRel)
     .filter((f) => f && f !== '.');
   if (!list.length) return;
   const base = path.resolve(archiveDir);
   const statePath = localFoldersStatePath(base);
   const state = await readState(statePath);
-  if (!state || !Object.keys(state.arrived).length) return;
+  if (!state) return;
+  if (!Object.keys(state.arrived).length && !Object.keys(state.arrivedFiles).length) return;
 
   const targetKeys = new Set(list.map(sameName));
+  const targetPrefixes = [...targetKeys].map((k) => `${k}/`);
   const knownKeys = new Set(state.known.map(sameName));
+  const knownFileKeys = new Set((state.knownFiles || []).map(sameName));
+  if (!state.knownFiles) state.knownFiles = [];
+
   let dirty = false;
   for (const arrKey of Object.keys(state.arrived)) {
     const k = sameName(arrKey);
@@ -246,36 +284,53 @@ export async function releaseArrivedFolders(archiveDir, folderRelList) {
     }
     dirty = true;
   }
+  for (const arrFile of Object.keys(state.arrivedFiles)) {
+    const fk = sameName(arrFile);
+    if (!targetPrefixes.some((p) => fk.startsWith(p))) continue;
+    delete state.arrivedFiles[arrFile];
+    if (!knownFileKeys.has(fk)) {
+      state.knownFiles.push(arrFile);
+      knownFileKeys.add(fk);
+    }
+    dirty = true;
+  }
   if (dirty) {
     await writeState(statePath, state);
   }
 }
 
 /**
- * Initialize this computer's local known-folders state once settings are settled.
- * Never overwrites an existing state file, so arrived folders stay held across restarts.
+ * Explicitly release file(s) from `arrivedFiles` into `knownFiles` when the person on this
+ * computer sets an explicit rule on them.
  */
-export async function initKnownFolders(archiveDir) {
+export async function releaseArrivedFiles(archiveDir, fileRelList) {
   if (!archiveDir) return;
+  const list = (Array.isArray(fileRelList) ? fileRelList : [fileRelList])
+    .map(normalizeRel)
+    .filter((f) => f && f !== '.');
+  if (!list.length) return;
   const base = path.resolve(archiveDir);
   const statePath = localFoldersStatePath(base);
-  const existing = await readState(statePath);
-  const sharedNow = await hasOtherComputerMark(base);
-  if (existing) {
-    if (sharedNow && !existing.sharedSeen) {
-      existing.sharedSeen = true;
-      await writeState(statePath, existing);
+  const state = await readState(statePath);
+  if (!state || !Object.keys(state.arrivedFiles).length) return;
+
+  const targetKeys = new Set(list.map(sameName));
+  if (!state.knownFiles) state.knownFiles = [];
+  const knownFileKeys = new Set(state.knownFiles.map(sameName));
+  let dirty = false;
+  for (const arrFile of Object.keys(state.arrivedFiles)) {
+    const k = sameName(arrFile);
+    if (!targetKeys.has(k)) continue;
+    delete state.arrivedFiles[arrFile];
+    if (!knownFileKeys.has(k)) {
+      state.knownFiles.push(arrFile);
+      knownFileKeys.add(k);
     }
-    return;
+    dirty = true;
   }
-  if (await settingsPending(base).catch(() => true)) return;
-  const folders = await listNoteFolders(base);
-  await writeState(statePath, {
-    version: 1,
-    sharedSeen: sharedNow,
-    known: folders,
-    arrived: {},
-  });
+  if (dirty) {
+    await writeState(statePath, state);
+  }
 }
 
 /**
@@ -296,37 +351,105 @@ export async function isFolderHeldArrived(archiveDir, folderRel) {
 }
 
 /**
- * Record folder(s) newly created or moved by this app on this computer as immediately
- * known (so in-app folders never wait on this computer). Never removes an existing
- * arrived hold on a folder that already existed on disk.
+ * Return true when `fileRel` (or any of its ancestor folders) is currently held waiting
+ * for updated settings or quiet window on this computer.
  */
-export async function noteOwnAppFolder(archiveDir, folderRelOrList) {
+export async function isFileHeldArrived(archiveDir, fileRel) {
+  if (!archiveDir || !fileRel) return false;
+  const norm = normalizeRel(fileRel);
+  if (!norm || norm === '.') return false;
+  const base = path.resolve(archiveDir);
+  const state = await readState(localFoldersStatePath(base));
+  if (!state) return false;
+  const fileKey = sameName(norm);
+  if (Object.keys(state.arrivedFiles).some((k) => sameName(k) === fileKey)) return true;
+  if (norm.includes('/')) {
+    const arrivedKeys = new Set(Object.keys(state.arrived).map(sameName));
+    if (arrivedKeys.size) {
+      for (const anc of ancestorFolderList(path.posix.dirname(norm))) {
+        if (arrivedKeys.has(sameName(anc))) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Initialize this computer's local known folders and files state once settings are settled.
+ * Never overwrites an existing state file, so arrived folders and files stay held across restarts.
+ */
+export async function initKnownFolders(archiveDir) {
   if (!archiveDir) return;
   const base = path.resolve(archiveDir);
-  const list = Array.isArray(folderRelOrList) ? folderRelOrList : [folderRelOrList];
-  const additions = [];
-  for (const raw of list) {
-    const norm = normalizeFolder(raw);
-    if (norm && norm !== '.') additions.push(norm);
+  const statePath = localFoldersStatePath(base);
+  const existing = await readState(statePath);
+  const sharedNow = await hasOtherComputerMark(base);
+  if (existing) {
+    let dirty = false;
+    if (sharedNow && !existing.sharedSeen) {
+      existing.sharedSeen = true;
+      dirty = true;
+    }
+    if (existing.knownFiles === null) {
+      const { files } = await listNotePaths(base);
+      existing.knownFiles = files;
+      dirty = true;
+    }
+    if (dirty) await writeState(statePath, existing);
+    return;
   }
-  if (!additions.length) return;
+  if (await settingsPending(base).catch(() => true)) return;
+  const { folders, files } = await listNotePaths(base);
+  await writeState(statePath, {
+    version: 1,
+    sharedSeen: sharedNow,
+    known: folders,
+    arrived: {},
+    knownFiles: files,
+    arrivedFiles: {},
+  });
+}
+
+/**
+ * Record folder(s) and/or file(s) newly created, imported, or moved by this app on this computer
+ * as immediately known (so in-app writes never wait on this computer). Never removes an existing
+ * arrived hold on a folder or file that already existed on disk.
+ */
+export async function noteOwnAppPaths(archiveDir, { folders = [], files = [] } = {}) {
+  if (!archiveDir) return;
+  const base = path.resolve(archiveDir);
+  const folderList = (Array.isArray(folders) ? folders : [folders])
+    .map(normalizeRel)
+    .filter((f) => f && f !== '.');
+  const fileList = (Array.isArray(files) ? files : [files])
+    .map(normalizeRel)
+    .filter((f) => f && f !== '.');
+  if (!folderList.length && !fileList.length) return;
 
   const statePath = localFoldersStatePath(base);
   let state = await readState(statePath);
   if (!state) {
-    const existingFolders = await listNoteFolders(base);
+    const existing = await listNotePaths(base);
     state = {
       version: 1,
       sharedSeen: await hasOtherComputerMark(base),
-      known: existingFolders,
+      known: existing.folders,
       arrived: {},
+      knownFiles: existing.files,
+      arrivedFiles: {},
     };
+  } else if (state.knownFiles === null) {
+    const existing = await listNotePaths(base);
+    state.knownFiles = existing.files;
   }
 
   const knownKeys = new Set(state.known.map(sameName));
   const arrivedKeys = new Set(Object.keys(state.arrived).map(sameName));
+  const knownFileKeys = new Set(state.knownFiles.map(sameName));
+  const arrivedFileKeys = new Set(Object.keys(state.arrivedFiles).map(sameName));
   let dirty = false;
-  for (const folder of additions) {
+
+  for (const folder of folderList) {
     const key = sameName(folder);
     if (arrivedKeys.has(key)) continue;
     if (!knownKeys.has(key)) {
@@ -335,20 +458,37 @@ export async function noteOwnAppFolder(archiveDir, folderRelOrList) {
       dirty = true;
     }
   }
+  for (const file of fileList) {
+    const key = sameName(file);
+    if (arrivedFileKeys.has(key)) continue;
+    if (!knownFileKeys.has(key)) {
+      state.knownFiles.push(file);
+      knownFileKeys.add(key);
+      dirty = true;
+    }
+  }
   if (dirty) {
     await writeState(statePath, state);
   }
 }
 
+export async function noteOwnAppFolder(archiveDir, folderRelOrList) {
+  return noteOwnAppPaths(archiveDir, { folders: folderRelOrList });
+}
+
+export async function noteOwnAppFile(archiveDir, fileRelOrList) {
+  return noteOwnAppPaths(archiveDir, { files: fileRelOrList });
+}
+
 /**
- * Return folder relative paths inside `memory/notes/` that arrived from outside this app
+ * Return `{ folders, files }` inside `memory/notes/` that arrived from outside this app
  * on a shared archive and are still waiting for updated settings (`privacy/exclusions.json`)
- * or for the quiet window (default 10 minutes with nothing new in the folder or rules).
+ * or for the quiet window (default 10 minutes with nothing new in the item or rules).
  *
- * Single-computer archives return `[]` immediately without scanning or writing.
+ * Single-computer archives return `{ folders: [], files: [] }` immediately without scanning.
  */
-export async function heldExternalFolders(archiveDir, rulesDoc, accessFn) {
-  if (!archiveDir) return [];
+export async function heldExternalPaths(archiveDir, rulesDoc, accessFn) {
+  if (!archiveDir) return { folders: [], files: [] };
   const base = path.resolve(archiveDir);
   const statePath = localFoldersStatePath(base);
   let state = await readState(statePath);
@@ -358,18 +498,19 @@ export async function heldExternalFolders(archiveDir, rulesDoc, accessFn) {
     || rulesDoc?.sharedNotesClosedOnce
     || (await hasOtherComputerMark(base))
   );
-  if (!shared) return [];
+  if (!shared) return { folders: [], files: [] };
 
-  const currentFolders = await listNoteFolders(base);
+  const { folders: currentFolders, files: currentFiles } = await listNotePaths(base);
   if (!state) {
-    // First-ever initialization on this computer after settings arrived: existing folders are known.
     await writeState(statePath, {
       version: 1,
       sharedSeen: true,
       known: currentFolders,
       arrived: {},
+      knownFiles: currentFiles,
+      arrivedFiles: {},
     });
-    return [];
+    return { folders: [], files: [] };
   }
 
   let dirty = false;
@@ -377,56 +518,79 @@ export async function heldExternalFolders(archiveDir, rulesDoc, accessFn) {
     state.sharedSeen = true;
     dirty = true;
   }
+  if (state.knownFiles === null) {
+    state.knownFiles = [...currentFiles];
+    dirty = true;
+  }
 
-  const currentByKey = new Map(currentFolders.map((f) => [sameName(f), f]));
+  const currentFolderByKey = new Map(currentFolders.map((f) => [sameName(f), f]));
+  const currentFileByKey = new Map(currentFiles.map((f) => [sameName(f), f]));
 
-  // Prune folders that were deleted from disk so a future folder with the same name is checked anew.
-  const prunedKnown = state.known.filter((f) => currentByKey.has(sameName(f)));
+  // Prune deleted folders and files so future arrivals with the same path are checked anew.
+  const prunedKnown = state.known.filter((f) => currentFolderByKey.has(sameName(f)));
   if (prunedKnown.length !== state.known.length) {
     state.known = prunedKnown;
     dirty = true;
   }
   for (const arrFolder of Object.keys(state.arrived)) {
-    if (!currentByKey.has(sameName(arrFolder))) {
+    if (!currentFolderByKey.has(sameName(arrFolder))) {
       delete state.arrived[arrFolder];
+      dirty = true;
+    }
+  }
+  const prunedKnownFiles = state.knownFiles.filter((f) => currentFileByKey.has(sameName(f)));
+  if (prunedKnownFiles.length !== state.knownFiles.length) {
+    state.knownFiles = prunedKnownFiles;
+    dirty = true;
+  }
+  for (const arrFile of Object.keys(state.arrivedFiles)) {
+    if (!currentFileByKey.has(sameName(arrFile))) {
+      delete state.arrivedFiles[arrFile];
       dirty = true;
     }
   }
 
   const knownKeys = new Set(state.known.map(sameName));
-  const ownRuleKeys = new Set(
+  const knownFileKeys = new Set(state.knownFiles.map(sameName));
+  const ownFolderRuleKeys = new Set(
     [...(rulesDoc?.items || []), ...(rulesDoc?.allow || [])]
       .filter((x) => typeof x?.ref === 'string' && x.ref.startsWith('note-folder:'))
       .map((x) => sameName(x.ref.slice('note-folder:'.length)))
   );
+  const ownFileRuleKeys = new Set(
+    [...(rulesDoc?.items || []), ...(rulesDoc?.allow || [])]
+      .filter((x) => typeof x?.ref === 'string' && x.ref.startsWith('note:'))
+      .map((x) => sameName(x.ref.slice('note:'.length)))
+  );
 
+  const hasClosedItem = (rulesDoc?.items || []).length > 0;
   const rulesState = await inspectRulesSig(base);
   const notesRoot = safeResolve(base, 'memory', 'notes');
   const now = Date.now();
-  const held = [];
+  const heldFolders = [];
+  const releasedFolderPrefixes = [];
 
+  // 1. Folders arriving from outside
   for (const folder of currentFolders) {
     const key = sameName(folder);
     if (knownKeys.has(key)) continue;
 
-    // A folder that already has its own explicit rule in privacy/exclusions.json is governed by it.
-    if (ownRuleKeys.has(key)) {
+    if (ownFolderRuleKeys.has(key)) {
       state.known.push(folder);
       knownKeys.add(key);
       for (const arrKey of Object.keys(state.arrived)) {
         if (sameName(arrKey) === key) delete state.arrived[arrKey];
       }
+      releasedFolderPrefixes.push(`${key}/`);
       dirty = true;
       continue;
     }
 
-    // Already closed by an ancestor rule or default scope: no temporary hold needed.
     if (typeof accessFn === 'function' && !accessFn(folder, { isFolder: true }).allowed) {
       continue;
     }
 
-    // Locate any existing arrived record (matching case/accent-insensitively).
-    let arrKey = Object.keys(state.arrived).find((k) => sameName(k) === key) || null;
+    const arrKey = Object.keys(state.arrived).find((k) => sameName(k) === key) || null;
     const entry = arrKey ? state.arrived[arrKey] : null;
     const { snapshot, hasPlaceholder } = await folderSnapshot(notesRoot, folder);
 
@@ -438,7 +602,7 @@ export async function heldExternalFolders(archiveDir, rulesDoc, accessFn) {
         snapshot,
       };
       dirty = true;
-      held.push(folder);
+      heldFolders.push(folder);
       continue;
     }
 
@@ -447,6 +611,7 @@ export async function heldExternalFolders(archiveDir, rulesDoc, accessFn) {
       state.known.push(folder);
       knownKeys.add(key);
       delete state.arrived[arrKey];
+      releasedFolderPrefixes.push(`${key}/`);
       dirty = true;
       continue;
     }
@@ -458,7 +623,7 @@ export async function heldExternalFolders(archiveDir, rulesDoc, accessFn) {
         snapshot,
       };
       dirty = true;
-      held.push(folder);
+      heldFolders.push(folder);
       continue;
     }
 
@@ -467,16 +632,123 @@ export async function heldExternalFolders(archiveDir, rulesDoc, accessFn) {
       state.known.push(folder);
       knownKeys.add(key);
       delete state.arrived[arrKey];
+      releasedFolderPrefixes.push(`${key}/`);
       dirty = true;
       continue;
     }
 
-    held.push(folder);
+    heldFolders.push(folder);
+  }
+
+  // When a waiting folder settles, files already inside it settle with it (no second hold window).
+  if (releasedFolderPrefixes.length) {
+    for (const file of currentFiles) {
+      const fk = sameName(file);
+      if (knownFileKeys.has(fk)) continue;
+      if (releasedFolderPrefixes.some((p) => fk.startsWith(p))) {
+        state.knownFiles.push(file);
+        knownFileKeys.add(fk);
+        for (const arrFile of Object.keys(state.arrivedFiles)) {
+          if (sameName(arrFile) === fk) delete state.arrivedFiles[arrFile];
+        }
+        dirty = true;
+      }
+    }
+  }
+
+  // 2. Single files arriving from outside into an open folder (when archive has at least one closed item)
+  const heldFiles = [];
+  const heldFolderPrefixes = heldFolders.map((f) => `${sameName(f)}/`);
+
+  for (const file of currentFiles) {
+    const key = sameName(file);
+    if (knownFileKeys.has(key)) continue;
+
+    // Already covered by a held ancestor folder
+    if (heldFolderPrefixes.some((p) => key.startsWith(p))) continue;
+
+    // Has its own explicit rule in privacy/exclusions.json
+    if (ownFileRuleKeys.has(key)) {
+      state.knownFiles.push(file);
+      knownFileKeys.add(key);
+      for (const arrFile of Object.keys(state.arrivedFiles)) {
+        if (sameName(arrFile) === key) delete state.arrivedFiles[arrFile];
+      }
+      dirty = true;
+      continue;
+    }
+
+    // Already closed by an ancestor rule or default scope
+    if (typeof accessFn === 'function' && !accessFn(file, { isFolder: false }).allowed) {
+      continue;
+    }
+
+    // Archive with zero closed items never holds individual incoming files
+    if (!hasClosedItem) {
+      state.knownFiles.push(file);
+      knownFileKeys.add(key);
+      for (const arrFile of Object.keys(state.arrivedFiles)) {
+        if (sameName(arrFile) === key) delete state.arrivedFiles[arrFile];
+      }
+      dirty = true;
+      continue;
+    }
+
+    const arrKey = Object.keys(state.arrivedFiles).find((k) => sameName(k) === key) || null;
+    const entry = arrKey ? state.arrivedFiles[arrKey] : null;
+    const { size, hasPlaceholder } = await fileSnapshot(notesRoot, file);
+
+    if (!entry) {
+      state.arrivedFiles[file] = {
+        firstSeenAt: now,
+        lastChangedAt: now,
+        rulesSig: rulesState.sig,
+        size,
+      };
+      dirty = true;
+      heldFiles.push(file);
+      continue;
+    }
+
+    const rulesUpdated = rulesState.ready && rulesState.exists && rulesState.sig !== entry.rulesSig;
+    if (rulesUpdated && !hasPlaceholder) {
+      state.knownFiles.push(file);
+      knownFileKeys.add(key);
+      delete state.arrivedFiles[arrKey];
+      dirty = true;
+      continue;
+    }
+
+    if (hasPlaceholder || entry.size !== size) {
+      state.arrivedFiles[arrKey] = {
+        ...entry,
+        lastChangedAt: now,
+        size,
+      };
+      dirty = true;
+      heldFiles.push(file);
+      continue;
+    }
+
+    const lastChangedAt = typeof entry.lastChangedAt === 'number' ? entry.lastChangedAt : now;
+    if (now - lastChangedAt >= folderHoldMs) {
+      state.knownFiles.push(file);
+      knownFileKeys.add(key);
+      delete state.arrivedFiles[arrKey];
+      dirty = true;
+      continue;
+    }
+
+    heldFiles.push(file);
   }
 
   if (dirty) {
     await writeState(statePath, state);
   }
 
-  return held;
+  return { folders: heldFolders, files: heldFiles };
+}
+
+export async function heldExternalFolders(archiveDir, rulesDoc, accessFn) {
+  return (await heldExternalPaths(archiveDir, rulesDoc, accessFn)).folders;
 }
