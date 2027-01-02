@@ -235,8 +235,8 @@ try {
     await p.evaluate((id) => window.AX.go(`#studio/${id}/home`), MS_FORTY);
     await p.waitForSelector('.page.studio-front .sf-page-now');
     const cardFirst = await p.evaluate((id) => ({
-      title: document.querySelector('.page.studio-front .sf-ch-title, .page.studio-front .sf-running-title')?.textContent?.trim(),
-      folio: document.querySelector('.page.studio-front .sf-ch-no, .page.studio-front .sf-running-no')?.textContent?.trim(),
+      title: document.querySelector('.page.studio-front .sf-page-now .sf-ch-title, .page.studio-front .sf-running-title')?.textContent?.trim(),
+      folio: document.querySelector('.page.studio-front .sf-page-now .sf-ch-no, .page.studio-front .sf-running-no')?.textContent?.trim(),
       lastStudio: window.AX.store.get('last.studio', ''),
       place: window.AX.store.get('place.' + id, null),
     }), MS_FORTY);
@@ -258,8 +258,8 @@ try {
     await p.evaluate(() => window.AX.go('#studio'));
     await p.waitForSelector('.page.studio-front .sf-page-now');
     const cardSecond = await p.evaluate(() => ({
-      title: document.querySelector('.page.studio-front .sf-ch-title, .page.studio-front .sf-running-title')?.textContent?.trim(),
-      folio: document.querySelector('.page.studio-front .sf-ch-no, .page.studio-front .sf-running-no')?.textContent?.trim(),
+      title: document.querySelector('.page.studio-front .sf-page-now .sf-ch-title, .page.studio-front .sf-running-title')?.textContent?.trim(),
+      folio: document.querySelector('.page.studio-front .sf-page-now .sf-ch-no, .page.studio-front .sf-running-no')?.textContent?.trim(),
     }));
     assert.equal(cardSecond.title, 'The Outer Light', `front page after Library -> Studio: ${JSON.stringify(cardSecond)}`);
     assert.equal(cardSecond.folio, '40', `front page chapter no after Library -> Studio: ${JSON.stringify(cardSecond)}`);

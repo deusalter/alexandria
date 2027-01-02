@@ -54,7 +54,7 @@ await check('title switcher (click and Alt+P) lists other projects, Bring in, Ne
   await p.waitForSelector('.tb-switcher-menu:not([hidden]) .sh-works-thought');
   await p.click('.tb-switcher-menu .sh-works-thought');
   equal(await p.locator('.tb-quick-thought .sp-quick-input').inputValue(), 'Check the lantern oil before crossing.', 'reopening Note a thought keeps typed text');
-  await p.selectOption('.tb-quick-thought .sp-quick-select', `work:${id2}`);
+  await p.selectOption('.tb-quick-thought .sp-quick-select', { label: 'Glass Islands' });
   await p.click('.tb-quick-thought .sp-quick-save');
   await p.waitForSelector('.tb-quick-thought', { state: 'hidden' });
   ok(p.url().includes(`#studio/${t.MS}/`), 'stayed on current project after saving quick thought');
@@ -87,7 +87,7 @@ await check('Alt+O/S shortcuts and opening a planned chapter via ?panel=plan pre
 
   const p = await openFront(a);
   await p.keyboard.press('Alt+o');
-  await p.waitForSelector('.writing-page .cm-content');
+  await p.waitForSelector('.people-page:not([hidden])');
   ok(p.url().includes('panel=people'), 'Alt+O opens People panel from front page');
 
   await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${t.MS}/home`, { timeout: 45000 });

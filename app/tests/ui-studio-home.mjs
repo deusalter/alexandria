@@ -50,7 +50,7 @@ await check('the book title leads home, Back keeps the caret, and only writing t
   equal(await head(), at, 'writing today resumes');
   await nav.place(p, 'Library');
   await p.waitForSelector('.page.library');
-  await p.evaluate(() => { window.AX.store.set('studio.wrote', '2000-01-01'); });
+  await p.evaluate(async (id) => (await import('/ui/js/store.js')).store.set('writtenDay.' + id, 'yesterday'), t.MS);
   await nav.place(p, 'Studio');
   await p.waitForSelector('.page.studio-front .sf-sheet');
   await p.close();

@@ -92,7 +92,7 @@ await check('head, Proof cobalt Write, descender room, seamless facing-page spli
   equal(head.titleText, 'The Founder’s Daughter', 'book title shown in head');
   ok(head.titleLineHeight >= 1.18 && !head.titleOverflowY, `title gives room for descenders (lh=${head.titleLineHeight.toFixed(2)})`);
   equal(head.writeText, 'Write', 'primary Write button label');
-  equal(head.writeBg, 'rgb(43, 59, 217)', 'Proof primary Write button uses cobalt');
+  equal(head.writeBg, 'rgb(46, 64, 214)', 'Proof night primary Write button uses cobalt');
   equal(head.writeRadius, '0px', 'square Write button');
   equal(head.hasSvgSwitcher, true, 'switcher icon is drawn SVG (no fallback glyph)');
   equal(head.haveReadShown, false, 'Have it read stays hidden while letter-card.js is absent');
@@ -210,11 +210,11 @@ await check('gait strip: hover preview, click sentence, dotted planned outline o
   await p.waitForSelector('.writing-page .cm-content');
   ok(p.url().includes(`#studio/${t.MS}/01`), 'Enter in gait strip opened Chapter 1');
 
-  // Back to front page, arrow to planned chapter 3 and press Enter -> opens ?panel=plan
+  // Back to front page (last opened chapter 1 -> ArrowLeft wraps to planned chapter 3) and press Enter -> opens ?panel=plan
   await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/home`, { timeout: 45000 });
   await p.waitForSelector('.page.studio-front .sf-gait-canvas');
   await p.locator('.sf-gait-stage').focus();
-  await p.keyboard.press('ArrowRight');
+  await p.keyboard.press('ArrowLeft');
   await p.waitForFunction(() => document.querySelector('.sf-gait-echo')?.textContent?.includes('The ledger'));
   await p.keyboard.press('Enter');
   await p.waitForSelector('.writing-page .cm-content');
