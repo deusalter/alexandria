@@ -2,6 +2,7 @@
 // the export itself, in a frame; here they are turned, looked at closely, and kept where they were when a choice changes.
 import { h } from '../js/dom.js';
 import { pick } from '../js/pieces.js';
+import { makePageWheel } from '../js/wheel.js';
 
 /** "et al." stays in one piece at the end of a line, also where a style sets it apart. As CSV it is plain text, and stands as the file has it. */
 export const tied = (runs) => { const all = runs.map((r) => r.text ?? '').join('').replaceAll(' et al.', '\u00a0et\u00a0al.'); let at = 0; return runs.map((r) => ({ ...r, text: all.slice(at, at += (r.text ?? '').length) })); };
@@ -156,32 +157,15 @@ export function makePress(o) {
   let from = null; hold.addEventListener('pointerdown', (e) => { if (!stage || e.button) return; from = { x: e.clientX, y: e.clientY, far: 0 }; hold.setPointerCapture(e.pointerId); });
   hold.addEventListener('pointermove', (e) => { if (!from) { const r = hold.getBoundingClientRect(); hold.dataset.side = e.clientX < r.left + r.width / 2 ? 'back' : 'on'; return; } if (close) pan(from.x - e.clientX, from.y - e.clientY); from.far += Math.abs(e.clientX - from.x) + Math.abs(e.clientY - from.y); from.x = e.clientX; from.y = e.clientY; });
   hold.addEventListener('pointerup', (e) => { if (!from) return; const far = from.far; from = null; if (far > 6 || close) return; const r = hold.getBoundingClientRect(); step(e.clientX < r.left + r.width / 2 ? -1 : 1); }); hold.addEventListener('pointercancel', () => { from = null; });
-  let rolled = 0, wheelAt = 0, turnedAt = 0, lockDir = 0, lockPrev = 0, lockMin = 0;
+  const pageWheel = makePageWheel({ threshold: 50, cooldown: 220, line: 30, page: 600 });
   hold.addEventListener('wheel', (e) => {
-    if (!stage) return;
+    if (!stage || e.ctrlKey) return;
     e.preventDefault();
     if (close) return pan(e.deltaX, e.deltaY);
-    const scale = [1, 30, 600][e.deltaMode] || 1;
+    const scale = pageWheel.unit(e, 30, 600);
     const dx = e.deltaX * scale, dy = e.deltaY * scale;
-    const d = Math.abs(dx) > Math.abs(dy) ? dx : dy, abs = Math.abs(d);
-    if (!abs) return;
-    const t = performance.now(), gap = t - wheelAt, dir = d > 0 ? 1 : -1;
-    wheelAt = t;
-    if (lockDir) {
-      const paused = gap >= 140;
-      const reversed = dir !== lockDir && abs >= 4;
-      const notched = e.deltaMode !== 0 || (abs >= 90 && gap >= 55 && t - turnedAt >= 220);
-      const fresh = t - turnedAt >= 280 && lockMin <= 10 && abs >= Math.max(20, lockPrev * 2.2);
-      if (paused || reversed || notched || fresh) { lockDir = 0; rolled = 0; }
-      else { if (dir === lockDir) { lockMin = Math.min(lockMin, abs); lockPrev = abs; } return; }
-    } else if (gap > 160 || (rolled && dir !== Math.sign(rolled))) {
-      rolled = 0;
-    }
-    rolled += d;
-    if (Math.abs(rolled) >= 50) {
-      step(rolled > 0 ? 1 : -1);
-      rolled = 0; turnedAt = t; lockDir = dir; lockPrev = abs; lockMin = abs;
-    }
+    const dir = pageWheel.step(e, Math.abs(dx) > Math.abs(dy) ? dx : dy);
+    if (dir) step(dir);
   }, { passive: false });
   const KEYS = { ArrowRight: () => across(1), ArrowLeft: () => across(-1), PageDown: () => step(1), PageUp: () => step(-1), Home: () => turn(1, 0), End: () => turn(info?.count, 0) };
   function key(e) {
