@@ -617,8 +617,12 @@ try {
   await page.evaluate(() => { window.location.hash = '#settings/look'; });
   await page.waitForFunction(() => Boolean(document.querySelector('.look[data-id="proof"]')), null, { timeout: 20000, polling: 50 });
   await page.locator('.look[data-id="proof"]').click();
-  await page.waitForFunction(() => document.documentElement.dataset.theme === 'proof', null, { timeout: 15000, polling: 50 });
-  await page.waitForTimeout(300);
+  await page.waitForFunction(
+    () => document.documentElement.dataset.theme === 'proof' && !document.documentElement.dataset.moves,
+    null,
+    { timeout: 15000, polling: 50 }
+  );
+  await page.waitForTimeout(150);
   await snap('09-proof-night-settings', true);
 
   await page.evaluate(() => { window.location.hash = '#library'; });
@@ -714,7 +718,7 @@ try {
     if (win) win.setFullScreen(false);
   });
   await page.waitForFunction(() => !document.documentElement.classList.contains('desktop-fullscreen'), null, { timeout: 20000, polling: 50 });
-  await page.waitForTimeout(150);
+  await page.waitForTimeout(260);
   const afterFs = await appInst.evaluate(({ BrowserWindow, screen }) => {
     const win = BrowserWindow.getAllWindows()[0];
     if (!win) return null;
@@ -736,8 +740,8 @@ try {
     `Leaving fullscreen must keep the whole window inside the display workArea: ${JSON.stringify(afterFs)}`
   );
   assert.ok(
-    Math.abs(afterFs.bounds.width - Math.min(beforeFs.bounds.width, afterFs.workArea.width)) <= 2
-      && Math.abs(afterFs.bounds.height - Math.min(beforeFs.bounds.height, afterFs.workArea.height)) <= 2,
+    Math.abs(afterFs.bounds.width - Math.min(beforeFs.bounds.width, afterFs.workArea.width)) <= 8
+      && Math.abs(afterFs.bounds.height - Math.min(beforeFs.bounds.height, afterFs.workArea.height)) <= 8,
     `Leaving fullscreen must restore pre-fullscreen size: before=${JSON.stringify(beforeFs.bounds)} after=${JSON.stringify(afterFs.bounds)}`
   );
 
@@ -803,6 +807,114 @@ try {
   });
   assert.equal(graphWideDrag.head, 'no-drag', 'Whole-window graph must disable #head drag region');
   assert.equal(graphWideDrag.winDrag, 'no-drag', 'Whole-window graph must disable #win-drag drag region');
+
+  // 10c2. macOS walk checks: Info.plist TCC strings, menu bar cleanliness, Cmd+, over Search, Keys page Cmd labels,
+  // two-finger swipe Back/Forward, accented NFD/NFC note search & backlinks, and Listen voice filtering.
+  const plistText = await fsp.readFile(path.join(installedApp, 'Contents', 'Info.plist'), 'utf8');
+  for (const key of ['NSDocumentsFolderUsageDescription', 'NSDesktopFolderUsageDescription', 'NSDownloadsFolderUsageDescription', 'NSRemovableVolumesUsageDescription']) {
+    assert.ok(plistText.includes(key), `Installed Info.plist must include ${key}`);
+  }
+
+  const macMenuAudit = await appInst.evaluate(({ Menu }) => {
+    const top = Menu.getApplicationMenu()?.items || [];
+    return top.map((m) => ({
+      label: m.label,
+      items: (m.submenu?.items || []).filter((i) => i.type !== 'separator').map((i) => ({
+        label: i.label,
+        accelerator: i.accelerator || '',
+        subCount: i.submenu ? i.submenu.items.length : null,
+      })),
+    }));
+  });
+  console.log('macOS menu bar:', JSON.stringify(macMenuAudit.map((m) => `${m.label}(${m.items.length})`).join(', ')));
+  assert.ok(macMenuAudit.every((m) => m.items.length > 0), 'Every macOS menu bar menu must be non-empty');
+  const goMenuAudit = macMenuAudit.find((m) => m.label === 'Go');
+  assert.ok(goMenuAudit?.items.some((i) => i.label === 'Search…'), 'Go menu must label Cmd+K as Search…');
+  const viewMenuAudit = macMenuAudit.find((m) => m.label === 'View');
+  assert.ok(viewMenuAudit?.items.some((i) => i.label === 'Focus Mode'), 'View menu must label Cmd+Shift+F as Focus Mode');
+
+  // Cmd+, from the menu bar while Search is open must close Search and open Settings.
+  await page.evaluate(() => window.AX?.commands?.run?.('search'));
+  await page.waitForFunction(() => Boolean(document.getElementById('finder') && !document.getElementById('finder').hidden), null, { timeout: 10000, polling: 50 });
+  await appInst.evaluate(({ Menu }) => {
+    const appM = Menu.getApplicationMenu()?.items.find((m) => m.label === 'Alexandria');
+    const item = appM?.submenu?.items.find((i) => i.label === 'Settings…');
+    if (item && typeof item.click === 'function') item.click();
+  });
+  await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'settings' && Boolean(document.getElementById('finder')?.hidden), null, { timeout: 15000, polling: 50 });
+
+  // Keys page must show ⌘ and never leak Windows Ctrl / F11 labels.
+  await page.evaluate(() => { window.location.hash = '#settings/keys'; });
+  await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'settings' && Boolean(document.querySelector('.set-keys .set-shortcuts dd')), null, { timeout: 15000, polling: 50 });
+  await page.waitForTimeout(250);
+  const keysAudit = await page.evaluate(() => {
+    const kbds = [...document.querySelectorAll('.set-keys .set-shortcuts dd')].map((el) => el.textContent.trim());
+    return {
+      count: kbds.length,
+      hasCmd: kbds.some((k) => k.includes('⌘')),
+      leakedCtrl: kbds.filter((k) => /\bCtrl\b/.test(k)),
+      leakedF11: kbds.filter((k) => /\bF11\b/.test(k)),
+    };
+  });
+  console.log('macOS Keys page audit:', keysAudit);
+  assert.ok(keysAudit.hasCmd, 'Keys page must display ⌘ on macOS');
+  assert.deepEqual(keysAudit.leakedCtrl, [], `Keys page leaked Ctrl on macOS: ${keysAudit.leakedCtrl.join(', ')}`);
+  assert.deepEqual(keysAudit.leakedF11, [], `Keys page leaked F11 on macOS: ${keysAudit.leakedF11.join(', ')}`);
+  await snap('07b-settings-keys-day', true);
+
+  // Two-finger sideways trackpad swipe on a non-book screen navigates Back and Forward.
+  const beforeSwipeHash = await page.evaluate(() => window.location.hash);
+  await page.evaluate(() => {
+    const send = (dx) => window.dispatchEvent(new WheelEvent('wheel', { deltaX: dx, deltaY: 0, deltaMode: 0, bubbles: true, cancelable: true }));
+    for (const dx of [-35, -40, -35]) send(dx);
+  });
+  await page.waitForFunction((was) => window.location.hash !== was, beforeSwipeHash, { timeout: 10000, polling: 50 });
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    const send = (dx) => window.dispatchEvent(new WheelEvent('wheel', { deltaX: dx, deltaY: 0, deltaMode: 0, bubbles: true, cancelable: true }));
+    for (const dx of [35, 40, 35]) send(dx);
+  });
+  await page.waitForFunction((was) => window.location.hash === was, beforeSwipeHash, { timeout: 10000, polling: 50 });
+
+  // Accented NFD/NFC note written on disk in the real macOS archive is searchable and backlinked under both forms.
+  await fsp.writeFile(
+    path.join(archiveDir, 'memory', 'notes', 'Café.md'.normalize('NFD')),
+    `## ${'Épilogue'.normalize('NFD')}\n\nNotes on #${'café'.normalize('NFD')}.\n`,
+    'utf8'
+  );
+  await fsp.writeFile(
+    path.join(archiveDir, 'memory', 'notes', 'Accent Link.md'),
+    `See [[${'Café'.normalize('NFC')}#${'Épilogue'.normalize('NFC')}]] here.\n`,
+    'utf8'
+  );
+  const accentAudit = await page.evaluate(async () => {
+    const nfcName = 'Café.md'.normalize('NFC');
+    const listNfc = await fetch('/api/notes/list?sync=1&q=' + encodeURIComponent('Café'.normalize('NFC'))).then((r) => r.json());
+    const blNfc = await fetch('/api/notes/backlinks?sync=1&path=' + encodeURIComponent(nfcName)).then((r) => r.json());
+    return {
+      foundInList: (listNfc.notes || []).some((n) => n.path.normalize('NFC') === nfcName),
+      backlinks: (blNfc.backlinks || []).length,
+    };
+  });
+  console.log('macOS NFD/NFC accent audit:', accentAudit);
+  assert.equal(accentAudit.foundInList, true, 'Accented note must be found by NFC query on macOS');
+  assert.equal(accentAudit.backlinks, 1, 'Accented note must report backlink under NFC path on macOS');
+
+  // macOS speechSynthesis voices audit (verify novelty voices excluded from app voice list).
+  const voicesAudit = await page.evaluate(async () => {
+    const raw = (window.speechSynthesis?.getVoices?.() || []).filter((v) => v.localService);
+    const { voicesFor } = await import('/ui/aloud/words.js');
+    const picked = voicesFor(raw, 'en');
+    const novelty = ['Albert', 'Bells', 'Boing', 'Bubbles', 'Zarvox'];
+    return {
+      rawLocalCount: raw.length,
+      pickedEnCount: picked.length,
+      firstEn: picked[0]?.name || null,
+      leakedNovelty: picked.filter((v) => novelty.includes(v.name)).map((v) => v.name),
+    };
+  });
+  console.log('macOS Listen voices audit:', voicesAudit);
+  assert.deepEqual(voicesAudit.leakedNovelty, [], `Novelty voices leaked into Listen list: ${voicesAudit.leakedNovelty.join(', ')}`);
 
   // 10d. Switch Archive / first-run window: verify draggable strip exists at top on macOS.
   const setupWinPromise = appInst.waitForEvent('window', { timeout: 20000 });

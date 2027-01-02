@@ -363,7 +363,7 @@ try {
 
   await runner.check('Graph card cleans note Markdown and Open/Back returns cleanly to #graph', async () => {
     await page.evaluate(() => { location.hash = '#graph'; });
-    await page.waitForSelector('.page.graph .gfoot', { timeout: 15000 });
+    await page.waitForSelector('.gfoot', { timeout: 15000 });
     await page.waitForFunction(() => document.querySelector('#graph-host')?.dataset.state === 'ready', null, { timeout: 20000 });
     const gFind = page.locator('.gfoot .gfoot-find').first();
     await mouseClick(page, gFind);

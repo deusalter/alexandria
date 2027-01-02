@@ -3,7 +3,7 @@
 .faces[data-voice=writing] { --original: var(--f-you); }
 .faces[data-voice=interface] { --original: var(--theme-label); }
 .reading-host > .faces { position: absolute; z-index: 24; inset: 0 0 var(--foot) auto; width: 41%; padding: var(--s-3) 3.3%; justify-content: center; background: var(--leaf) var(--paper, none); border-left: 1px solid var(--rule); }
-.reading-host:has(> .faces) > :is(.page-run,.writing-page) { width: 59%; }
+.reading-host:has(> .faces) > .writing-page { width: 59%; }
 .faces-head, .faces-foot { display: flex; align-items: baseline; gap: var(--s-3); flex-wrap: wrap; }
 .faces-head strong { margin-right: auto; font: var(--title-style) var(--title-weight) var(--t-6)/1.15 var(--f-display); }
 .faces-head button, .faces-foot button, .faces-more, .faces-head input { color: inherit; font: var(--t-3)/1.4 var(--f-label); min-height: var(--control-h); }
@@ -27,6 +27,6 @@
 .set-look .faces-head strong { font-size: var(--t-5); }
 @media (max-width: 62em) {
   .reading-host > .faces { width: min(94%, 470px); }
-  .reading-host:has(> .faces) > :is(.page-run,.writing-page) { width: 100%; }
+  .reading-host:has(> .faces) > .writing-page { width: 100%; }
   .set-look .face-option { grid-template-columns: minmax(0,40fr) minmax(0,60fr); }
 }

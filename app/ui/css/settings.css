@@ -506,3 +506,29 @@ body.in-trial .reading-host .read-foot .middle { visibility: hidden; }
 @media (forced-colors: active) { .set-nav a.on::after { content: ""; position: absolute; inset: auto var(--s-3) calc(2 * var(--u)); height: calc(2 * var(--u)); background: Highlight; forced-color-adjust: none; } .set-nav svg { display: none; } }
 /* In a very narrow one the parts take two lines, and a name stands over what it names. */
 @media (max-width: 34.9375em) { .set-nav { flex-wrap: wrap; } .set-line { grid-template-columns: minmax(0, 1fr); padding-block: var(--s-2); } .set-line > .set-name { padding: 0; } .set-what, .set-path-line .set-what, .set-archive > .set-lines:not(.set-wrong) .set-path-line .set-what { flex-wrap: wrap; row-gap: 0; } }
+
+/* Settings, Look, under the case of looks: an index. Every line is a name, what is chosen of it at the far side, and a rule;
+   names and choices are one size. A theme brings only its inks and faces. */
+/* Its two columns are the ones the case of looks and the graph's plate stand in above it, at every width. */
+.set-look .set-lines:has(> .set-index) { display: grid; grid-template-columns: minmax(0, 44%) minmax(0, 56%); column-gap: calc(24 * var(--u)); row-gap: 0; align-content: start; }
+@media (max-width: 90em) { .set-look .set-lines:has(> .set-index) { grid-template-columns: minmax(0, 42%) minmax(0, 58%); column-gap: calc(18 * var(--u)); } }
+@media (max-width: 56.1875em) { .set-look .set-lines:has(> .set-index) { grid-template-columns: minmax(0, 1fr); } }
+@container (max-width: 34rem) { .set-look .set-lines:has(> .set-index) { grid-template-columns: minmax(0, 1fr); } }
+/* One right edge: the last of each line's choices ends where its rule does. */
+.set-look .set-index .set-what :is(.choice button, .dial button):last-child { padding-inline-end: 0; }
+.set-look .set-index .set-what .choice button:last-child[aria-checked=true]::after { inset-inline-end: 0; }
+.set-look .set-index .set-what .dial button:last-child { min-width: 0; }
+.set-look .set-together.set-index { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0; min-width: 0; }
+.set-look .set-index .set-line { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: var(--s-3); row-gap: 0; min-height: calc(38 * var(--u)); padding-block: calc(2 * var(--u)); border-bottom: 1px solid color-mix(in srgb, var(--rule) 60%, transparent); }
+.set-look .set-index .set-what { margin-inline-start: auto; justify-content: flex-end; flex-wrap: wrap; }
+.set-look .set-index :is(.set-name, .set-face, .dial, .choice) { font-size: var(--t-3); line-height: 1.4; }
+.set-look .set-index .set-name { padding: 0; }
+.set-look .set-index .choice { margin-inline: 0; }
+.set-look .set-index .set-face { min-height: var(--control-h); }
+@media (min-width: 90.0625em) { .set-look .set-index :is(.set-name, .set-face, .dial, .choice) { font-size: var(--t-4); } }
+@media (max-height: 56.25em) { .set-look .set-index .set-line { min-height: calc(34 * var(--u)); padding-block: 0; } }
+/* A short window holds the whole index: five lines of each column, the controls still large enough to press. */
+@media (max-height: 56.25em) {
+  .set-look .set-index .set-line { min-height: calc(31 * var(--u)); }
+  .set-look .set-index :is(.choice button, .set-face, .dial button) { min-height: calc(30 * var(--u)); }
+}

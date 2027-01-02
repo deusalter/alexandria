@@ -14,6 +14,7 @@ import { knownComputerNames } from './pages.mjs';
 import { writeArchiveSettingsMark } from './archive-meta.mjs';
 import { inspectRulesSig, noteOwnRulesWrite } from './folder-arrival.mjs';
 import { getIdenticalCopyQuietMs } from './identical-hold.mjs';
+import { clearUnreadableFile, httpReadError, isUnreadableFileError, noteUnreadableFile } from './unreadable.mjs';
 
 export const RULES_REL = 'privacy/exclusions.json';
 const NAME = path.posix.basename(RULES_REL);
@@ -132,9 +133,14 @@ async function readAll(archiveDir) {
   let two = false;
   const text = await fs.readFile(file, 'utf8').catch((err) => {
     if (err.code === 'ENOENT') return null;
+    if (isUnreadableFileError(err)) {
+      noteUnreadableFile(archiveDir, RULES_REL, err);
+      throw httpReadError(RULES_REL, err);
+    }
     throw err;
   });
   if (text !== null) {
+    clearUnreadableFile(archiveDir, RULES_REL);
     try {
       rules = parsed(text);
     } catch (err) {
@@ -154,10 +160,12 @@ async function readAll(archiveDir) {
       const copyPath = path.join(dir, name);
       const copyText = await fs.readFile(copyPath, 'utf8');
       const other = parsed(copyText);
+      clearUnreadableFile(archiveDir, `privacy/${name}`);
       if (!isObject(other)) continue;
       rules = joinRules(rules || {}, other);
       copies.push({ path: copyPath, identicalToPrimary: text !== null && copyText === text });
-    } catch {
+    } catch (err) {
+      if (isUnreadableFileError(err)) noteUnreadableFile(archiveDir, `privacy/${name}`, err);
       // It has not come whole yet; the sync says so.
     }
   }

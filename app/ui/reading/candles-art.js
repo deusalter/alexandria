@@ -269,100 +269,169 @@ export function readPalette(el, themeId, night) {
 
 /**
  * Deterministic scene layout shared by the canvas renderer and the accessible DOM overlay.
- * Table sits low (~82-83% of stage), candles rise tall (~1.4x), aligned to the page edge (--edge).
+ * Smoothly brings the scene nearer and larger as fewer days are shown (1 → 3 → 7 → 30 days)
+ * with zero discrete jump, keeping candle + holder + book + ribbon together as one picture.
  */
 export function computeLayout(table, W, H, u = 1, remaining = null, foreEdge = null) {
+  const count = table.slots.length;
+  const laid = table.mode === 'laid';
+  const near = laid
+    ? 1
+    : clamp(table.nearness ?? (1 - Math.log(Math.max(1, count)) / Math.log(30)), 0, 1);
+  const nearPow = Math.pow(near, 1.35);
+
   const tableLeft = 0;
   const tableRight = W;
   const tableW = tableRight - tableLeft;
-  const tableY = Math.round(H * (table.multiMonth ? 0.82 : 0.83));
-  const tableThickness = Math.max(10, Math.round(14 * u));
+  const tableY = Math.round(H * ((table.multiMonth ? 0.82 : 0.83) - 0.044 * near));
+  const tableThickness = Math.max(12, Math.round((15 + 13 * near) * u));
   const hasBook = Boolean(table.currentBook);
+  const holderH = Math.max(5, Math.round((5.5 + 8.5 * near) * u));
+  const candleBaseY = tableY - holderH;
 
-  const bookZoneW = hasBook ? Math.max(232, Math.min(375 * u, tableW * 0.255)) : 0;
-  const bookZoneX = hasBook ? tableRight - bookZoneW : tableRight;
-  const candleLeft = tableLeft + Math.max(14, Math.round(tableW * 0.015));
-  const candleRight = hasBook ? bookZoneX - Math.max(30, Math.round(tableW * 0.036)) : tableRight - Math.max(18, Math.round(tableW * 0.02));
-  const candleSpan = Math.max(120, candleRight - candleLeft);
+  const topClear = Math.max(66, Math.round(H * (0.095 + 0.04 * near)));
+  const maxCandleH = Math.max(120, candleBaseY - topClear);
+  const flameW = Math.round((21 + 22 * near) * u);
 
-  const topClear = Math.max(62, Math.round(H * 0.09));
-  const maxCandleH = Math.max(130, tableY - topClear);
+  // Smoothly scale the resting book & unburnt remaining-wax taper with `near`.
+  let bookDims = null;
+  if (hasBook) {
+    const bwMonth = Math.min(Math.max(232, Math.min(375 * u, tableW * 0.255)) * 0.62, 185 * u);
+    const bwNear = Math.min(tableW * 0.31, 450 * u);
+    const bw = Math.round(laid
+      ? Math.min(tableW * 0.29, 360 * u)
+      : bwMonth + (bwNear - bwMonth) * near);
+    const bh = foreEdge?.pages
+      ? restingBookHeight(foreEdge.pages, u * (1 + 0.62 * near))
+      : Math.round(clamp((26 + 26 * near) * u, 24, 72 * u));
+    const remFrac = remaining ? (remaining.finished ? 0.05 : Math.max(0.14, remaining.remainingFrac)) : 0.55;
+    const waxW = Math.round(clamp((30 + 34 * near) * u, 24, 72 * u));
+    const waxCapH = Math.min(maxCandleH * (0.9 - 0.08 * near), waxW * (5.2 + 4.2 * (1 - near)));
+    const waxH = remaining?.finished
+      ? Math.round((14 + 6 * near) * u)
+      : Math.round(Math.max((38 + 64 * near) * u, remFrac * waxCapH));
+    const gap = Math.round((28 + 22 * near) * u);
+    const waxHolderW = Math.round(waxW * (1.46 + 0.44 * near));
+    const groupW = bw + gap + Math.max(waxW, waxHolderW);
+    bookDims = { bw, bh, remFrac, waxW, waxH, waxMaxH: Math.round(waxCapH), gap, waxHolderW, groupW };
+  }
 
-  const count = table.slots.length;
+  // Smoothly draw the candles and book into one composed still-life when few days are shown.
+  const padL = Math.max(14, Math.round(tableW * 0.015));
+  const padR = Math.max(18, Math.round(tableW * 0.02));
+  const fullBookZoneW = hasBook ? Math.max(bookDims.groupW + Math.round(24 * u), Math.min(375 * u, tableW * 0.255)) : 0;
+  const fullStillGap = hasBook ? Math.max(28, Math.round((34 + 34 * near) * u)) : 0;
+
+  let candleLeft = tableLeft + padL;
+  let candleRight = hasBook ? tableRight - fullBookZoneW - fullStillGap : tableRight - padR;
+  let bookGroupX = hasBook ? Math.round(tableRight - fullBookZoneW + (fullBookZoneW - bookDims.groupW) * 0.5) : tableRight;
+
+  // Natural candle widths scaled continuously with `near` (substantial pillar when near, clear taper at 30 days).
+  const targetMinW = (12 + 70 * nearPow) * u;
+  const targetMaxW = (30 + 82 * nearPow) * u;
+  const idealStep = count > 0
+    ? Math.max(targetMaxW * (1.65 + 0.45 * near), (candleRight - candleLeft) / Math.max(1, count))
+    : 0;
+  const compactStep = count > 0
+    ? Math.min((118 + 86 * near) * u, (candleRight - candleLeft) / Math.max(1, count))
+    : 0;
+  const step = count > 0 ? idealStep + (compactStep - idealStep) * near : 0;
+  const naturalCandlesW = count > 0
+    ? (count === 1 ? Math.round(targetMaxW * 2.2) : Math.round(step * count))
+    : 0;
+
+  if (hasBook && !laid && count > 0 && near > 0.01) {
+    const availW = tableW - padL - padR;
+    const desiredSceneW = Math.min(availW, naturalCandlesW + fullStillGap + bookDims.groupW);
+    const sceneLeftNear = Math.round(tableLeft + (tableW - desiredSceneW) * 0.5);
+    const candlesW = Math.max(Math.round(targetMaxW * 1.45), desiredSceneW - fullStillGap - bookDims.groupW);
+    const candleLeftNear = sceneLeftNear;
+    const candleRightNear = sceneLeftNear + candlesW;
+    const bookXNear = candleRightNear + fullStillGap;
+
+    // Blend smoothly between full-month layout (near=0) and centered still-life (near=1).
+    const blend = Math.pow(near, 0.85);
+    candleLeft = Math.round(candleLeft + (candleLeftNear - candleLeft) * blend);
+    candleRight = Math.round(candleRight + (candleRightNear - candleRight) * blend);
+    bookGroupX = Math.round(bookGroupX + (bookXNear - bookGroupX) * blend);
+    if (bookGroupX < candleRight + Math.round(24 * u)) {
+      bookGroupX = candleRight + Math.round(24 * u);
+    }
+    if (bookGroupX + bookDims.groupW > tableRight - padR) {
+      const shift = (bookGroupX + bookDims.groupW) - (tableRight - padR);
+      bookGroupX -= shift;
+      candleRight = Math.min(candleRight, bookGroupX - Math.round(24 * u));
+      candleLeft = Math.max(tableLeft + padL, candleLeft - shift);
+    }
+  } else if (!hasBook && !laid && count > 0 && near > 0.01) {
+    const blend = Math.pow(near, 0.85);
+    const spanNear = Math.min(tableW - padL - padR, Math.max(naturalCandlesW, tableW * 0.36));
+    const leftNear = Math.round(tableLeft + (tableW - spanNear) * 0.5);
+    candleLeft = Math.round(candleLeft + (leftNear - candleLeft) * blend);
+    candleRight = Math.round(candleRight + (leftNear + spanNear - candleRight) * blend);
+  }
+
+  const candleSpan = Math.max(96, candleRight - candleLeft);
   const candles = [];
   const empties = [];
 
-  if (table.mode === 'single' && count === 1) {
-    const slot = table.slots[0];
-    const x = Math.round(candleLeft + candleSpan * 0.48);
-    const w = Math.round(Math.max(44, Math.min(72 * u, 44 * u + slot.widthRatio * 26 * u)));
-    const h = Math.round(Math.max(140 * u, Math.min(maxCandleH * 0.86, maxCandleH * (0.5 + 0.36 * slot.heightRatio))));
-    const wickH = Math.max(11, Math.round(14 * u));
-    candles.push({ slot, x, y: tableY, w, h, topY: tableY - h, wickY: tableY - h - wickH });
-  } else {
-    const isWeek = table.mode === 'week';
-    const step = isWeek && count <= 5
-      ? Math.min(165 * u, candleSpan / Math.max(1, count))
-      : candleSpan / Math.max(1, count);
-    const groupStart = isWeek && count <= 5
-      ? candleLeft + (candleSpan - step * count) * 0.48
-      : candleLeft;
-    const minW = isWeek ? Math.max(24, Math.min(36 * u, step * 0.28)) : Math.max(9, Math.min(14 * u, step * 0.28));
-    const maxW = isWeek ? Math.max(40, Math.min(58 * u, step * 0.52)) : Math.max(19, Math.min(34 * u, step * 0.7));
+  if (count > 0) {
+    const slotStep = candleSpan / count;
+    const minW = clamp(targetMinW, 9, Math.max(12, slotStep * 0.42));
+    const maxW = clamp(targetMaxW, minW + 4, Math.max(minW + 6, slotStep * (count === 1 ? 0.6 : 0.64)));
     for (let i = 0; i < count; i++) {
       const slot = table.slots[i];
-      const x = Math.round(groupStart + (i + 0.5) * step);
+      const x = Math.round(candleLeft + (i + 0.5) * slotStep);
       if (!slot.day) {
-        empties.push({ slot, x, y: tableY, step });
+        empties.push({ slot, x, y: tableY, step: slotStep });
         continue;
       }
       const w = Math.round(minW + slot.widthRatio * (maxW - minW));
-      const h = Math.round(Math.max(28 * u, slot.heightRatio * maxCandleH * (isWeek ? 0.9 : 0.94)));
-      const wickH = Math.max(8, Math.round((isWeek ? 13 : 10) * u));
-      candles.push({ slot, x, y: tableY, w, h, topY: tableY - h, wickY: tableY - h - wickH });
+      // Keep natural candle aspect ratio when near (never a thin tower!) while honoring real reading duration.
+      const aspectCapH = w * (3.25 + 4.35 * (1 - near));
+      const maxHHere = Math.min(maxCandleH * (0.94 - 0.14 * near), aspectCapH);
+      const minHHere = Math.max(28 * u, Math.min(maxHHere * 0.34, (28 + 56 * nearPow) * u));
+      const h = Math.round(clamp(minHHere + slot.heightRatio * (maxHHere - minHHere), minHHere, maxHHere));
+      const wickH = Math.max(9, Math.round((11 + 8 * near) * u));
+      const holderW = Math.round(Math.min(slotStep * 0.94, w * (1.46 + 0.56 * near)));
+      const hasHandle = near > 0.2 && (slot.burning || count <= 3) && (count === 1 || slotStep >= holderW + 18 * u);
+      candles.push({
+        slot, x, y: candleBaseY, w, h, topY: candleBaseY - h, wickY: candleBaseY - h - wickH,
+        holder: { y: tableY, baseY: candleBaseY, h: holderH, w: holderW, hasHandle },
+      });
     }
   }
 
   let book = null;
-  if (hasBook) {
-    const laid = table.mode === 'laid';
-    const bw = laid
-      ? Math.round(Math.min(W * 0.22, 260 * u))
-      : Math.round(Math.min(bookZoneW * 0.62, 185 * u));
-    const bh = foreEdge?.pages
-      ? restingBookHeight(foreEdge.pages, laid ? u * 1.15 : u)
-      : Math.round(Math.max(24, Math.min(34 * u, bw * 0.19)));
-    const remFrac = remaining ? (remaining.finished ? 0.05 : Math.max(0.14, remaining.remainingFrac)) : 0.55;
-    const waxMaxH = Math.round(maxCandleH * (laid ? 0.72 : 0.9));
-    const waxH = remaining?.finished ? Math.round(14 * u) : Math.round(Math.max(laid ? 110 * u : 36 * u, remFrac * waxMaxH));
-    const waxW = laid
-      ? Math.round(Math.max(32, Math.min(48 * u, W * 0.03)))
-      : Math.round(Math.max(24, Math.min(44 * u, bookZoneW * 0.17)));
-    const gap = Math.round(Math.max(laid ? 34 : 26, (laid ? 44 : 32) * u));
-    const groupW = bw + gap + waxW;
-    const groupX = laid
-      ? Math.round((W - groupW) * 0.5)
-      : Math.round(bookZoneX + (bookZoneW - groupW) * 0.5);
+  if (hasBook && bookDims) {
+    const { bw, bh, remFrac, waxW, waxH, waxMaxH, gap, waxHolderW, groupW } = bookDims;
+    const gx = laid ? Math.round((W - groupW) * 0.5) : bookGroupX;
     const bookTopY = tableY - bh;
+    const waxBaseY = candleBaseY;
     book = {
-      x: groupX,
-      cx: Math.round(groupX + groupW * 0.5),
+      x: gx,
+      cx: Math.round(gx + groupW * 0.5),
       y: bookTopY,
       w: bw,
       h: bh,
       tableY,
-      waxX: Math.round(groupX + bw + gap + waxW * 0.5),
+      waxX: Math.round(gx + bw + gap + Math.max(waxW, waxHolderW) * 0.5),
       waxW,
       waxH,
       waxMaxH,
-      waxBaseY: tableY,
-      waxTopY: tableY - waxH,
+      waxBaseY,
+      waxTopY: waxBaseY - waxH,
+      waxHolder: { y: tableY, baseY: waxBaseY, h: holderH, w: waxHolderW, hasHandle: false },
       remainingFrac: remFrac,
       finished: Boolean(remaining?.finished),
     };
   }
 
-  return { W, H, u, tableLeft, tableRight, tableY, tableThickness, candleLeft, candleRight, maxCandleH, candles, empties, book };
+  return {
+    W, H, u, near, flameW,
+    tableLeft, tableRight, tableY, tableThickness,
+    candleLeft, candleRight, maxCandleH, candles, empties, book,
+  };
 }
 
 /** Deterministic crooked wick tip for an extinguished candle (or upright wick for today's burning candle). */
@@ -578,7 +647,7 @@ function acquireProofPool(GW, GH) {
 }
 
 function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDate, foreEdge }) {
-  const { W, H, u, tableLeft, tableRight, tableY, tableThickness, candles, empties, book } = layout;
+  const { W, H, u, near = 0, tableLeft, tableRight, tableY, tableThickness, candles, empties, book } = layout;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const dotPx = Math.max(2, Math.round(2 * u * dpr));
   const dot = dotPx / dpr;
@@ -604,17 +673,61 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
     if (core > coreBuf[i]) coreBuf[i] = core;
   };
 
+  /** Stamps a Bayer-halftone chamberstick saucer / candle holder resting on tableY. */
+  const stampProofHolder = (cx, holder, proxLight, focusOn) => {
+    if (!holder) return;
+    const hcx = cx / dot;
+    const hw = Math.max(4, (holder.w * 0.5) / dot);
+    const hh = Math.max(2, holder.h / dot);
+    const gyBot = Math.floor(holder.y / dot);
+    const gyTop = Math.floor((holder.y - holder.h) / dot);
+    const holderCol = pal.isDark ? mixRgb(pal.ink, pal.you, 0.28) : mixRgb(pal.you, pal.ink, 0.35);
+    const rimCol = pal.isDark ? [232, 224, 208] : pal.ink;
+    for (let gy = gyTop - 1; gy <= gyBot; gy++) {
+      const vf = clamp((gy - gyTop) / Math.max(1, hh), 0, 1);
+      // Curved bowl profile: wide flared lip at top, gently tapered foot on table
+      const half = hw * (1 - vf * vf * 0.28);
+      const xL = Math.round(hcx - half), xR = Math.round(hcx + half);
+      for (let gx = xL; gx <= xR; gx++) {
+        const uf = (gx - hcx) / Math.max(1, half);
+        const isRim = gy <= gyTop || Math.abs(uf) > 0.86;
+        const isFoot = gy >= gyBot - 1;
+        const sheen = Math.max(0, Math.cos((uf + 0.32) * Math.PI * 0.85));
+        const bVal = isFoot ? 0.86 : (0.52 + (1 - sheen) * 0.38);
+        const rVal = focusOn ? 0.72 : proxLight * (isRim ? 0.72 : 0.34 * sheen);
+        const wVal = isRim ? (0.48 + 0.42 * sheen) : (0.14 + 0.28 * sheen);
+        setPx(gx, gy, bVal, rVal, wVal, isRim ? rimCol : holderCol);
+      }
+    }
+    // Classic curved finger-ring handle on the left of near/featured chamberstick holders
+    if (holder.hasHandle && hw >= 8) {
+      const rx = Math.max(3.2, Math.min(7.5, hh * 1.15));
+      const ry = Math.max(2.6, Math.min(5.5, hh * 0.82));
+      const ringCx = hcx - hw - rx * 0.62;
+      const ringCy = gyBot - hh * 0.52;
+      const steps = 28;
+      for (let s = 0; s <= steps; s++) {
+        const a = (s / steps) * TAU;
+        const px = Math.round(ringCx + Math.cos(a) * rx);
+        const py = Math.round(ringCy + Math.sin(a) * ry);
+        const topRim = Math.sin(a) < 0 ? 0.72 : 0.28;
+        setPx(px, py, 0.78, proxLight * 0.55, topRim, rimCol);
+        setPx(px, py + 1, 0.62, proxLight * 0.25, 0.2, holderCol);
+      }
+    }
+  };
+
   const burning = candles.find(c => c.slot.burning) || null;
   const flameGx = burning ? burning.x / dot : -9999;
   const flameGy = burning ? (burning.wickY - 8 * u) / dot : -9999;
-  const lightReach = Math.max(130, Math.round(W * 0.28 / dot));
+  const lightReach = Math.max(150, Math.round(W * (0.28 + 0.14 * near) / dot));
 
   if (burning) {
     const fx = burning.x, fy = burning.wickY - 12 * u;
-    const bgR = safeGlowRadius(fx, fy, W, Math.min(W * 0.32, H * 0.48), u);
+    const bgR = safeGlowRadius(fx, fy, W, Math.min(W * (0.34 + 0.12 * near), H * (0.5 + 0.12 * near)), u);
     const g = ctx.createRadialGradient(fx, fy, 4 * u, fx, fy, bgR);
-    g.addColorStop(0, rgbStr(pal.flame, pal.isDark ? 0.14 : 0.07));
-    g.addColorStop(0.45, rgbStr(pal.flame, pal.isDark ? 0.045 : 0.02));
+    g.addColorStop(0, rgbStr(pal.flame, pal.isDark ? 0.17 : 0.085));
+    g.addColorStop(0.45, rgbStr(pal.flame, pal.isDark ? 0.055 : 0.025));
     g.addColorStop(0.92, rgbStr(pal.flame, 0));
     g.addColorStop(1, rgbStr(pal.flame, 0));
     ctx.fillStyle = g;
@@ -644,32 +757,19 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
     for (let dx = -1; dx <= 1; dx++) setPx(gx + dx, ty0 - 1, e.slot.isFuture ? 0.15 : 0.34, 0, 0);
   }
 
-  // Streak connection in Proof:
-  // - Week view: the graceful loose upward arc from wick to wick!
-  // - Month view: lit vermilion embers on consecutive streak wicks, with NO thread at all!
-  const isMonth = table.mode === 'month';
+  // Streak connection in Proof: the same meaning as every other theme —
+  // a quiet vermilion thread joins consecutive days in a row (week and full month alike); only today burns.
   for (const run of table.runs) {
-    const { pts, links, tipAt } = collectStreakLinks(run, candles, tableLeft, layout.candleRight, u);
+    const { pts, links } = collectStreakLinks(run, candles, tableLeft, layout.candleRight, u);
     if (!pts.length) continue;
-    for (const c of pts) {
-      if (c.slot.burning) continue;
-      const tp = tipAt(c);
-      const ex = Math.round(tp.x / dot), ey = Math.round(tp.y / dot);
-      const rad = run.active ? 3 : 2;
-      for (let dy = -rad; dy <= rad; dy++) for (let dx = -rad; dx <= rad; dx++) {
-        const d = Math.hypot(dx, dy);
-        if (d <= rad + 0.4) setPx(ex + dx, ey + dy, 0, (run.active ? 0.96 : 0.72) * (1 - d / (rad + 1)));
-      }
-    }
-    if (isMonth) continue;
     for (const [ax, ay, bx, by] of links) {
       const x0 = ax / dot, y0 = ay / dot, x1 = bx / dot, y1 = by / dot;
       const dist = Math.hypot(x1 - x0, y1 - y0);
-      const lift = clamp(dist * 0.18, 7, 22);
+      const lift = clamp(dist * 0.18, 6, 22);
       const bias = Math.abs(y0 - y1) > 16 ? (y0 < y1 ? 0.35 : 0.65) : 0.5;
       const mx = x0 + (x1 - x0) * bias;
       const my = Math.min(y0, y1) - lift;
-      const steps = Math.max(20, Math.ceil(dist * 2.2));
+      const steps = Math.max(16, Math.ceil(dist * 2.2));
       for (let s = 0; s <= steps; s++) {
         const t = s / steps, q = 1 - t;
         const gx = Math.round(q * q * x0 + 2 * q * t * mx + t * t * x1);
@@ -700,15 +800,27 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
     const gloom = pal.isDark && burning && !active && !c.slot.burning
       ? (0.58 + 0.42 * Math.max(0, 1 - distFromFlame / (lightReach * 2.2))) : 1;
 
-    const tiltSlope = burntDown ? (r() - 0.5) * Math.min(3.5, gw * 0.25) : 0;
-    const craterDepth = burntDown ? clamp(gw * 0.22, 1.5, 4) : 1.2;
-    const dripX = Math.round(gx0 + gw * (0.25 + r() * 0.5));
-    const dripLen = burntDown ? Math.min(Math.round(gh * 0.34), Math.round(4 + r() * 9)) : Math.round(3 + r() * 5);
+    const tiltSlope = burntDown ? (r() - 0.5) * Math.min(4.2, gw * 0.25) : (r() - 0.5) * Math.min(1.6, gw * 0.08);
+    const craterDepth = clamp(gw * (burntDown ? 0.28 : 0.22), 2.2, 7.8);
+    const topPinchDots = clamp(gw * (0.06 + 0.04 * near), 0.7, 3.6);
+    // 1-3 sculpted wax teardrops running down from the melted crater lip (bulbous tips, unmistakable candle!)
+    const dripList = [];
+    const dripN = gw >= 14 ? 3 : (gw >= 8 ? 2 : 1);
+    for (let di = 0; di < dripN; di++) {
+      const frac = 0.18 + (di + 0.25 + r() * 0.5) * (0.64 / dripN);
+      const dx = Math.round(gx0 + gw * frac);
+      const dr = Math.max(0.95, Math.min(2.8, gw * (0.075 + r() * 0.035)));
+      const dLen = Math.min(Math.round(gh * (0.3 + 0.14 * near)), Math.round((4.5 + r() * (9 + 13 * near))));
+      if (dLen >= 3) dripList.push({ x: dx, r: dr, len: dLen });
+    }
+
+    // Physical chamberstick saucer / holder resting on the table beneath the wax
+    stampProofHolder(c.x, c.holder, c.slot.burning ? 1 : proxLight, active);
 
     const poolExtra = burntDown ? clamp(Math.round(gw * 0.28), 1, 4) : 1;
     for (let px = gx0 - poolExtra; px <= gx1 + poolExtra; px++) {
       const f = Math.abs(px - (gx0 + gx1) / 2) / (gw / 2 + poolExtra);
-      if (f <= 1) setPx(px, gyBot - 1, (1 - f) * 0.3, proxLight * (1 - f) * 0.45, (1 - f) * 0.8 * gloom, mainWax);
+      if (f <= 1) setPx(px, gyBot - 1, (1 - f) * 0.3, (c.slot.burning ? 0.55 : proxLight * 0.45) * (1 - f), (1 - f) * 0.85 * gloom, mainWax);
     }
 
     const hasMultiSeg = c.slot.segments.length > 1;
@@ -733,11 +845,12 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
     const isDark = pal.isDark;
     const activeBoost = active ? 0.18 : 0;
     const activeMul = active ? 1.0 : 0.88;
-    const topGlowDenom = Math.max(12, gh * 0.35);
+    const topGlowDenom = Math.max(14, gh * 0.42);
     const gyLo = Math.max(0, gyTop), gyHi = Math.min(GH - 1, gyBot);
     for (let gy = gyLo; gy <= gyHi; gy++) {
       const vFrac = 1 - (gy - gyTop) / gh;
       const footWiden = vFrac < 0.08 ? Math.round((1 - vFrac / 0.08) * maxWiden) : 0;
+      const shoulderIn = vFrac > 0.76 ? Math.round(((vFrac - 0.76) / 0.24) ** 1.35 * topPinchDots) : 0;
       let cutRight = 0;
       for (const nt of notches) {
         const ny = gyBot - nt.at * gh;
@@ -751,8 +864,8 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
       const verticalShade = 0.84 + 0.16 * vFrac;
       const topGlow = c.slot.burning ? Math.max(0, 1 - (gy - gyTop) / topGlowDenom) : 0;
       const rakingScale = proxLight * (0.45 + 0.55 * vFrac) * 0.85;
-      const rowStart = Math.max(0, gx0 - footWiden);
-      const rowEnd = Math.min(GW - 1, gx1 + footWiden - Math.round(cutRight));
+      const rowStart = Math.max(0, gx0 - footWiden + shoulderIn);
+      const rowEnd = Math.min(GW - 1, gx1 + footWiden - shoulderIn - Math.round(cutRight));
       if (rowStart <= rowEnd) {
         if (gy < dirtyY0) dirtyY0 = gy;
         if (gy > dirtyY1) dirtyY1 = gy;
@@ -764,17 +877,17 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
           const localTop = colTop[k];
           if (gy < localTop) continue;
           const lit = colLit[k];
+          const rimBright = (gy - localTop) < 2.2 ? (c.slot.burning ? 0.34 : 0.18) : 0;
           const rakingWarm = rakingScale * colFace[k];
           const idx = rowOff + gx;
           let bv, rv, wv;
           if (isDark) {
-            const isDrip = gx === dripX && gy <= localTop + dripLen;
             bv = (1 - lit) * 0.62 * gloom + activeBoost;
-            rv = Math.max(topGlow * 0.72 * lit, rakingWarm);
-            wv = (lit * verticalShade * activeMul + (isDrip ? 0.25 : 0)) * gloom;
+            rv = Math.max(topGlow * 0.78 * (0.35 + 0.65 * lit), rakingWarm);
+            wv = (lit * verticalShade * activeMul + rimBright) * gloom;
           } else {
             bv = colU[k] > 0.78 ? 0.52 : 0.08;
-            rv = Math.max(topGlow * 0.72, rakingWarm * 0.8);
+            rv = Math.max(topGlow * 0.74, rakingWarm * 0.8);
             wv = (0.35 + (1 - lit * 0.7) * 0.62) * activeMul;
           }
           if (bv > blueBuf[idx]) blueBuf[idx] = bv;
@@ -788,19 +901,38 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
       if (cutRight > 1.2) setPx(gx1 - Math.round(cutRight) + 1, gy, 0, 0.92);
     }
 
+    // Stamp sculpted bulbous wax teardrops running down from the melted crater lip
+    const dripHi = pal.isDark ? mixRgb(mainWax, [255, 246, 224], 0.45) : mixRgb(mainWax, [255, 252, 244], 0.38);
+    for (const dr of dripList) {
+      const topAt = gyTop + Math.sin(clamp((dr.x - gx0) / gw, 0, 1) * Math.PI) * craterDepth;
+      const yEnd = Math.min(gyBot - 2, Math.round(topAt + dr.len));
+      for (let py = Math.round(topAt); py <= yEnd; py++) {
+        const tf = (py - topAt) / Math.max(1, yEnd - topAt);
+        const rad = dr.r * (tf > 0.72 ? 1.18 - (tf - 0.72) * 1.4 : 0.78 + 0.22 * tf);
+        for (let dx = -Math.ceil(rad); dx <= Math.ceil(rad); dx++) {
+          if (Math.abs(dx) > rad) continue;
+          const isBulbEdge = dx >= Math.floor(rad);
+          setPx(dr.x + dx, py, isBulbEdge ? 0.62 * gloom : 0.08, c.slot.burning ? Math.max(0, 0.52 - tf * 0.42) : proxLight * 0.3, (isBulbEdge ? 0.45 : 0.96) * gloom, dripHi);
+        }
+      }
+    }
+
     const tip = wickTipOf(c, seed);
-    const wx0 = c.x / dot, wy0 = (c.topY + 2) / dot, wx1 = tip.x / dot, wy1 = tip.y / dot;
-    const wSteps = Math.max(4, Math.ceil(Math.hypot(wx1 - wx0, wy1 - wy0) * 2));
+    const wx0 = c.x / dot, wy0 = (c.topY + craterDepth * dot * 0.55) / dot, wx1 = tip.x / dot, wy1 = tip.y / dot;
+    const wSteps = Math.max(5, Math.ceil(Math.hypot(wx1 - wx0, wy1 - wy0) * 2.2));
+    const thickWick = near > 0.45;
     for (let s = 0; s <= wSteps; s++) {
       const t = s / wSteps;
-      setPx(Math.round(wx0 + (wx1 - wx0) * t * t), Math.round(wy0 + (wy1 - wy0) * t),
-        pal.isDark ? 0.25 : 0.9, c.slot.burning || c.slot.ember ? 0.9 : 0, 0.95, pal.ink);
+      const wgx = Math.round(wx0 + (wx1 - wx0) * t * t);
+      const wgy = Math.round(wy0 + (wy1 - wy0) * t);
+      setPx(wgx, wgy, pal.isDark ? 0.32 : 0.92, (c.slot.burning || c.slot.ember) && t > 0.6 ? 0.92 : 0, 0.96, pal.ink);
+      if (thickWick) setPx(wgx + 1, wgy, pal.isDark ? 0.45 : 0.72, 0, 0.65, pal.ink);
     }
-    if (tip.crooked) setPx(Math.round(wx1), Math.round(wy1), 0.9, 0, 0.95, pal.ink);
+    if (tip.crooked) setPx(Math.round(wx1), Math.round(wy1), 0.92, 0, 0.95, pal.ink);
 
     if (c.slot.burning) {
-      const fx = Math.round(c.x / dot), fy = Math.round(c.wickY / dot) - Math.max(6, Math.round(9 * u / dot));
-      const fR = Math.max(14, Math.round((table.mode === 'single' ? 54 : 32) * u / dot));
+      const fx = Math.round(c.x / dot), fy = Math.round(c.wickY / dot) - Math.max(6, Math.round((9 + 6 * near) * u / dot));
+      const fR = Math.max(16, Math.round((32 + 26 * near) * u / dot));
       const fR2 = fR * fR;
       const wickRow = Math.round(c.wickY / dot) - 1;
       const fyDenom = Math.max(7, fR * 0.5);
@@ -848,8 +980,10 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
     }
   }
 
-  // Unburnt wax column in Bayer halftone (resting book painted below with true thickness & read stripes)
+  // Unburnt wax column + quiet saucer in Bayer halftone
   if (book) {
+    const bookProx = burning ? clamp(1 - Math.abs(book.waxX - burning.x) / Math.max(240 * u, W * 0.55), 0, 1) : 0;
+    stampProofHolder(book.waxX, book.waxHolder, bookProx * 0.55, false);
     const bookWax = waxInkForBook(table.currentBook.id, bookColorFn, pal, 'proof');
     const ux0 = Math.floor((book.waxX - book.waxW / 2) / dot);
     const ux1 = Math.ceil((book.waxX + book.waxW / 2) / dot);
@@ -922,7 +1056,11 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
   ctx.restore();
 
   if (book) {
-    paintRestingBook(ctx, foreEdge, book, { themeId: 'proof', pal, bookColorStr: bookColorFn(table.currentBook.id), u });
+    const bookDist = burning ? Math.hypot((book.x + book.w * 0.25) - burning.x, (book.y - burning.wickY) * 0.5) : Infinity;
+    const flameLight = burning
+      ? { x: burning.x, y: burning.wickY, strength: clamp(1 - bookDist / Math.max(360 * u, W * 0.52), 0.14 * near, 1), color: pal.warmLight }
+      : null;
+    paintRestingBook(ctx, foreEdge, book, { themeId: 'proof', pal, bookColorStr: bookColorFn(table.currentBook.id), u, flameLight, near });
   }
 
   const focusCandle = candles.find(c => c.slot.date === (hoverDate || selectedDate));
@@ -943,43 +1081,97 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
 // 2. ZWISCHENRAUM — ONLY light and its afterglow (gelatin-silver darkroom photogram & chinagraph red)
 // =================================================================================================
 function drawZwischenraum(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDate, foreEdge }) {
-  const { W, H, u, tableLeft, tableRight, tableY, candles, empties, book } = layout;
+  const { W, H, u, near = 0, tableLeft, tableRight, tableY, candles, empties, book } = layout;
   const burning = candles.find(c => c.slot.burning) || null;
   const night = pal.night;
   const silver = night ? [216, 212, 202] : [242, 236, 222];
-  const warmSilver = night ? [232, 186, 152] : [248, 226, 198];
+  const warmSilver = night ? [238, 192, 154] : [250, 228, 198];
   const red = pal.flame; // chinagraph red / darkroom safelight
-  const lightReach = Math.max(300 * u, W * 0.42);
+  const lightReach = Math.max((320 + 180 * near) * u, W * (0.42 + 0.14 * near));
+
+  // Rim-lit gelatin-silver photogram chamberstick saucer resting on the horizon line.
+  function drawZwischenHolder(cx, holder, glow, isFocus) {
+    if (!holder) return;
+    const hw = holder.w * 0.5;
+    const hh = Math.max(3, holder.h);
+    const yRim = holder.baseY;
+    const yBot = holder.y;
+    const rimCol = mixRgb(silver, warmSilver, clamp(glow * 0.85, 0, 1));
+    ctx.save();
+    // Dark dish silhouette resting on the silver horizon line
+    ctx.fillStyle = 'rgba(10,10,9,0.92)';
+    ctx.beginPath();
+    ctx.moveTo(cx - hw, yRim);
+    ctx.quadraticCurveTo(cx - hw * 0.78, yBot + 0.5, cx - hw * 0.42, yBot);
+    ctx.lineTo(cx + hw * 0.42, yBot);
+    ctx.quadraticCurveTo(cx + hw * 0.78, yBot + 0.5, cx + hw, yRim);
+    ctx.closePath();
+    ctx.fill();
+    // Concave silver-gelatin photogram rim gleam
+    const dishGrad = ctx.createLinearGradient(cx - hw, 0, cx + hw, 0);
+    dishGrad.addColorStop(0, rgbStr(silver, 0.22 + 0.24 * glow));
+    dishGrad.addColorStop(0.28, rgbStr(rimCol, 0.55 + 0.36 * glow));
+    dishGrad.addColorStop(0.5, rgbStr([255, 250, 240], 0.35 + 0.5 * glow));
+    dishGrad.addColorStop(0.72, rgbStr(rimCol, 0.48 + 0.34 * glow));
+    dishGrad.addColorStop(1, rgbStr(silver, 0.18 + 0.2 * glow));
+    ctx.strokeStyle = isFocus ? rgbStr(red, 0.92) : dishGrad;
+    ctx.lineWidth = Math.max(1.0, (1.1 + 0.55 * near) * u);
+    ctx.beginPath();
+    ctx.moveTo(cx - hw, yRim);
+    ctx.quadraticCurveTo(cx, yRim + hh * 0.52, cx + hw, yRim);
+    ctx.stroke();
+    // Foot highlight arc where the saucer meets the darkroom table
+    ctx.strokeStyle = rgbStr(rimCol, 0.22 + 0.34 * glow);
+    ctx.lineWidth = Math.max(0.8, 0.95 * u);
+    ctx.beginPath();
+    ctx.moveTo(cx - hw * 0.62, yBot - 0.5);
+    ctx.lineTo(cx + hw * 0.62, yBot - 0.5);
+    ctx.stroke();
+    // Slender rim-lit finger-ring handle when near
+    if (holder.hasHandle && hh >= 5) {
+      const rx = Math.max(4.5 * u, hh * 0.85);
+      const ry = Math.max(3.5 * u, hh * 0.66);
+      const hcx = cx + hw + rx * 0.68;
+      const hcy = yRim + hh * 0.18;
+      ctx.strokeStyle = rgbStr(rimCol, 0.42 + 0.44 * glow);
+      ctx.lineWidth = Math.max(1.2, 1.55 * u);
+      ctx.beginPath();
+      ctx.ellipse(hcx, hcy, rx, ry, -0.14, -Math.PI * 0.85, Math.PI * 0.78);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 
   ctx.save();
 
   // 0. Darkroom atmospheric exposure field — fades cleanly to 0 before heading & sides!
   if (burning) {
     const fx = burning.x, fy = burning.wickY - 12 * u;
-    const rad = safeGlowRadius(fx, fy, W, Math.max(240 * u, W * 0.34), u);
+    const rad = safeGlowRadius(fx, fy, W, Math.max((250 + 130 * near) * u, W * (0.34 + 0.1 * near)), u);
     const halo = ctx.createRadialGradient(fx, fy, 4 * u, fx, fy, rad);
     if (night) {
-      halo.addColorStop(0, rgbStr(red, 0.38));
-      halo.addColorStop(0.28, rgbStr(red, 0.16));
-      halo.addColorStop(0.62, rgbStr(warmSilver, 0.04));
+      halo.addColorStop(0, rgbStr(red, 0.4));
+      halo.addColorStop(0.28, rgbStr(red, 0.18));
+      halo.addColorStop(0.62, rgbStr(warmSilver, 0.055));
       halo.addColorStop(0.94, 'rgba(0,0,0,0)');
       halo.addColorStop(1, 'rgba(0,0,0,0)');
     } else {
-      halo.addColorStop(0, rgbStr(warmSilver, 0.34));
-      halo.addColorStop(0.22, rgbStr(red, 0.14));
-      halo.addColorStop(0.58, rgbStr(silver, 0.055));
+      halo.addColorStop(0, rgbStr(warmSilver, 0.38));
+      halo.addColorStop(0.22, rgbStr(red, 0.16));
+      halo.addColorStop(0.58, rgbStr(silver, 0.07));
       halo.addColorStop(0.94, 'rgba(0,0,0,0)');
       halo.addColorStop(1, 'rgba(0,0,0,0)');
     }
     ctx.fillStyle = halo;
-    ctx.fillRect(0, 0, W, tableY + 26 * u);
+    ctx.fillRect(0, 0, W, tableY + 28 * u);
 
     // Subtle concentric photographic halation rings around today's burning flame
-    for (const [rr, alpha] of [[24, 0.22], [44, 0.14], [74, 0.075], [116, 0.035]]) {
+    const ringScale = 1 + 0.28 * near;
+    for (const [rr, alpha] of [[24, 0.24], [44, 0.15], [74, 0.08], [116, 0.04]]) {
       ctx.strokeStyle = rgbStr(night ? red : warmSilver, alpha);
       ctx.lineWidth = Math.max(0.8, 1.1 * u);
       ctx.beginPath();
-      ctx.arc(fx, fy, rr * u, 0, TAU);
+      ctx.arc(fx, fy, rr * ringScale * u, 0, TAU);
       ctx.stroke();
     }
   }
@@ -1003,15 +1195,17 @@ function drawZwischenraum(ctx, layout, table, pal, bookColorFn, { hoverDate, sel
     }
   }
 
-  // 2. Candles as pure pillars of silver-gelatin light + lingering afterglow plumes (NO solid outlines!)
+  // 2. Candles as sculpted gelatin-silver darkroom photograms (melted craters, wax teardrops, rim-lit saucers!)
   for (const c of candles) {
     const seed = seedOf(c.slot.date + ':' + (c.slot.mainBook || ''));
     const r = dice(seed);
+    const outline = buildCandleOutline(c, seed, { crisp: false, organicScale: 0.94 });
+    const colPath = pathFromPoints(outline.points);
     const isFocus = c.slot.date === hoverDate || c.slot.date === selectedDate;
     const distF = burning ? Math.hypot(c.x - burning.x, (c.topY - burning.wickY) * 0.4) : 0;
     const prox = burning ? Math.max(0, 1 - distF / lightReach) ** 1.35 : 0;
     const lightSide = burning && !c.slot.burning ? Math.sign(burning.x - c.x) : 0;
-    const fade = c.slot.burning ? 1 : (isFocus ? 0.96 : (0.42 + 0.56 * Math.max(0, 1 - distF / (lightReach * 1.9))));
+    const fade = c.slot.burning ? 1 : (isFocus ? 0.96 : (0.48 + 0.5 * Math.max(0, 1 - distF / (lightReach * 1.9))));
     const tint = mixRgb(silver, parseRgb(bookColorFn(c.slot.mainBook), silver), 0.16);
     const x0 = c.x - c.w / 2, x1 = c.x + c.w / 2;
 
@@ -1034,57 +1228,79 @@ function drawZwischenraum(ctx, layout, table, pal, bookColorFn, { hoverDate, sel
       }
     }
 
-    // Soft outer luminous aura hugging the light pillar
-    const aura = ctx.createRadialGradient(c.x, c.topY + c.h * 0.32, 2, c.x, c.topY + c.h * 0.42, Math.max(c.w * 1.35, c.h * 0.48));
-    aura.addColorStop(0, rgbStr(c.slot.burning ? warmSilver : tint, (c.slot.burning ? 0.24 : 0.11 * fade)));
+    // Soft outer luminous aura hugging the wax body
+    const aura = ctx.createRadialGradient(c.x, c.topY + c.h * 0.28, 2, c.x, c.topY + c.h * 0.4, Math.max(c.w * 1.45, c.h * 0.5));
+    aura.addColorStop(0, rgbStr(c.slot.burning ? warmSilver : tint, (c.slot.burning ? 0.26 : 0.12 * fade)));
     aura.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = aura;
     ctx.fillRect(x0 - c.w, c.topY - c.w * 0.6, c.w * 3, c.h + c.w * 0.6);
 
-    // Pure raking-light pillar body: luminous rim facing today's flame, dissolving into black hessian on the far side!
+    // Physical rim-lit saucer dish beneath the wax (keep silver-gold gleam unless actively hovered)
+    drawZwischenHolder(c.x, c.holder, c.slot.burning ? 1 : prox, c.slot.date === hoverDate);
+
+    // Pure raking-light sculpted wax body: luminous cylindrical rim + translucent crown glow
     const hg = ctx.createLinearGradient(x0, 0, x1, 0);
     if (c.slot.burning) {
-      hg.addColorStop(0, rgbStr(tint, 0.22));
-      hg.addColorStop(0.24, rgbStr(warmSilver, 0.72));
-      hg.addColorStop(0.5, rgbStr([255, 250, 240], 0.94));
-      hg.addColorStop(0.76, rgbStr(warmSilver, 0.72));
-      hg.addColorStop(1, rgbStr(tint, 0.22));
+      hg.addColorStop(0, rgbStr(tint, 0.24));
+      hg.addColorStop(0.22, rgbStr(warmSilver, 0.74));
+      hg.addColorStop(0.48, rgbStr([255, 250, 240], 0.94));
+      hg.addColorStop(0.76, rgbStr(warmSilver, 0.68));
+      hg.addColorStop(1, rgbStr(tint, 0.2));
     } else if (lightSide > 0) {
-      hg.addColorStop(0, rgbStr(tint, 0.04 * fade));
-      hg.addColorStop(0.45, rgbStr(tint, 0.28 * fade));
-      hg.addColorStop(0.82, rgbStr(mixRgb(tint, warmSilver, prox * 0.55), 0.76 * fade));
+      hg.addColorStop(0, rgbStr(tint, 0.08 * fade));
+      hg.addColorStop(0.45, rgbStr(tint, 0.32 * fade));
+      hg.addColorStop(0.82, rgbStr(mixRgb(tint, warmSilver, prox * 0.55), 0.78 * fade));
       hg.addColorStop(0.95, rgbStr(mixRgb([255, 250, 242], red, prox * 0.24), 0.94 * fade));
-      hg.addColorStop(1, rgbStr(tint, 0.18 * fade));
+      hg.addColorStop(1, rgbStr(tint, 0.22 * fade));
     } else {
-      hg.addColorStop(0, rgbStr(tint, 0.18 * fade));
+      hg.addColorStop(0, rgbStr(tint, 0.22 * fade));
       hg.addColorStop(0.08, rgbStr(mixRgb([255, 250, 242], red, prox * 0.24), 0.92 * fade));
-      hg.addColorStop(0.22, rgbStr(mixRgb(tint, warmSilver, prox * 0.55), 0.72 * fade));
-      hg.addColorStop(0.58, rgbStr(tint, 0.24 * fade));
-      hg.addColorStop(1, rgbStr(tint, 0.04 * fade));
+      hg.addColorStop(0.22, rgbStr(mixRgb(tint, warmSilver, prox * 0.55), 0.74 * fade));
+      hg.addColorStop(0.58, rgbStr(tint, 0.28 * fade));
+      hg.addColorStop(1, rgbStr(tint, 0.08 * fade));
     }
     ctx.save();
-    // Clip to soft rounded column with melted crater dip
-    const colPath = new Path2D();
-    const dip = Math.min(6 * u, c.w * 0.16);
-    colPath.moveTo(x0, c.y);
-    colPath.lineTo(x0, c.topY + 2);
-    colPath.quadraticCurveTo(c.x, c.topY + dip, x1, c.topY + 2);
-    colPath.lineTo(x1, c.y);
-    colPath.closePath();
     ctx.clip(colPath);
 
     ctx.fillStyle = hg;
-    ctx.fillRect(x0, c.topY, c.w, c.h);
+    ctx.fillRect(x0 - 4, c.topY - 4, c.w + 8, c.h + 8);
 
-    // Vertical luminous falloff: brightest at the crown where the flame burned, softly fading toward the table
+    // Translucent warm crown glow inside the top of the wax (unmistakably wax, never a bar!)
     const vg = ctx.createLinearGradient(0, c.topY, 0, c.y);
-    vg.addColorStop(0, rgbStr(c.slot.burning ? pal.flameCore : warmSilver, c.slot.burning ? 0.55 : 0.22 * fade));
-    vg.addColorStop(0.28, 'rgba(0,0,0,0)');
-    vg.addColorStop(1, 'rgba(0,0,0,0.46)');
+    vg.addColorStop(0, rgbStr(c.slot.burning ? pal.flameCore : warmSilver, c.slot.burning ? 0.64 : 0.26 * fade));
+    vg.addColorStop(0.18, rgbStr(c.slot.burning ? red : warmSilver, c.slot.burning ? 0.24 : 0.08 * fade));
+    vg.addColorStop(0.42, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(0,0,0,0.48)');
     ctx.fillStyle = vg;
-    ctx.fillRect(x0, c.topY, c.w, c.h);
+    ctx.fillRect(x0 - 4, c.topY - 4, c.w + 8, c.h + 8);
 
-    // Subtle gelatin-silver film grain inside the illuminated pillar
+    // Sculpted luminous wax teardrops clinging from the melted crater rim!
+    for (const d of outline.drips) {
+      // Soft dark groove behind the drip so it stands out in relief
+      ctx.fillStyle = 'rgba(8,8,7,0.44)';
+      ctx.beginPath();
+      ctx.moveTo(d.x - d.w * 0.45 + 1.2, d.y + 1);
+      ctx.lineTo(d.x - d.w * 0.34 + 1.2, d.y + d.h - d.w * 0.45 + 1);
+      ctx.arc(d.x + 1.2, d.y + d.h - d.w * 0.45 + 1, d.w * 0.52, Math.PI, 0, true);
+      ctx.lineTo(d.x + d.w * 0.45 + 1.2, d.y + 1);
+      ctx.closePath();
+      ctx.fill();
+      // Luminous translucent silver-wax teardrop catching raking light
+      const dg = ctx.createLinearGradient(d.x - d.w * 0.5, d.y, d.x + d.w * 0.5, d.y + d.h);
+      dg.addColorStop(0, rgbStr(c.slot.burning ? pal.flameCore : warmSilver, (c.slot.burning ? 0.9 : 0.62) * fade));
+      dg.addColorStop(0.7, rgbStr(silver, (c.slot.burning ? 0.8 : 0.56) * fade));
+      dg.addColorStop(1, rgbStr([255, 252, 244], (c.slot.burning ? 0.96 : 0.74) * fade));
+      ctx.fillStyle = dg;
+      ctx.beginPath();
+      ctx.moveTo(d.x - d.w * 0.48, d.y);
+      ctx.lineTo(d.x - d.w * 0.36, d.y + d.h - d.w * 0.5);
+      ctx.arc(d.x, d.y + d.h - d.w * 0.5, d.w * 0.52, Math.PI, 0, true);
+      ctx.lineTo(d.x + d.w * 0.48, d.y);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Subtle gelatin-silver film grain inside the illuminated wax
     ctx.fillStyle = rgbStr(silver, 0.12 * fade);
     const grainN = Math.min(90, Math.round(c.w * c.h / 45));
     for (let k = 0; k < grainN; k++) {
@@ -1096,16 +1312,21 @@ function drawZwischenraum(ctx, layout, table, pal, bookColorFn, { hoverDate, sel
       const ny = c.y - nt.at * c.h;
       if (ny <= c.topY + 6 || ny >= c.y - 6) continue;
       ctx.fillStyle = 'rgba(8,8,7,0.88)';
-      ctx.fillRect(x0, ny - 2 * u, c.w, 4 * u);
+      ctx.fillRect(x0 - 2, ny - 2 * u, c.w + 4, 4 * u);
     }
     ctx.restore();
 
-    // Glowing molten crown highlight + chinagraph notch ticks
-    ctx.strokeStyle = rgbStr(c.slot.burning ? pal.flameCore : warmSilver, (c.slot.burning ? 0.9 : 0.45 * fade));
-    ctx.lineWidth = Math.max(1, 1.3 * u);
+    // Glowing molten wax crater rim (elliptical recessed cup at the top!)
+    const dip = Math.min(9 * u, Math.max(3.5 * u, c.w * 0.2));
+    ctx.fillStyle = rgbStr(c.slot.burning ? pal.flameCore : warmSilver, c.slot.burning ? 0.38 : 0.14 * fade);
     ctx.beginPath();
-    ctx.moveTo(x0 + 2, c.topY + 2);
-    ctx.quadraticCurveTo(c.x, c.topY + dip, x1 - 2, c.topY + 2);
+    ctx.ellipse(c.x, c.topY + dip * 0.42, c.w * 0.42, dip * 0.44, 0, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = rgbStr(c.slot.burning ? pal.flameCore : warmSilver, (c.slot.burning ? 0.94 : 0.56 * fade));
+    ctx.lineWidth = Math.max(1.1, (1.25 + 0.4 * near) * u);
+    ctx.beginPath();
+    ctx.moveTo(x0 + c.w * 0.08, c.topY + 2);
+    ctx.quadraticCurveTo(c.x, c.topY + dip, x1 - c.w * 0.08, c.topY + 2);
     ctx.stroke();
 
     for (const nt of c.slot.notches) {
@@ -1119,23 +1340,29 @@ function drawZwischenraum(ctx, layout, table, pal, bookColorFn, { hoverDate, sel
       ctx.stroke();
     }
 
-    // Glowing ember or burning flame halo at wick
+    // Braided dark wick with glowing ember or burning flame halo
     const tip = wickTipOf(c, seed);
-    ctx.strokeStyle = rgbStr(silver, 0.45 * fade);
-    ctx.lineWidth = Math.max(0.9, 1.1 * u);
+    ctx.strokeStyle = rgbStr(c.slot.burning ? [24, 18, 16] : silver, c.slot.burning ? 0.9 : 0.58 * fade);
+    ctx.lineWidth = Math.max(1.1, (1.2 + 0.7 * near) * u);
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(c.x, c.topY + dip * 0.7);
+    ctx.moveTo(c.x, c.topY + dip * 0.55);
     ctx.quadraticCurveTo(tip.mx, tip.my, tip.x, tip.y);
     ctx.stroke();
+    if (tip.crooked) {
+      ctx.fillStyle = rgbStr(c.slot.ember ? red : silver, 0.85 * fade);
+      ctx.beginPath(); ctx.arc(tip.x, tip.y, Math.max(1.2, (1.2 + 0.6 * near) * u), 0, TAU); ctx.fill();
+    }
 
     if (c.slot.burning) {
-      const fg = ctx.createRadialGradient(c.x, c.wickY - 12 * u, 1, c.x, c.wickY - 12 * u, 42 * u);
-      fg.addColorStop(0, rgbStr(pal.flameCore, 0.95));
-      fg.addColorStop(0.28, rgbStr(red, 0.65));
-      fg.addColorStop(0.65, rgbStr(red, 0.16));
+      const fgR = (42 + 22 * near) * u;
+      const fg = ctx.createRadialGradient(c.x, c.wickY - 12 * u, 1, c.x, c.wickY - 12 * u, fgR);
+      fg.addColorStop(0, rgbStr(pal.flameCore, 0.96));
+      fg.addColorStop(0.28, rgbStr(red, 0.68));
+      fg.addColorStop(0.65, rgbStr(red, 0.18));
       fg.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = fg;
-      ctx.beginPath(); ctx.arc(c.x, c.wickY - 12 * u, 42 * u, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(c.x, c.wickY - 12 * u, fgR, 0, TAU); ctx.fill();
     } else if (c.slot.ember) {
       const eg = ctx.createRadialGradient(tip.x, tip.y, 0.5, tip.x, tip.y, 10 * u);
       eg.addColorStop(0, rgbStr(pal.flameCore, 0.95));
@@ -1146,9 +1373,9 @@ function drawZwischenraum(ctx, layout, table, pal, bookColorFn, { hoverDate, sel
     }
 
     // Soft inverted mirror-afterglow reflection directly beneath the razor-thin horizon line!
-    const refH = Math.min(18 * u, c.h * 0.16);
+    const refH = Math.min((18 + 10 * near) * u, c.h * 0.18);
     const rg = ctx.createLinearGradient(0, tableY + 1, 0, tableY + refH);
-    rg.addColorStop(0, rgbStr(c.slot.burning ? red : tint, (c.slot.burning ? 0.42 : 0.2 * fade)));
+    rg.addColorStop(0, rgbStr(c.slot.burning ? red : tint, (c.slot.burning ? 0.46 : 0.22 * fade)));
     rg.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = rg;
     ctx.fillRect(x0 + 2, tableY + 1, c.w - 4, refH);
@@ -1163,20 +1390,27 @@ function drawZwischenraum(ctx, layout, table, pal, bookColorFn, { hoverDate, sel
     }
   }
 
-  // 3. Razor-thin silver horizon line catching the pool of light (clean ground below for ticks!)
+  // 3. Razor-thin silver horizon line + darkroom tabletop plane catching the pool of light
+  const tablePlaneH = Math.round((12 + 12 * near) * u);
+  const planeGrad = ctx.createLinearGradient(0, tableY, 0, tableY + tablePlaneH);
+  planeGrad.addColorStop(0, rgbStr(warmSilver, burning ? (0.06 + 0.05 * near) : 0.04));
+  planeGrad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = planeGrad;
+  ctx.fillRect(tableLeft, tableY, tableRight - tableLeft, tablePlaneH);
+
   const horizon = ctx.createLinearGradient(tableLeft, 0, tableRight, 0);
   horizon.addColorStop(0, rgbStr(silver, 0.08));
   if (burning) {
     const fFrac = clamp((burning.x - tableLeft) / Math.max(1, tableRight - tableLeft), 0.05, 0.95);
-    horizon.addColorStop(Math.max(0.02, fFrac - 0.25), rgbStr(silver, 0.24));
-    horizon.addColorStop(fFrac, rgbStr(warmSilver, 0.85));
-    horizon.addColorStop(Math.min(0.98, fFrac + 0.25), rgbStr(silver, 0.24));
+    horizon.addColorStop(Math.max(0.02, fFrac - 0.28), rgbStr(silver, 0.26));
+    horizon.addColorStop(fFrac, rgbStr(warmSilver, 0.9));
+    horizon.addColorStop(Math.min(0.98, fFrac + 0.28), rgbStr(silver, 0.28));
   } else {
-    horizon.addColorStop(0.5, rgbStr(silver, 0.4));
+    horizon.addColorStop(0.5, rgbStr(silver, 0.42));
   }
   horizon.addColorStop(1, rgbStr(silver, 0.08));
   ctx.strokeStyle = horizon;
-  ctx.lineWidth = Math.max(1, 1.2 * u);
+  ctx.lineWidth = Math.max(1.1, (1.2 + 0.5 * near) * u);
   ctx.beginPath();
   ctx.moveTo(tableLeft, tableY);
   ctx.lineTo(tableRight, tableY);
@@ -1187,34 +1421,49 @@ function drawZwischenraum(ctx, layout, table, pal, bookColorFn, { hoverDate, sel
     ctx.beginPath(); ctx.arc(e.x, tableY - 2 * u, 1.4 * u, 0, TAU); ctx.fill();
   }
 
-  // 4. Photogram silhouette of the resting book & unburnt wax column (pure raking silver rim light, no frame)
+  // 4. Photogram silhouette of the resting book & unburnt wax taper (tapered shoulder + saucer + warm lamplight)
   if (book) {
+    const bookDist = burning ? Math.hypot((book.x + book.w * 0.25) - burning.x, (book.y - burning.wickY) * 0.5) : Infinity;
+    const bookProx = burning ? clamp(1 - bookDist / Math.max(360 * u, W * 0.54), 0.16 * near, 1) : 0;
+    drawZwischenHolder(book.waxX, book.waxHolder, bookProx * 0.5, false);
     const ux0 = book.waxX - book.waxW / 2, uy0 = book.waxTopY;
     if (book.waxH > 0) {
+      const coneH = book.finished ? 2 * u : Math.min(10 * u, book.waxW * 0.28);
+      const uPath = new Path2D();
+      uPath.moveTo(ux0, book.waxBaseY);
+      uPath.lineTo(ux0, uy0 + coneH);
+      uPath.lineTo(ux0 + book.waxW * 0.22, uy0);
+      uPath.lineTo(ux0 + book.waxW * 0.78, uy0);
+      uPath.lineTo(ux0 + book.waxW, uy0 + coneH);
+      uPath.lineTo(ux0 + book.waxW, book.waxBaseY);
+      uPath.closePath();
+      ctx.save();
+      ctx.clip(uPath);
       const ug = ctx.createLinearGradient(ux0, 0, ux0 + book.waxW, 0);
-      ug.addColorStop(0, rgbStr(warmSilver, 0.72));
-      ug.addColorStop(0.14, rgbStr(silver, 0.42));
-      ug.addColorStop(0.55, rgbStr(silver, 0.12));
-      ug.addColorStop(1, rgbStr(silver, 0.03));
+      ug.addColorStop(0, rgbStr(warmSilver, 0.74));
+      ug.addColorStop(0.16, rgbStr(silver, 0.44));
+      ug.addColorStop(0.55, rgbStr(silver, 0.14));
+      ug.addColorStop(1, rgbStr(silver, 0.04));
       ctx.fillStyle = ug;
       ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
-      // Soft vertical luminance fade toward the table and subtle latent exposure crown
       const uv = ctx.createLinearGradient(0, uy0, 0, book.waxBaseY);
-      uv.addColorStop(0, rgbStr(warmSilver, 0.34));
+      uv.addColorStop(0, rgbStr(warmSilver, 0.36));
       uv.addColorStop(0.24, 'rgba(0,0,0,0)');
-      uv.addColorStop(1, 'rgba(0,0,0,0.42)');
+      uv.addColorStop(1, 'rgba(0,0,0,0.44)');
       ctx.fillStyle = uv;
       ctx.fillRect(ux0, uy0, book.waxW, book.waxH);
-      // Soft unlit wick filament catching raking light
-      ctx.strokeStyle = rgbStr(silver, 0.48);
-      ctx.lineWidth = 0.9 * u;
-      ctx.beginPath(); ctx.moveTo(book.waxX, uy0); ctx.lineTo(book.waxX, uy0 - 8 * u); ctx.stroke();
-      // Single chinagraph exposure tick marking the latent height
+      ctx.restore();
+      ctx.strokeStyle = rgbStr(silver, 0.56);
+      ctx.lineWidth = Math.max(0.95, 1.1 * u);
+      ctx.beginPath(); ctx.moveTo(book.waxX, uy0); ctx.lineTo(book.waxX, uy0 - Math.max(8, 10 * u)); ctx.stroke();
       ctx.strokeStyle = rgbStr(red, 0.84);
       ctx.lineWidth = Math.max(1.2, 1.3 * u);
       ctx.beginPath(); ctx.moveTo(ux0 - 3 * u, uy0); ctx.lineTo(ux0 + Math.min(7 * u, book.waxW * 0.4), uy0); ctx.stroke();
     }
-    paintRestingBook(ctx, foreEdge, book, { themeId: 'zwischenraum', pal, bookColorStr: bookColorFn(table.currentBook.id), u });
+    const flameLight = burning
+      ? { x: burning.x, y: burning.wickY, strength: bookProx, color: warmSilver }
+      : null;
+    paintRestingBook(ctx, foreEdge, book, { themeId: 'zwischenraum', pal, bookColorStr: bookColorFn(table.currentBook.id), u, flameLight, near });
   }
   ctx.restore();
 }
@@ -1423,8 +1672,169 @@ function drawFairsheetChart(ctx, layout, pal, burning) {
 // =================================================================================================
 // 6. ALL OTHER 9 ENGRAVED / ILLUMINATED / ARTISANAL THEMES (each with its own engraver's hand)
 // =================================================================================================
+function drawArtisanalHolder(ctx, themeId, cx, holder, pal, u, { burning = false, focus = false, prox = 0, farGloom = 1 } = {}) {
+  if (!holder) return;
+  const hw = holder.w * 0.5;
+  const hh = Math.max(3, holder.h);
+  const yRim = holder.baseY;
+  const yBot = holder.y;
+  const isEngine = themeId === 'engine';
+  const isGlossa = themeId === 'glossa';
+  const isTacet = themeId === 'tacet';
+  const isLegenda = themeId === 'legenda';
+  const isMordant = themeId === 'mordant';
+  const isLucubration = themeId === 'lucubration';
+  const glow = burning ? 1 : prox;
+
+  ctx.save();
+  if (isEngine) {
+    // Copperplate cross-section bobeche saucer resting solidly from yRim to yBot
+    const dish = new Path2D();
+    dish.moveTo(cx - hw, yRim);
+    dish.quadraticCurveTo(cx - hw * 0.82, yBot, cx - hw * 0.54, yBot);
+    dish.lineTo(cx + hw * 0.54, yBot);
+    dish.quadraticCurveTo(cx + hw * 0.82, yBot, cx + hw, yRim);
+    dish.lineTo(cx + hw - 2.4 * u, yRim);
+    dish.quadraticCurveTo(cx + hw * 0.68, yBot - 2.2 * u, cx + hw * 0.48, yBot - 2.2 * u);
+    dish.lineTo(cx - hw * 0.48, yBot - 2.2 * u);
+    dish.quadraticCurveTo(cx - hw * 0.68, yBot - 2.2 * u, cx - hw + 2.4 * u, yRim);
+    dish.closePath();
+    ctx.fillStyle = rgbStr(pal.leaf, 1);
+    ctx.fill(dish);
+    ctx.save();
+    ctx.clip(dish);
+    ctx.strokeStyle = rgbStr(pal.ink, 0.64);
+    ctx.lineWidth = 0.7 * u;
+    for (let hx = cx - hw - hh; hx < cx + hw + hh; hx += 3.2 * u) {
+      ctx.beginPath(); ctx.moveTo(hx, yRim); ctx.lineTo(hx + hh, yBot + 1); ctx.stroke();
+    }
+    ctx.restore();
+    ctx.strokeStyle = rgbStr(focus ? pal.accent : pal.ink, 0.92);
+    ctx.lineWidth = Math.max(1.0, 1.1 * u);
+    ctx.stroke(dish);
+    if (holder.hasHandle && hh >= 5) {
+      const rx = Math.max(4.5 * u, hh * 0.85), ry = Math.max(3.2 * u, hh * 0.62);
+      ctx.strokeStyle = rgbStr(focus ? pal.accent : pal.ink, 0.9);
+      ctx.lineWidth = Math.max(1.0, 1.2 * u);
+      ctx.beginPath();
+      ctx.ellipse(cx + hw + rx * 0.65, yRim + hh * 0.28, rx, ry, -0.1, -Math.PI * 0.85, Math.PI * 0.78);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+  if (isGlossa) {
+    // Swiss-Talmudic double-hairline pedestal saucer bridging yRim to yBot
+    ctx.fillStyle = rgbStr(pal.leaf, 0.96);
+    ctx.beginPath();
+    ctx.moveTo(cx - hw, yRim);
+    ctx.quadraticCurveTo(cx - hw * 0.72, yBot, cx - hw * 0.48, yBot);
+    ctx.lineTo(cx + hw * 0.48, yBot);
+    ctx.quadraticCurveTo(cx + hw * 0.72, yBot, cx + hw, yRim);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = rgbStr(focus ? pal.accent : pal.ink, 0.84);
+    ctx.lineWidth = Math.max(0.95, 1.05 * u);
+    ctx.stroke();
+    ctx.strokeStyle = rgbStr(pal.accent, 0.62);
+    ctx.lineWidth = 0.75 * u;
+    ctx.beginPath();
+    ctx.moveTo(cx - hw * 0.72, yRim + hh * 0.45);
+    ctx.lineTo(cx + hw * 0.72, yRim + hh * 0.45);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  if (isTacet) {
+    // Engraved concert-hall curved pedestal dish sitting directly atop the five-line staff
+    ctx.fillStyle = rgbStr(pal.leaf, 0.96);
+    ctx.beginPath();
+    ctx.moveTo(cx - hw, yRim);
+    ctx.quadraticCurveTo(cx, yBot + 1.5 * u, cx + hw, yRim);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.66 : 0.74);
+    ctx.lineWidth = Math.max(1.0, 1.15 * u);
+    ctx.beginPath();
+    ctx.moveTo(cx - hw, yRim);
+    ctx.quadraticCurveTo(cx, yBot + 1.5 * u, cx + hw, yRim);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  // Carved / hammered chamberstick saucer (Mordant, Legenda, Lucubration, Habitus, Selvedge, Fairsheet)
+  const metalBase = isLegenda
+    ? pal.gold
+    : isMordant
+      ? (pal.isDark ? [92, 66, 46] : [118, 86, 62])
+      : isLucubration
+        ? (pal.isDark ? [112, 82, 46] : [132, 102, 68])
+        : (pal.isDark ? mixRgb(pal.table, pal.warmLight, 0.34) : mixRgb(pal.table, pal.leaf, 0.36));
+  const metalDark = mixRgb(metalBase, pal.isDark ? [10, 8, 8] : pal.ink, pal.isDark ? 0.64 : 0.44);
+  const metalLit = mixRgb(metalBase, glow > 0.15 ? pal.warmLight : [255, 246, 224], clamp(0.32 + 0.52 * glow, 0.32, 0.88));
+
+  const dish = new Path2D();
+  dish.moveTo(cx - hw, yRim);
+  dish.quadraticCurveTo(cx - hw * 0.84, yBot, cx - hw * 0.48, yBot);
+  dish.lineTo(cx + hw * 0.48, yBot);
+  dish.quadraticCurveTo(cx + hw * 0.84, yBot, cx + hw, yRim);
+  dish.quadraticCurveTo(cx, yRim + Math.min(3.5 * u, hh * 0.38), cx - hw, yRim);
+  dish.closePath();
+
+  const mg = ctx.createLinearGradient(cx - hw, 0, cx + hw, 0);
+  mg.addColorStop(0, rgbStr(metalDark, 0.96));
+  mg.addColorStop(0.28, rgbStr(metalLit, 0.98 * farGloom));
+  mg.addColorStop(0.62, rgbStr(metalBase, 0.96 * farGloom));
+  mg.addColorStop(1, rgbStr(metalDark, 0.98));
+  ctx.fillStyle = mg;
+  ctx.fill(dish);
+
+  // Curved burin woodcut shadow cuts on the dish underside (Mordant & dark engraving craft)
+  if (isMordant || themeId === 'habitus') {
+    ctx.save();
+    ctx.clip(dish);
+    ctx.strokeStyle = rgbStr(pal.isDark ? [18, 12, 10] : pal.ink, 0.55);
+    ctx.lineWidth = Math.max(0.75, 0.85 * u);
+    for (let sx = cx + hw * 0.05; sx < cx + hw; sx += Math.max(3, 3.6 * u)) {
+      ctx.beginPath(); ctx.moveTo(sx, yRim); ctx.lineTo(sx - 2 * u, yBot); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Outer contour & warm specular upper rim catching the flame
+  ctx.strokeStyle = rgbStr(focus ? pal.accent : (isLegenda ? pal.you : pal.ink), pal.isDark ? 0.82 : 0.86);
+  ctx.lineWidth = Math.max(1.0, (isMordant ? 1.35 : 1.1) * u);
+  ctx.stroke(dish);
+  ctx.strokeStyle = rgbStr(metalLit, clamp(0.56 + 0.38 * glow, 0.5, 0.96));
+  ctx.lineWidth = Math.max(0.9, 1.2 * u);
+  ctx.beginPath();
+  ctx.moveTo(cx - hw * 0.88, yRim + 0.8);
+  ctx.quadraticCurveTo(cx, yRim + Math.min(3.2 * u, hh * 0.35), cx + hw * 0.88, yRim + 0.8);
+  ctx.stroke();
+
+  // Classic curved chamberstick finger-ring handle when near
+  if (holder.hasHandle && hh >= 5) {
+    const rx = Math.max(5 * u, hh * 0.88);
+    const ry = Math.max(3.8 * u, hh * 0.68);
+    const hcx = cx + hw + rx * 0.62;
+    const hcy = yRim + hh * 0.24;
+    ctx.strokeStyle = rgbStr(pal.isDark ? [16, 12, 10] : pal.ink, 0.82);
+    ctx.lineWidth = Math.max(2.6, 3.4 * u);
+    ctx.beginPath();
+    ctx.ellipse(hcx, hcy, rx, ry, -0.14, -Math.PI * 0.86, Math.PI * 0.78);
+    ctx.stroke();
+    ctx.strokeStyle = rgbStr(metalLit, clamp(0.7 + 0.26 * glow, 0.68, 0.96));
+    ctx.lineWidth = Math.max(1.3, 1.8 * u);
+    ctx.beginPath();
+    ctx.ellipse(hcx, hcy, rx, ry, -0.14, -Math.PI * 0.86, Math.PI * 0.78);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDate, selectedDate, foreEdge }) {
-  const { W, H, u, tableLeft, tableRight, tableY, tableThickness, candles, empties, book } = layout;
+  const { W, H, u, near = 0, tableLeft, tableRight, tableY, tableThickness, candles, empties, book } = layout;
   const isMordant = themeId === 'mordant';
   const isLegenda = themeId === 'legenda';
   const isLucubration = themeId === 'lucubration';
@@ -1616,13 +2026,13 @@ function drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDat
 
   // Warm candlelight pool reflected across the table right beneath today's flame (never airbrushed on Mordant day!)
   if (burning && !isEngine && !isTacet && !isGlossa && !isHabitus && !(isMordant && !pal.isDark)) {
-    const poolR = Math.max(155 * u, W * 0.17);
+    const poolR = Math.max((165 + 170 * near) * u, W * (0.18 + 0.14 * near));
     const lg = ctx.createRadialGradient(burning.x, tableY + 1, 2, burning.x, tableY + 2, poolR);
-    lg.addColorStop(0, rgbStr(pal.warmLight, pal.isDark ? 0.46 : 0.24));
-    lg.addColorStop(0.5, rgbStr(pal.warmLight, pal.isDark ? 0.14 : 0.08));
+    lg.addColorStop(0, rgbStr(pal.warmLight, pal.isDark ? (0.48 + 0.14 * near) : 0.24));
+    lg.addColorStop(0.5, rgbStr(pal.warmLight, pal.isDark ? (0.16 + 0.1 * near) : 0.08));
     lg.addColorStop(1, rgbStr(pal.warmLight, 0));
     ctx.fillStyle = lg;
-    ctx.fillRect(Math.max(tableLeft, burning.x - poolR), tableY - 3 * u, poolR * 2, Math.min(13 * u, tableThickness));
+    ctx.fillRect(Math.max(tableLeft, burning.x - poolR), tableY - 3 * u, poolR * 2, Math.min((14 + 8 * near) * u, tableThickness));
   }
 
   // Empty days on the table
@@ -1758,7 +2168,7 @@ function drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDat
 
     ctx.save();
 
-    // Cast shadow & pooled wax (skipped for pure line/architectural themes)
+    // Cast shadow on the table & physical chamberstick holder beneath the wax
     if (isMordant && !pal.isDark) {
       // Engraved woodcut cast shadow thrown along the table AWAY from today's flame:
       // nearest to the flame = shortest and darkest; farther = slightly longer and lighter!
@@ -1800,11 +2210,12 @@ function drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDat
           }
         }
       }
+      drawArtisanalHolder(ctx, themeId, c.x, c.holder, pal, u, { burning: c.slot.burning, focus: isFocus, prox, farGloom });
       if (!c.slot.burning || c.w >= 14) {
-        const poolW = c.w * (c.slot.burning ? 0.62 : 0.76);
+        const poolW = c.w * (c.slot.burning ? 0.58 : 0.68);
         ctx.fillStyle = rgbStr(shadedWax, 0.86);
         ctx.beginPath();
-        ctx.ellipse(c.x, tableY - 0.5, poolW, Math.max(2.6, 4 * u), 0, Math.PI, TAU);
+        ctx.ellipse(c.x, c.y - 0.5, poolW, Math.max(2.4, 3.6 * u), 0, Math.PI, TAU);
         ctx.fill();
         ctx.strokeStyle = rgbStr(pal.ink, 0.52);
         ctx.lineWidth = Math.max(0.85, 0.95 * u);
@@ -1821,22 +2232,26 @@ function drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDat
       ctx.lineTo(c.x - c.w * 0.45, tableY + 3 * u);
       ctx.closePath();
       ctx.fill();
+      drawArtisanalHolder(ctx, themeId, c.x, c.holder, pal, u, { burning: c.slot.burning, focus: isFocus, prox, farGloom });
     } else if (!isEngine && !isGlossa && !isTacet && !isFairsheet) {
       const shOff = burning && !c.slot.burning ? -lightSide * c.w * 0.24 : c.w * 0.14;
       ctx.fillStyle = rgbStr(pal.isDark ? [0, 0, 0] : pal.ink, pal.isDark ? 0.52 : 0.17);
       ctx.beginPath();
-      ctx.ellipse(c.x + shOff, tableY + 2 * u, c.w * 0.72, Math.max(2.6, 4 * u), 0, 0, TAU);
+      ctx.ellipse(c.x + shOff, tableY + 2 * u, (c.holder?.w || c.w) * 0.56, Math.max(2.6, 4 * u), 0, 0, TAU);
       ctx.fill();
+      drawArtisanalHolder(ctx, themeId, c.x, c.holder, pal, u, { burning: c.slot.burning, focus: isFocus, prox, farGloom });
       if (!isSelvedge && !isHabitus && (!c.slot.burning || c.w >= 14)) {
-        const poolW = c.w * (c.slot.burning ? 0.62 : 0.76);
+        const poolW = c.w * (c.slot.burning ? 0.58 : 0.68);
         ctx.fillStyle = rgbStr(isLegenda ? pal.gold : shadedWax, isLegenda ? 0.48 : (pal.isDark ? 0.72 : 0.84));
         ctx.beginPath();
-        ctx.ellipse(c.x, tableY - 0.5, poolW, Math.max(2.6, 4 * u), 0, Math.PI, TAU);
+        ctx.ellipse(c.x, c.y - 0.5, poolW, Math.max(2.4, 3.6 * u), 0, Math.PI, TAU);
         ctx.fill();
         ctx.strokeStyle = rgbStr(isLegenda ? pal.gold : pal.ink, isLegenda ? 0.86 : 0.44);
         ctx.lineWidth = Math.max(0.8, 0.95 * u);
         ctx.stroke();
       }
+    } else if (isFairsheet) {
+      drawArtisanalHolder(ctx, themeId, c.x, c.holder, pal, u, { burning: c.slot.burning, focus: isFocus, prox, farGloom });
     }
 
     // Candle body craft — clipped to silhouette
@@ -2367,54 +2782,17 @@ function drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDat
       ctx.quadraticCurveTo(c.x, c.topY + Math.min(7, c.w * 0.18), c.x + c.w * 0.4, c.topY + 2);
       ctx.stroke();
     } else if (isEngine) {
-      // Engraved outer silhouette + melted dish rim + architectural cross-section saucer dish at the foot!
+      // Engraved outer silhouette + cross-section saucer dish resting cleanly from c.y to tableY!
       ctx.strokeStyle = rgbStr(isFocus ? pal.accent : pal.ink, 0.94);
       ctx.lineWidth = Math.max(1.2, (isFocus ? 1.8 : 1.3) * u);
       ctx.stroke(clipPath);
-      // Engraved cross-section candle dish (bobeche) resting on the datum bar with 45-deg section hatching!
-      const dishW = c.w * 0.76 + 5 * u, dishH = Math.max(5.5, 6.5 * u);
-      const dish = new Path2D();
-      dish.moveTo(c.x - dishW, tableY - dishH);
-      dish.quadraticCurveTo(c.x - dishW * 0.84, tableY, c.x - c.w * 0.52, tableY);
-      dish.lineTo(c.x + c.w * 0.52, tableY);
-      dish.quadraticCurveTo(c.x + dishW * 0.84, tableY, c.x + dishW, tableY - dishH);
-      dish.lineTo(c.x + dishW - 2.6 * u, tableY - dishH);
-      dish.quadraticCurveTo(c.x + dishW * 0.72, tableY - 2.2 * u, c.x + c.w * 0.48, tableY - 2.2 * u);
-      dish.lineTo(c.x - c.w * 0.48, tableY - 2.2 * u);
-      dish.quadraticCurveTo(c.x - dishW * 0.72, tableY - 2.2 * u, c.x - dishW + 2.6 * u, tableY - dishH);
-      dish.closePath();
-      ctx.fillStyle = rgbStr(pal.leaf, 1);
-      ctx.fill(dish);
-      ctx.save();
-      ctx.clip(dish);
-      ctx.strokeStyle = rgbStr(pal.ink, 0.65);
-      ctx.lineWidth = 0.7 * u;
-      for (let hx = c.x - dishW - dishH; hx < c.x + dishW + dishH; hx += 3.2 * u) {
-        ctx.beginPath(); ctx.moveTo(hx, tableY - dishH); ctx.lineTo(hx + dishH, tableY + 1); ctx.stroke();
-      }
-      ctx.restore();
-      ctx.strokeStyle = rgbStr(isFocus ? pal.accent : pal.ink, 0.9);
-      ctx.lineWidth = Math.max(1.0, 1.1 * u);
-      ctx.stroke(dish);
+      drawArtisanalHolder(ctx, themeId, c.x, c.holder, pal, u, { burning: c.slot.burning, focus: isFocus, prox, farGloom });
     } else if (isGlossa) {
       ctx.strokeStyle = rgbStr(isFocus ? pal.accent : pal.ink, isFocus ? 0.96 : 0.88);
       ctx.lineWidth = Math.max(1.05, (isFocus ? 1.85 : 1.15) * u);
       ctx.lineJoin = 'round';
       ctx.stroke(clipPath);
-      // Delicate Swiss-Talmudic double-hairline saucer & wax pool ellipse at the foot!
-      const poolW = c.w * 0.68 + 3 * u;
-      ctx.fillStyle = rgbStr(pal.leaf, 0.94);
-      ctx.beginPath();
-      ctx.ellipse(c.x, tableY - 1, poolW, Math.max(2.6, 3.6 * u), 0, Math.PI, TAU);
-      ctx.fill();
-      ctx.strokeStyle = rgbStr(isFocus ? pal.accent : pal.ink, 0.78);
-      ctx.lineWidth = 1.0 * u;
-      ctx.stroke();
-      ctx.strokeStyle = rgbStr(waxCol, 0.75);
-      ctx.lineWidth = 0.75 * u;
-      ctx.beginPath();
-      ctx.ellipse(c.x, tableY - 1, poolW * 0.76, Math.max(1.8, 2.4 * u), 0, Math.PI, TAU);
-      ctx.stroke();
+      drawArtisanalHolder(ctx, themeId, c.x, c.holder, pal, u, { burning: c.slot.burning, focus: isFocus, prox, farGloom });
     } else if (isSelvedge) {
       ctx.strokeStyle = rgbStr(isFocus ? pal.accent : pal.ink, pal.isDark ? 0.74 : 0.82);
       ctx.lineWidth = Math.max(1.1, 1.3 * u);
@@ -2431,14 +2809,9 @@ function drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDat
       ctx.stroke(clipPath);
     }
 
-    // Tacet: subtle curved wax saucer resting on the staff + bold tilted engraved musical notehead oval!
+    // Tacet: curved wax saucer resting on the staff + bold tilted engraved musical notehead oval!
     if (isTacet) {
-      ctx.strokeStyle = rgbStr(pal.ink, pal.isDark ? 0.58 : 0.64);
-      ctx.lineWidth = 1.05 * u;
-      ctx.beginPath();
-      ctx.moveTo(c.x - c.w * 0.68, tableY - 2.4 * u);
-      ctx.quadraticCurveTo(c.x, tableY + 2.2 * u, c.x + c.w * 0.68, tableY - 2.4 * u);
-      ctx.stroke();
+      drawArtisanalHolder(ctx, themeId, c.x, c.holder, pal, u, { burning: c.slot.burning, focus: isFocus, prox, farGloom });
       ctx.save();
       ctx.translate(c.x, tableY + 2 * u);
       ctx.rotate(-0.32);
@@ -2528,7 +2901,7 @@ function drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDat
 
     // Flame aura / Ember / Lucubration day smoke / Spent streak smoke
     if (c.slot.burning) {
-      drawEngravedFlameAura(ctx, themeId, c.x, c.wickY, table.mode === 'single' ? 1.4 * u : 1.08 * u, pal);
+      drawEngravedFlameAura(ctx, themeId, c.x, c.wickY, (1.05 + 0.45 * near) * u, pal);
       if (isLucubration && !pal.isDark) {
         drawLucubrationSmoke(ctx, c.x + 1 * u, c.wickY - 28 * u, u, seed);
       }
@@ -2560,7 +2933,12 @@ function drawArtisanal(ctx, themeId, layout, table, pal, bookColorFn, { hoverDat
 
   // 4. Resting book & unburnt wax column at the table's right end
   if (book) {
-    drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorFn(table.currentBook.id), u, foreEdge);
+    const bookDist = burning ? Math.hypot((book.x + book.w * 0.25) - burning.x, (book.y - burning.wickY) * 0.5) : Infinity;
+    const bookProx = burning ? clamp(1 - bookDist / Math.max(360 * u, W * 0.54), 0.16 * near, 1) : 0;
+    const flameLight = burning
+      ? { x: burning.x, y: burning.wickY, strength: bookProx, color: pal.warmLight }
+      : null;
+    drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorFn(table.currentBook.id), u, foreEdge, { flameLight, near });
   }
 }
 
@@ -2719,7 +3097,7 @@ function drawEngravedFlameAura(ctx, themeId, x, wickY, scale, pal) {
   ctx.restore();
 }
 
-function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdge = null) {
+function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdge = null, { flameLight = null, near = 0 } = {}) {
   const isEngine = themeId === 'engine';
   const isMordant = themeId === 'mordant';
   const isLegenda = themeId === 'legenda';
@@ -2744,9 +3122,10 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
     if (!isEngine && themeId !== 'glossa' && themeId !== 'tacet') {
       ctx.fillStyle = rgbStr(pal.isDark ? [0, 0, 0] : pal.ink, pal.isDark ? 0.36 : 0.13);
       ctx.beginPath();
-      ctx.ellipse(book.waxX + book.waxW * 0.12, book.waxBaseY + 2 * u, book.waxW * 0.62, Math.max(2.5, 3.2 * u), 0, 0, TAU);
+      ctx.ellipse(book.waxX + book.waxW * 0.12, book.tableY + 2 * u, (book.waxHolder?.w || book.waxW) * 0.56, Math.max(2.5, 3.2 * u), 0, 0, TAU);
       ctx.fill();
     }
+    drawArtisanalHolder(ctx, themeId, book.waxX, book.waxHolder, pal, u, { burning: false, focus: false, prox: (flameLight?.strength || 0) * 0.45 });
 
     ctx.save();
     ctx.clip(shoulder);
@@ -3171,8 +3550,8 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
     ctx.stroke();
   }
 
-  // Resting book lying horizontally at the table's right end with true thickness & read stripes
-  paintRestingBook(ctx, foreEdge, book, { themeId, pal, bookColorStr, u });
+  // Resting book lying horizontally at the table's right end with true thickness, ribbon & candlelight
+  paintRestingBook(ctx, foreEdge, book, { themeId, pal, bookColorStr, u, flameLight, near });
   ctx.restore();
 }
 
@@ -3343,19 +3722,20 @@ export function renderCandlesCanvas(canvas, el, { table, themeId, night, u = 1, 
 export function flameSvg(themeId) {
   if (themeId === 'proof') {
     return `<svg viewBox="0 0 24 34" aria-hidden="true">
-      <path class="cd-fl-outer" d="M12 2 L16 10 L19 18 L18 27 L12 32 L6 27 L5 18 L8 10 Z"/>
-      <path class="cd-fl-inner" d="M12 11 L14.5 18 L14 25 L12 28 L10 25 L9.5 18 Z"/>
+      <path class="cd-fl-outer" d="M12 1 C15 8 19.2 15.5 18.2 24 C17.4 29 14.8 32 12 32 C9.2 32 6.6 29 5.8 24 C4.8 15.5 9 8 12 1 Z"/>
+      <path class="cd-fl-inner" d="M12 11.5 C14 16.5 14.8 22 12 28 C9.2 22 10 16.5 12 11.5 Z"/>
     </svg>`;
   }
   if (themeId === 'zwischenraum') {
     return `<svg viewBox="0 0 24 34" aria-hidden="true">
-      <defs><radialGradient id="zr-fl" cx="50%" cy="62%" r="55%">
-        <stop offset="0%" stop-color="#fff9ef" stop-opacity="1"/>
-        <stop offset="48%" stop-color="#f27a56" stop-opacity="0.88"/>
+      <defs><radialGradient id="zr-fl" cx="50%" cy="62%" r="54%">
+        <stop offset="0%" stop-color="#fff8ea" stop-opacity="0.96"/>
+        <stop offset="46%" stop-color="#ef764e" stop-opacity="0.62"/>
         <stop offset="100%" stop-color="#c9432a" stop-opacity="0"/>
       </radialGradient></defs>
-      <ellipse cx="12" cy="18" rx="9" ry="14" fill="url(#zr-fl)"/>
-      <path class="cd-fl-inner" d="M12 8 C14 14 15 21 12 27 C9 21 10 14 12 8 Z"/>
+      <ellipse cx="12" cy="19" rx="10.5" ry="14.5" fill="url(#zr-fl)"/>
+      <path class="cd-fl-outer" d="M12 2 C14.8 9 18.8 16 17.6 24.4 C16.8 29 14.4 31.8 12 31.8 C9.6 31.8 7.2 29 6.4 24.4 C5.2 16 9.2 9 12 2 Z"/>
+      <path class="cd-fl-inner" d="M12 11.5 C13.8 16.8 14.4 22.2 12 28.2 C9.6 22.2 10.2 16.8 12 11.5 Z"/>
     </svg>`;
   }
   if (themeId === 'engine' || themeId === 'glossa') {

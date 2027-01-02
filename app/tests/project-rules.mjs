@@ -7,6 +7,7 @@ import { runConversationTurn } from '../server/agents/threads.mjs';
 import { setConversationRunner } from '../server/agents/cli.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { setExclusion, listOutbound } from '../server/memory/privacy.mjs';
+import { setBookLeftOut } from '../server/memory/book-left-out.mjs';
 import { saveNote } from '../server/notes/store.mjs';
 
 const folder = 'The Salt Assize', style = folder + '/Style.md', law = folder + '/World/The salt law.md';
@@ -54,6 +55,27 @@ await check('A whole note or its opening, a private note nowhere, and the tool c
     assert.ok((await call(1)).isError);
     assert.doesNotMatch((await projectRules(dir, 'claude', here)).text, /Rules\.md|On speech/);
   } finally { d.close(); }
+});
+
+await check('A rule you left out of a book is not read for it, whoever asks', async () => {
+  const skill = folder + '/skills/tide/SKILL.md', table = folder + '/skills/tide/table.md', { dir } = await open({ notes: { ...notes, [skill]: '---\nname: tide\ndescription: How tides are counted.\n---\nCount them twice.', [table]: 'High water at nine.' } });
+  await chooseRule(dir, { path: style, folder, mode: 'always' });
+  await chooseRule(dir, { path: skill, work: MS, mode: 'skill' });
+  const out = (ref, leaveOut) => setBookLeftOut(dir, MS, { ref, kind: 'note', leaveOut }), text = async (at, typed) => (await projectRules(dir, 'claude', at, '', typed)).text;
+  const { grant } = await projectRules(dir, 'claude', here, '', '/tide');
+  const d = createMcpDispatcher({ archiveDir: dir, agent: 'codex', instructions: { grant, only: true } }), read = async args => (await d.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'read_instruction', arguments: args } })).result;
+  const number = grant.findIndex(r => r.path === skill) + 1;
+  assert.match(JSON.stringify(await read({ number, file: 'table.md' })), /High water/);
+  await out('note:' + table, true);
+  assert.equal((await read({ number, file: 'table.md' })).isError, true);
+  assert.match(JSON.stringify(await read({ number })), /Count them twice/);
+  await out('note:' + style, true);
+  for (const at of [here, person]) { assert.doesNotMatch(await text(at), /Count every tide/); assert.match(await text(at), /tides are counted/); }
+  await out('kind:notes', true);
+  for (const at of [here, person]) assert.equal(await text(at, '/tide'), '');
+  assert.equal((await read({ number })).isError, true);
+  for (const ref of ['kind:notes', 'note:' + style]) await out(ref, false);
+  assert.match(await text(person), /Count every tide/);
 });
 
 await check('Asking from a note and asking for work both carry the rule. Its change waits and steps back.', async () => {

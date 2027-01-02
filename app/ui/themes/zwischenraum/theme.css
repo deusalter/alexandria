@@ -69,8 +69,21 @@ html[data-theme=zwischenraum]:not([style*="--measure"]) .page.studio { --measure
 html[data-theme=zwischenraum] .reading-body[data-arranged-by]::before { color: var(--red-dark); border-color: var(--red-dark); }
 html[data-theme=zwischenraum] .column { background: transparent; }
 html[data-theme=zwischenraum] .writing-page .nearby-note { --ground-ink: var(--ink); --ground-soft: var(--ink-soft); --ground-you: var(--ink-you); }
-/* The leaf's inner margin: the agents' film lies on the cloth, clear of it. */
-html[data-theme=zwischenraum] :is(.book, .writing-page):not(.narrow) .margin.left { margin-right: clamp(0px, calc(var(--margin-w, 300px) - 236px * var(--ax-scale, 1)), 52px * var(--ax-scale, 1)); }
+/* The leaf's inner margin: the agents' film lies on the cloth, clear of it, and the scrolled reading sheet stands centered in the window. */
+html[data-theme=zwischenraum] .book.scrolled:not(.narrow) .reading-body {
+  --zw-m: min(var(--margin-w, 260px), calc(280 * var(--u, 1px)));
+  --zw-mr: clamp(0px, calc(var(--zw-m) - 236 * var(--u, 1px)), calc(44 * var(--u, 1px)));
+  grid-template-columns: var(--zw-m) var(--measure) var(--zw-m);
+  padding-inline-end: clamp(
+    0px,
+    calc(100% - var(--measure) - 2 * var(--zw-m) - 2 * var(--gutter, 44px) - 32 * var(--u, 1px)),
+    calc(var(--zw-m) - var(--zw-mr) + 41 * var(--u, 1px))
+  );
+  box-sizing: border-box;
+}
+html[data-theme=zwischenraum] :is(.book, .writing-page):not(.narrow) .margin.left {
+  margin-right: var(--zw-mr, clamp(0px, calc(var(--margin-w, 300px) - 236px * var(--ax-scale, 1)), 52px * var(--ax-scale, 1)));
+}
 html[data-theme=zwischenraum] .desk-beside .book { background: var(--leaf); } /* a book beside a manuscript is on a lit leaf too */
 html[data-theme=zwischenraum] mark.hl { background: none; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-color: #54514b; }
 html[data-theme=zwischenraum][data-light=night] mark.hl { text-decoration-color: #9e998d; }
@@ -362,7 +375,7 @@ html[data-theme=zwischenraum] .fe[data-cut] + .fe-tip { margin-right: calc(20 * 
 /* Where a chapter begins (opening.js): its title is light on the black cloth, as wide as the sheet below it. */
 html[data-theme=zwischenraum] { --title-face: .385; --title-most: calc(148 * var(--u, 1px)); --title-least: calc(58 * var(--u, 1px)); --title-air: 1.9; }
 html[data-theme=zwischenraum] .book :is(.text-title, .book-title) { line-height: .92; }
-html[data-theme=zwischenraum] .book.scrolled .text-head { --title-room: calc(var(--measure) + var(--gutter) + var(--margin-w)); margin-inline-end: calc(-1 * (var(--gutter) + var(--margin-w))); margin-bottom: calc(var(--line) * 3); }
+html[data-theme=zwischenraum] .book.scrolled .text-head { --title-room: calc(var(--measure) + var(--gutter) + var(--zw-m, var(--margin-w))); margin-inline-end: calc(-1 * (var(--gutter) + var(--zw-m, var(--margin-w)))); margin-bottom: calc(var(--line) * 3); }
 html[data-theme=zwischenraum] .book.scrolled:is(.narrow, .title-leaf) .text-head { --title-room: var(--measure); margin-inline-end: 0; }
 html[data-theme=zwischenraum] .book.scrolled :is(.text-title, .book-title) { color: #efe8d8; }
 /* With no byline the pinned sheet begins behind the title itself. */
@@ -828,7 +841,7 @@ html[data-theme=zwischenraum] #finder .fi-field {
   padding-top: calc(10 * var(--u));
 }
 html[data-theme=zwischenraum] #finder .fi-field:has(input:focus-visible) {
-  box-shadow: none;
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--focus, var(--accent)) 60%, transparent);
 }
 html[data-theme=zwischenraum] #finder .fi-field input {
   color: #f2ece0;
@@ -859,6 +872,11 @@ html[data-theme=zwischenraum]:not([data-light=night]) #finder .fi-see mark:not(.
   color: #a82812;
 }
 
+/* Reader foot line uses one cohesive typeface across buttons and place metadata. */
+html[data-theme=zwischenraum] .read-foot .read-place {
+  font-family: var(--f-label);
+  font-variant-numeric: lining-nums tabular-nums;
+}
 /* Facing-pages Reader foot sits on the light baryta leaf by day: buttons and separators must use leaf ink, never pale ground ink. */
 html[data-theme=zwischenraum] .reading-host.turning.full-book > .read-foot {
   color: var(--ink-soft);
@@ -948,10 +966,6 @@ html[data-nav="left"][data-theme=zwischenraum] #rail-here .rh-item {
   max-width: calc(100% - 6px);
   margin-inline-start: 6px;
   padding-inline-start: calc(var(--rail-pad) - var(--s-2) - 6px);
-}
-html[data-nav="left"][data-theme=zwischenraum] #rail-here.is-studio .rh-tools-grid .rh-item {
-  width: 100%;
-  max-width: none;
 }
 html[data-nav="left"][data-theme=zwischenraum] #tools { border-top-color: transparent; }
 html[data-nav="left"][data-theme=zwischenraum] #places :is(.place, .rail-morning) {

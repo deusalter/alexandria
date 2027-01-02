@@ -311,6 +311,8 @@ export const store = {
   get(key, fallback) { return key in memory ? memory[key] : fallback; },
   /** When this was last set, in milliseconds, on this computer or another; 0 when it is not remembered. */
   when(key) { return key in memory ? Math.max(keySeq[key] || 0, (META.keys && META.keys[key]) || 0) / 1000 : 0; },
+  /** Exact monotonic sequence of the last write for this key (0 when unknown). */
+  seq(key) { return key in memory ? Math.max(keySeq[key] || 0, (META.keys && META.keys[key]) || 0) : 0; },
   /** Whether a saved reading place exists for this chapter, or you are at a passage in it that you came for. */
   hasPlace(textId) { return Object.entries(memory).some(([k, v]) => (k === 'visiting' || k.startsWith('place.')) && v && v.textId === textId); },
   /** Whether pre-existing disk reading history is ignored for this session (?fresh or forget()). */
@@ -439,7 +441,7 @@ function pullState() {
       const serverKeys = meta.keys && typeof meta.keys === 'object' ? meta.keys : {};
       const serverLists = meta.lists && typeof meta.lists === 'object' ? meta.lists : {};
       if (typeof meta.seq === 'number' && Number.isSafeInteger(meta.seq) && meta.seq > seqFloor) seqFloor = meta.seq;
-      if (META.keys && typeof META.keys === 'object') Object.assign(META.keys, serverKeys);
+      const prevMetaKeys = META.keys && typeof META.keys === 'object' ? { ...META.keys } : {};
       if (META.lists && typeof META.lists === 'object') Object.assign(META.lists, serverLists);
       const localBusy = k => keySeq[k] !== asked[k] || onTheWay.has(k) || unsent.has(k) || inFlight.has(k);
       const allKeys = new Set([...Object.keys(memory), ...Object.keys(fresh)]);
@@ -456,7 +458,10 @@ function pullState() {
           continue;
         }
         const diskSeq = typeof serverKeys[k] === 'number' ? serverKeys[k] : 0;
-        const localSeq = typeof keySeq[k] === 'number' ? keySeq[k] : 0;
+        const localSeq = Math.max(
+          typeof keySeq[k] === 'number' ? keySeq[k] : 0,
+          typeof prevMetaKeys[k] === 'number' ? prevMetaKeys[k] : 0
+        );
         const remoteNewer = diskSeq > 0 && localSeq > 0 && diskSeq > localSeq;
         if (localBusy(k) && !(remoteNewer && keySeq[k] === asked[k])) continue;
         if (localSeq > 0 && diskSeq > 0 && diskSeq < localSeq) continue;
@@ -470,15 +475,20 @@ function pullState() {
             memory[k] = fresh[k];
             changed = true;
           }
-          if (diskSeq > 0) keySeq[k] = diskSeq;
+          if (diskSeq > 0) {
+            keySeq[k] = diskSeq;
+            if (META.keys && typeof META.keys === 'object') META.keys[k] = diskSeq;
+          }
         } else {
           delete memory[k];
           delete keySeq[k];
+          if (META.keys && typeof META.keys === 'object') delete META.keys[k];
           changed = true;
         }
       }
     } catch {}
     pulling = null;
+    if (changed) emit('state:changed');
     if (pullAgain) {
       pullAgain = false;
       const more = await pullState();
@@ -494,7 +504,7 @@ function schedulePull() {
   clearTimeout(pullTimer);
   pullTimer = setTimeout(() => {
     pullTimer = 0;
-    pullState().then(changed => { if (changed) emit('state:changed'); }).catch(() => {});
+    pullState().catch(() => {});
   }, 120);
 }
 
@@ -515,7 +525,13 @@ if (typeof addEventListener === 'function') {
     else schedulePull();
   });
   on('elsewhere', ({ changes, own }) => {
-    if (own) return;
-    if (!changes || changes.some(c => c.kind === 'state' || c.kind === 'sync')) schedulePull();
+    // Always pull state/sync changes even if `own` is set, because an external sync write
+    // arriving inside the watcher's debounce window after our own PUT can share the event;
+    // pullState() skips local in-flight keys and is a silent no-op when nothing else changed.
+    if (!changes || changes.some(c => c.kind === 'state' || c.kind === 'sync')) {
+      schedulePull();
+    } else if (own) {
+      return;
+    }
   });
 }

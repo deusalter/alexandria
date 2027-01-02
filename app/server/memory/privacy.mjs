@@ -190,7 +190,7 @@ export async function loadArchiveExclusionMap(archiveDir, first = null) {
 
   const trashedAnnotationToWork = await loadTrashedAnnotations(archiveDir, annotationToWork);
 
-  const rules = await getExclusions(archiveDir);
+  const rules = await getExclusions(archiveDir).catch(() => ({ items: [], allow: [] }));
   const entries = await entriesForRules(archiveDir, rules);
   const chapters = await chaptersForRules(archiveDir, rules);
   const former = await formerRefs(archiveDir);
@@ -729,7 +729,30 @@ export async function exclusionsForAgents(archiveDir) {
   const entries = await entriesReady(dir).catch(() => false);
   const waited = await waitForNoteRules(dir).catch(() => false);
   const notes = waited ? await notesRead(dir).catch(() => false) : false;
-  const rules = await getExclusions(dir);
+  let rules;
+  try {
+    rules = await getExclusions(dir);
+  } catch (err) {
+    // Rules file cannot be read right now (e.g. online-only or locked): fail closed so nothing goes to any agent.
+    const reason = err?.unreadable && typeof err.message === 'string'
+      ? err.message
+      : 'Your privacy rules could not be read right now, so nothing is sent to agents.';
+    return {
+      version: 1,
+      updated: null,
+      unreadable: true,
+      reason,
+      items: ['all:memory', 'all:notes', 'all:linked-notes', 'all:manuscripts', 'all:agent-memory', 'all:archive'].map((ref) => ({
+        ref,
+        kind: 'scope',
+        label: '',
+        added: '',
+        reason,
+      })),
+      allow: [],
+      allowedUnisolatedAgents: [],
+    };
+  }
   const hold = (ref, prefix) => {
     rules.items.push({ ref, kind: 'scope', label: '', added: '' });
     rules.allow = rules.allow.filter(x => !x.ref.startsWith(prefix));
@@ -1449,6 +1472,7 @@ export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
 
 export async function isExcluded(archiveDir, ref, meta = {}) {
   const exclusions = await exclusionsForAgents(archiveDir);
+  if (exclusions.unreadable) return true;
   if (exclusions.items.length === 0) return false;
   const archiveMap = await loadArchiveExclusionMap(archiveDir);
   return Boolean(matchExclusion(exclusions, ref, meta, archiveMap));
@@ -1459,6 +1483,10 @@ export async function isExcluded(archiveDir, ref, meta = {}) {
  */
 export async function filterOutboundItems(archiveDir, items = []) {
   const exclusions = await exclusionsForAgents(archiveDir);
+  if (exclusions.unreadable) {
+    const reason = exclusions.reason || 'Your privacy rules could not be read right now, so nothing is sent to agents.';
+    return { allowed: [], excluded: items.map((item) => ({ ...item, reason })) };
+  }
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
   const allowed = [];
   const excluded = [];
@@ -1984,6 +2012,20 @@ export async function previewOutbound(
     };
   }
   const exclusions = await exclusionsForAgents(archiveDir);
+  if (exclusions.unreadable) {
+    return {
+      allowed: false,
+      blockedReason: exclusions.reason || 'Your privacy rules could not be read right now, so nothing is sent to agents.',
+      blockedRef: null,
+      agent: agent || null,
+      place: place || '',
+      prompt: String(prompt || ''),
+      willSend: [],
+      excluded: [],
+      totalChars: 0,
+      estimatedTokens: 0,
+    };
+  }
   const first = resolveAnchorRef(anchor);
   const wantBlocks = Boolean(anchor?.quote && first && !/^(?:note|note-folder|all):|^ms-/.test(first) && first.includes(':'));
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir, wantBlocks ? first : null) : null;
@@ -2039,6 +2081,8 @@ export async function previewOutbound(
             willSend.push({
               ref: anchorRef || null,
               workId: anchor.workId || null,
+              ...(textId ? { textId } : {}),
+              ...(anchor.manuscriptId ? { manuscriptId: anchor.manuscriptId } : {}),
               kind: anchor.kind || inferKindFromRef(anchorRef),
               title: anchor.title || anchorRef || 'Anchored passage',
               text,
@@ -2090,7 +2134,7 @@ export async function previewOutbound(
   for (const item of Array.isArray(contextItems) ? contextItems : []) {
     if (!item || typeof item !== 'object') continue;
     const ref = normalizeRef(item.ref || item.textId || '');
-    const hit = matchExclusion(
+    let hit = matchExclusion(
       exclusions,
       ref,
       {
@@ -2101,6 +2145,20 @@ export async function previewOutbound(
       },
       archiveMap
     );
+    if (!hit && Array.isArray(item.extraTargets)) {
+      for (const extra of item.extraTargets) {
+        const blk = normalizeRef(typeof extra === 'string' ? extra : extra?.block || '');
+        if (!blk) continue;
+        const ch = blk.startsWith('t-') ? blk.split(/[:#]/)[0] : item.textId;
+        hit = matchExclusion(
+          exclusions,
+          blk,
+          { workId: item.workId, textId: ch, kind: 'block' },
+          archiveMap
+        );
+        if (hit) break;
+      }
+    }
     if (hit) {
       excluded.push({
         ref: ref || hit.ref,
@@ -2114,6 +2172,13 @@ export async function previewOutbound(
     willSend.push({
       ref: ref || null,
       workId: item.workId || null,
+      ...(item.textId ? { textId: item.textId } : {}),
+      ...(item.target ? { target: item.target } : {}),
+      ...(Array.isArray(item.extraTargets) && item.extraTargets.length ? { extraTargets: item.extraTargets } : {}),
+      ...(item.manuscriptId ? { manuscriptId: item.manuscriptId } : {}),
+      ...(Array.isArray(item.turnIds) && item.turnIds.length ? { turnIds: item.turnIds } : {}),
+      ...(Array.isArray(item.sources) && item.sources.length ? { sources: item.sources } : {}),
+      ...(item.unknownSince ? { unknownSince: item.unknownSince } : {}),
       kind: item.kind || inferKindFromRef(ref),
       title: item.title || ref || 'Passage',
       text: body,
@@ -2139,9 +2204,14 @@ export async function previewOutbound(
     }
     // What you once answered goes with it (agents/prompt.mjs).
     const body = [mem.claim || mem.text || mem.summary, mem.reply?.text && `Reader reply: ${String(mem.reply.text).replace(/\s*\n\s*/g, ' ')}`].filter(Boolean).join('\n');
+    const evidenceRefs = [
+      ...(typeof mem.target === 'string' && mem.target.trim() ? [mem.target.trim()] : []),
+      ...(Array.isArray(mem.evidence) ? mem.evidence.map((ev) => (typeof ev?.ref === 'string' ? ev.ref.trim() : '')).filter(Boolean) : []),
+    ];
     willSend.push({
       ref: mem.id || null,
       workId: null,
+      ...(evidenceRefs.length ? { evidenceRefs } : {}),
       kind: `agent-memory:${mem.kind || 'entry'}`,
       title: mem.claim || mem.title || mem.question || mem.id || 'Agent memory',
       text: body,
@@ -2199,6 +2269,11 @@ export async function recordOutbound(
     folder = null,
     items = [],
     excluded = [],
+    sources = null,
+    humanSources = null,
+    unknownSince = null,
+    promptHash = null,
+    anchorRef = null,
     promptChars = 0,
   } = {}
 ) {
@@ -2228,6 +2303,11 @@ export async function recordOutbound(
       return {
         ref: it.ref || null,
         ...(it.workId ? { workId: it.workId } : {}),
+        ...(it.textId ? { textId: it.textId } : {}),
+        ...(it.target ? { target: it.target } : {}),
+        ...(Array.isArray(it.extraTargets) && it.extraTargets.length ? { extraTargets: it.extraTargets } : {}),
+        ...(it.manuscriptId ? { manuscriptId: it.manuscriptId } : {}),
+        ...(Array.isArray(it.turnIds) && it.turnIds.length ? { turnIds: it.turnIds } : {}),
         kind: it.kind || inferKindFromRef(it.ref || ''),
         title: typeof it.title === 'string' ? it.title : (it.ref || ''),
         text: fullText,
@@ -2264,6 +2344,11 @@ export async function recordOutbound(
       ...(typeof folder === 'string' && folder ? { folder } : {}),
       items: cleanItems,
       excluded: cleanExcluded,
+      ...(Array.isArray(sources) ? { sources } : {}),
+      ...(Array.isArray(humanSources) ? { humanSources } : {}),
+      ...(unknownSince ? { unknownSince } : {}),
+      ...(typeof promptHash === 'string' && promptHash ? { promptHash } : {}),
+      ...(typeof anchorRef === 'string' && anchorRef ? { anchorRef } : {}),
       promptChars: pChars,
       totalChars: pChars + itemChars,
     };
@@ -2292,7 +2377,7 @@ export async function markUnsent(archiveDir, id, why) {
 /**
  * List outbound transmission records, newest first.
  */
-export async function listOutbound(archiveDir, { agent = null, threadId = null, source = null, folder = null, limit = 100 } = {}) {
+export async function listOutbound(archiveDir, { agent = null, threadId = null, source = null, folder = null, limit = 100, all = false } = {}) {
   const filePath = safeResolve(archiveDir, ...OUTBOUND_REL);
   const lines = await readOutboundLines(filePath);
   const records = [];
@@ -2310,6 +2395,9 @@ export async function listOutbound(archiveDir, { agent = null, threadId = null, 
     }
   }
   records.reverse();
+  if (all === true || limit === 0 || limit === Infinity) {
+    return records;
+  }
   const cap = Math.max(1, Math.min(1000, Number(limit) || 100));
   return records.slice(0, cap);
 }

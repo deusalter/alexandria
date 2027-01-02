@@ -251,18 +251,14 @@ export async function lookUp(archiveDir, asked) {
   const year = asked.year != null && asked.year !== '' && Number.isFinite(Number(asked.year))
     ? Number(asked.year)
     : (meta?.year ?? null);
-  const authorYear = asked.authorYear != null && asked.authorYear !== '' && Number.isFinite(Number(asked.authorYear))
-    ? Number(asked.authorYear)
-    : null;
-  const author = asked.author || meta?.author || null;
-  const translator = asked.translator || meta?.translator || null;
-  const title = asked.title || meta?.title || null;
-  const subjects = asked.subjects || meta?.subjects || null;
+  const author = meta?.author || null;
+  const translator = meta?.translator || null;
+  const title = meta?.title || null;
+  const subjects = meta?.subjects || null;
   const opts = {
     before: asked.before || '',
     after: asked.after || '',
     ...(year != null ? { year } : {}),
-    ...(authorYear != null ? { authorYear } : {}),
     ...(author ? { author } : {}),
     ...(translator ? { translator } : {}),
     ...(title ? { title } : {}),

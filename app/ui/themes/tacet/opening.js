@@ -5,7 +5,8 @@ import { heights, sheet } from '../../js/opening.js';
 
 export function opening(el, ctx) {
   const { lines } = ctx.title; if (!lines.length) return;
-  const u = scale, night = ctx.light === 'night', ink = night ? '227,223,211' : '18,20,25', I = ctx.initial, L = -ctx.room.left, R = ctx.room.right, H = Math.max(ctx.text?.y ?? 0, ctx.head.h, I ? I.y + I.h : 0);
+  const u = scale, night = ctx.light === 'night', ink = night ? '227,223,211' : '18,20,25', I = ctx.initial, L = -ctx.room.left, R = ctx.surface === 'settings' ? Math.min(ctx.room.right, ctx.head.w - 134 * u) : ctx.room.right, H = Math.max(ctx.text?.y ?? 0, ctx.head.h, I ? I.y + I.h : 0);
+  if (R <= L + 40 * u) return;
   const g = sheet(el, 't-staff', L, 0, R - L, H), staves = lines.map((l) => { const x = heights(g, ctx, l).x, mid = l.base - x / 2; return { mid, gap: x / 2 * .98, l }; });
   // One gap for all of them, as in a printed part, and none reaches into the next.
   const gap = Math.min(...staves.map((s) => s.gap), ...staves.slice(1).map((s, i) => (s.mid - staves[i].mid) / 5)), at = (s, k) => s.mid + (k - 2) * gap, start = Math.max(L + 10 * u, -30 * u), end = Math.min(R - 12 * u, Math.max(...lines.map((l) => l.x + l.w)) + 40 * u);

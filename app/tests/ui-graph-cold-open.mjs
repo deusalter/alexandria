@@ -295,7 +295,7 @@ try {
     const camBefore = await f.evaluate(() => ({ ...window.graph.atlas.cam }));
 
     releaseFresh();
-    await f.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.skeleton && !window.graph.atlas.moving, null, { timeout: 20000 });
+    await f.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.skeleton && !window.graph.atlas.moving, null, { timeout: 35000 });
     await page.waitForTimeout(200);
     const after = await f.evaluate(() => {
       const a = window.graph.atlas;

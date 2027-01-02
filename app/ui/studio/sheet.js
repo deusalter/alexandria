@@ -78,8 +78,8 @@ export function blankSheet(host, { ctx, open, table }) {
     e.preventDefault(); before.push(was.slice(shown.length), d); shown = text.value = was + from.getData('text/plain').replace(/[\r\n]+/g, '\n'); high(); keep(); start();
   });
   // Enter in the title goes on to the text, and the piece is begun; up from the first line leads to its title.
-  title.addEventListener('keydown', (e) => { if (e.isComposing) return; if (e.key === 'ArrowDown' || (e.key === 'Enter' && !e.ctrlKey && !e.metaKey)) { e.preventDefault(); e.stopPropagation(); text.focus(); if (e.key === 'Enter' && title.value.trim()) start(); } });
-  text.addEventListener('keydown', (e) => { if (e.key === 'ArrowUp' && !text.value.slice(0, text.selectionStart).includes('\n') && !e.shiftKey) { e.preventDefault(); title.focus(); } });
+  title.addEventListener('keydown', (e) => { if (e.isComposing) return; if ((e.key === 'ArrowDown' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) || (e.key === 'Enter' && !e.ctrlKey && !e.metaKey)) { e.preventDefault(); e.stopPropagation(); text.focus(); if (e.key === 'Enter' && title.value.trim()) start(); } });
+  text.addEventListener('keydown', (e) => { if (e.key === 'ArrowUp' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !text.value.slice(0, text.selectionStart).includes('\n')) { e.preventDefault(); title.focus(); } });
   page.addEventListener('mousedown', (e) => { if (e.target.closest('input, textarea')) return; e.preventDefault(); text.focus(); });
   let was = ''; const ro = new ResizeObserver(() => { const now = root.clientWidth + ' ' + root.clientHeight; if (now !== was && root.clientWidth) { was = now; dress(); } }); ro.observe(root);
   const faces = () => { if (!dead) dress(); }, off = () => { ro.disconnect(); document.fonts?.removeEventListener('loadingdone', faces); }; document.fonts?.addEventListener('loadingdone', faces);

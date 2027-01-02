@@ -10,6 +10,7 @@ import {
   createRunner,
   launchBrowser,
   startRealServer,
+  waitInPage,
 } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -246,7 +247,7 @@ try {
 
       // Release late chapter metadata and let repaint settle BEFORE Enter.
       textsGate.release();
-      await p.waitForFunction(async () => {
+      await waitInPage(p, async () => {
         const { A } = await import('/ui/js/archive.js');
         return A.isWorkTextsLoaded('w-headed-scan');
       });
@@ -294,7 +295,7 @@ try {
       await p.mouse.down();
 
       textsGate.release();
-      await p.waitForFunction(async () => {
+      await waitInPage(p, async () => {
         const { A } = await import('/ui/js/archive.js');
         return A.isWorkTextsLoaded('w-headed-scan');
       });
@@ -342,7 +343,7 @@ try {
       }
 
       textsGate.release();
-      await p.waitForFunction(async () => {
+      await waitInPage(p, async () => {
         const { A } = await import('/ui/js/archive.js');
         return A.isWorkTextsLoaded('w-headed-scan');
       });
@@ -413,7 +414,7 @@ try {
       }
 
       releaseSessions();
-      await p.waitForFunction(async () => {
+      await waitInPage(p, async () => {
         const { cachedReadingSessions } = await import('/ui/js/book-summary.js');
         return Boolean(cachedReadingSessions());
       });

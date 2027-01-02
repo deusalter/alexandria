@@ -131,7 +131,7 @@ function makeBookNames(w, box, cls) {
   takesBack(box, () => given);
   const held = h('div', { class: cls }, names);
   box.addEventListener('input', () => { if (!names.hidden) held.style.minHeight = held.offsetHeight + 'px'; names.sync(); });
-  box.addEventListener('keydown', e => { if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault(); });
+  box.addEventListener('keydown', e => { if (e.key === 'ArrowDown' && !e.ctrlKey && !e.metaKey && !e.altKey && !box.value.trim() && names.first()) e.preventDefault(); });
   return { el: held, sync: () => names.sync() };
 }
 

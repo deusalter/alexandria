@@ -7,7 +7,7 @@ import { layoutMargins } from './page.js';
 import { state } from './state.js';
 
 // ---------- @handles ----------
-const HANDLE = /^@([a-zA-Z]+)\s*/;
+const HANDLE = /^\s*@([a-zA-Z]+)\s*/;
 /** The agent a line is addressed to ("@cl what is this" is Claude), among those allowed, or null. */
 export function addressee(line, allowed = AGENTS) {
   const m = HANDLE.exec(line), name = m && m[1].toLowerCase(), pool = Array.isArray(allowed) ? allowed : AGENTS;

@@ -1,5 +1,5 @@
 // Book and author era resolution plus dictionary-mark classifiers for historical sense ordering.
-// Everything here works solely from book metadata (year, author, translator, subjects) and explicit
+// Everything here works solely from book metadata (year, author, translator) and explicit
 // wording/marks already present in Open English WordNet and Webster's 1913 definitions.
 
 // Classic pre-1950 English-language authors (approximate death or peak publication year).
@@ -139,8 +139,8 @@ function cleanPersonName(raw) {
   return s;
 }
 
-/** Extracts a year from life-date or century strings in author/subjects metadata (e.g. "1857-1924", "19th century"). */
-function yearFromText(raw) {
+/** Extracts a year from author/translator life-date strings (e.g. "1857-1924", "450 BC"). */
+function yearFromLifeDates(raw) {
   const s = String(raw || '');
   if (!s) return null;
   const span = /\b(\d{3,4})\s*[-–—]\s*(\d{3,4})\b/.exec(s);
@@ -153,10 +153,6 @@ function yearFromText(raw) {
   }
   const bc = /\b(\d{2,4})\s*b\.?c\.?\b/i.exec(s);
   if (bc) return -Number(bc[1]);
-  const early = /\bearly works to (\d{4})\b/i.exec(s);
-  if (early) return Number(early[1]) - 50;
-  const cent = /\b(1[4-9])(?:th)\s+century\b/i.exec(s);
-  if (cent) return (Number(cent[1]) - 1) * 100 + 50;
   return null;
 }
 
@@ -168,7 +164,8 @@ function parseYear(v) {
 
 /**
  * Resolves the effective historical year of the English prose a reader is looking at.
- * Uses the book's year, author's year (explicit, life dates, or classic table), translator, and subjects.
+ * Uses only the book's own year of publication and the author/translator era where known.
+ * Subject headings describe what a book is about, never when its prose was written.
  */
 export function effectiveYear(opts) {
   if (!opts || typeof opts !== 'object') return null;
@@ -179,18 +176,12 @@ export function effectiveYear(opts) {
 
   let translatorYr = null;
   if (opts.translator) {
-    translatorYr = yearFromText(opts.translator) ?? CLASSIC_TRANSLATORS.get(translatorName) ?? null;
+    translatorYr = yearFromLifeDates(opts.translator) ?? CLASSIC_TRANSLATORS.get(translatorName) ?? null;
   }
 
   let authorYr = explicitAuthorYr;
   if (authorYr == null && opts.author) {
-    authorYr = yearFromText(opts.author) ?? CLASSIC_AUTHORS.get(authorName) ?? null;
-  }
-  if (authorYr == null && Array.isArray(opts.subjects)) {
-    for (const subj of opts.subjects) {
-      const y = yearFromText(subj);
-      if (y != null) { authorYr = y; break; }
-    }
+    authorYr = yearFromLifeDates(opts.author) ?? CLASSIC_AUTHORS.get(authorName) ?? null;
   }
 
   // Modern translation of an older non-English work: keep the book's own (modern) year.
@@ -249,6 +240,48 @@ export function isModernSlangSense(def) {
 export function isArchaicSense(def, tag = null) {
   if (tag === 'dated') return true;
   return Boolean(def && ARCHAIC_MARK_RE.test(def));
+}
+
+const SWEAR_WORDS = new Set(['oath', 'curse', 'expletive', 'swearing']);
+const SWEAR_ADJS = /\b(?:dreadful|fearful|terrible|horrible|frightful|round|hearty|mighty|fierce|loud|rough|coarse|foul|vile|wicked|profane|blasphemous|impious|angry|sharp|sudden|low|deep|hoarse|savage|bitter|ugly|nasty|unprintable|choice|salty|ripe|muttered|stifled|suppressed|strangled|explosive|ringing|thundering|tremendous|shocking|appalling|startling|emphatic|impatient|violent|wild|godless|heathen|drunken)\b/i;
+const SWEAR_VERBS = /\b(?:utter(?:ed|ing|s)?|mutter(?:ed|ing|s)?|rap(?:ped|ping)?\s+out|let\s+(?:out|fly|loose|slip)|cried(?:\s+out)?|shout(?:ed|ing)?|roar(?:ed|ing)?|growl(?:ed|ing)?|bellow(?:ed|ing)?|snarl(?:ed|ing)?|hiss(?:ed|ing)?|spat|spit(?:ting)?|blurt(?:ed|ing)?|exclaim(?:ed|ing)?|thunder(?:ed|ing)?|bark(?:ed|ing)?|grunt(?:ed|ing)?|groan(?:ed|ing)?|gasp(?:ed|ing)?|yell(?:ed|ing)?|scream(?:ed|ing)?|vent(?:ed|ing)?|ejaculat(?:ed|ing)?|explod(?:ed|ing)?|burst\s+out|broke\s+out|heap(?:ed|ing)?|pour(?:ed|ing)?|flung|hurl(?:ed|ing)?|spake|swore)\b/i;
+const SWEAR_PHRASES = /\b(?:volley|string|torrent|stream|shower|storm|burst|round|mouthful|broadside)\s+of\b|\bunder\s+(?:his|her|my|their|its|one's)\s+breath\b|\b(?:between|through)\s+(?:his|her|my|their)\s+(?:teeth|clenched\s+teeth)\b|\bin\s+(?:anger|rage|fury|wrath|frustration|pain|surprise|impatience)\b|\b(?:angrily|furiously|impatiently|aloud)\b/i;
+const OATH_SOLEMN = /\b(?:solemn|sacred|holy|binding|official|coronation|hippocratic|allegiance|fealty|office|loyalty|court|judge|magistrate|jury|perjury|witness|testif(?:y|ied)|bible|scripture|altar|pledge|vow|without\s+an?)\b|\b(?:take|took|taken|taking|keep|kept|break|broke|broken|under|by\s+my|on\s+my|upon\s+my)\s+(?:an?\s+|his\s+|her\s+|my\s+|their\s+|the\s+)?$/i;
+const CURSE_SPELL = /\b(?:laid|lay|cast|put|lifted|lift|break|broke|broken|under)\s+(?:a\s+|an\s+|the\s+|this\s+|that\s+)?(?:[a-z]+\s+){0,2}$|\b(?:ancestral|family|house|heirs|lineage|witch|sorcerer|spell|hex|blight|plague|supernatural|affliction)\b|\bupon\s+(?:the|his|her|this|that|them|us|him|me|all)\b/i;
+const EXPLETIVE_GRAMMAR = /\b(?:grammar|grammatical|metrical|meter|metre|verse|syllable|syntactic|syntax|fill(?:ing|er)?|redundant|pleonastic|dummy|pronoun|clause)\b/i;
+
+/** True when a sentence with "oath", "curse", "expletive", or "swearing" is about swearing/profanity. */
+export function isSwearingContext(before, after, word) {
+  const self = String(word || '').toLowerCase();
+  if (!SWEAR_WORDS.has(self)) return false;
+  const sentBefore = String(before || '').split(/[.!?\n]/).pop() || '';
+  const sentAfter = String(after || '').split(/[.!?\n]/)[0] || '';
+  const clauseBefore = String(before || '').split(/[.!?;:\u2014\u2013\n]/).pop() || '';
+  const ctx = `${sentBefore} ${sentAfter}`;
+  if (!ctx.trim()) return false;
+  if (self === 'oath' && (OATH_SOLEMN.test(sentBefore) || /\b(?:of\s+(?:allegiance|fealty|office|loyalty|secrecy)|before\s+the\s+court|upon\s+the\s+bible|to\s+tell\s+the\s+truth)\b/i.test(sentAfter))) {
+    return false;
+  }
+  if (self === 'curse' && (CURSE_SPELL.test(sentBefore) || /\bupon\s+(?:the|his|her|this|that|them|us|him|me|all)\b/i.test(sentAfter))) {
+    return false;
+  }
+  if (self === 'expletive' && EXPLETIVE_GRAMMAR.test(ctx)) {
+    return false;
+  }
+  if (self === 'swearing' && OATH_SOLEMN.test(ctx)) {
+    return false;
+  }
+  if (/\bwith\s+(?:a|an|one)\s+(?:[a-z'-]+\s+){0,2}$/i.test(clauseBefore)) return true;
+  if (SWEAR_ADJS.test(clauseBefore)) return true;
+  if (SWEAR_PHRASES.test(ctx)) return true;
+  if (SWEAR_VERBS.test(sentBefore)) {
+    // "swore" alone can be solemn ("swore an oath to defend"); require a swearing cue when verb is "swore" on "oath".
+    if (self === 'oath' && /\bswore\b/i.test(sentBefore) && !SWEAR_ADJS.test(ctx) && !SWEAR_PHRASES.test(ctx)) {
+      return false;
+    }
+    return true;
+  }
+  return false;
 }
 
 // Era-tiered anachronism rules: [maxYear, defRegex, allowIfContextRegex].

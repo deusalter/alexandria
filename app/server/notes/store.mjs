@@ -25,6 +25,7 @@ import {
   otherAt,
   statHere,
   untilKept,
+  DEFAULT_LOCK_WAIT_MS,
   translateWriteError,
   wordCount,
 } from '../fs-atomic.mjs';
@@ -85,8 +86,8 @@ import {
 import { isFileHeldArrived, isFolderHeldArrived, listNotePaths, noteOwnAppFile, noteOwnAppFolder, noteOwnAppPaths } from '../sync/folder-arrival.mjs';
 import {
   acknowledgeLocalFileChange,
+  createWaitingCopyChecker,
   findIdenticalWaitingCopiesForFile,
-  isWaitingIdenticalCopy,
   noteLocalFileMove,
 } from '../sync/identical-hold.mjs';
 import { fieldsIn } from './fields.mjs';
@@ -558,9 +559,9 @@ async function versionsBeside(root, fromPath, toPath) {
 async function moveFileOrDirAtomic(srcAbs, destAbs, free = () => {}) {
   await ensureDir(path.dirname(destAbs));
   let lastErr = null;
-  // Windows moves no folder while a file in it is open, and its notes may be read just now: that takes a little longer.
-  const tries = (await fsp.stat(srcAbs).catch(() => null))?.isDirectory() ? 15 : 6;
-  for (let attempt = 0; attempt < tries; attempt++) {
+  const startedAt = Date.now();
+  const delays = [25, 50, 75, 100, 150, 200, 250];
+  for (let attempt = 0; ; attempt++) {
     try {
       free();
       wrote(srcAbs, destAbs);
@@ -568,9 +569,11 @@ async function moveFileOrDirAtomic(srcAbs, destAbs, free = () => {}) {
       return;
     } catch (err) {
       lastErr = err;
-      if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')) {
-        await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
-        continue;
+      if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY' || err.code === 'UNKNOWN')) {
+        if (Date.now() - startedAt < DEFAULT_LOCK_WAIT_MS) {
+          await new Promise((r) => setTimeout(r, delays[Math.min(attempt, delays.length - 1)]));
+          continue;
+        }
       }
       if (err && err.code === 'ENOENT') throw httpError(404, 'It is not here any more.'); // another program took it away a moment ago
       if (err && err.code === 'EXDEV') {
@@ -578,10 +581,9 @@ async function moveFileOrDirAtomic(srcAbs, destAbs, free = () => {}) {
         await fsp.rm(srcAbs, { recursive: true, force: true });
         return;
       }
-      throw err;
+      throw translateWriteError(err, destAbs || srcAbs);
     }
   }
-  throw translateWriteError(lastErr);
 }
 
 function safeNotifyDataIndex(archiveDir, relNotePaths = null) {
@@ -624,6 +626,49 @@ async function forDisplay(archiveDir, sync, partial) {
  * latest `updated` ISO timestamp across its subtree, and `allowAgents`. With `forAgents` each also
  * says how many of its notes an agent may read (`open`): a note or a folder in it can be private by itself.
  */
+// Recent folder moves/renames per archive so another window whose side list is still open
+// in the old folder path can follow the folder to its new path cleanly.
+const recentFolderMoves = new Map(); // archiveKey -> Array<{ from, to, at }>
+const MAX_RECENT_FOLDER_MOVES = 64;
+
+function recordFolderMove(archiveDir, fromRel, toRel) {
+  const from = String(fromRel || '').normalize('NFC');
+  const to = String(toRel || '').normalize('NFC');
+  if (!from || !to || from === to) return;
+  const key = path.resolve(archiveDir);
+  const list = recentFolderMoves.get(key) || [];
+  list.push({ from, to, at: Date.now() });
+  if (list.length > MAX_RECENT_FOLDER_MOVES) list.splice(0, list.length - MAX_RECENT_FOLDER_MOVES);
+  recentFolderMoves.set(key, list);
+}
+
+async function resolveMovedFolder(archiveDir, folderNorm) {
+  const key = path.resolve(archiveDir);
+  const list = recentFolderMoves.get(key);
+  if (!list || !list.length) return null;
+  let cur = String(folderNorm || '').normalize('NFC');
+  let afterIdx = -1;
+  let changed = false;
+  for (let steps = 0; steps < list.length; steps++) {
+    let matchIdx = -1;
+    for (let i = list.length - 1; i > afterIdx; i--) {
+      const m = list[i];
+      if (cur === m.from || cur.startsWith(`${m.from}/`)) {
+        matchIdx = i;
+        break;
+      }
+    }
+    if (matchIdx === -1) break;
+    const m = list[matchIdx];
+    cur = cur === m.from ? m.to : m.to + cur.slice(m.from.length);
+    afterIdx = matchIdx;
+    changed = true;
+  }
+  if (!changed || cur === folderNorm) return null;
+  const st = await pathStat(safeResolve(notesRootDir(archiveDir), cur));
+  return st && st.isDirectory() ? cur : null;
+}
+
 export async function getNotesTree(
   archiveDir,
   { folder = '', includeAttachments = true, sync = false, forAgents = false, partial = false, allFolders: wantAllFolders = false } = {}
@@ -794,10 +839,18 @@ export async function getNotesTree(
 
   const trail = buildTrail(folderNorm);
   const currentAllowAgents = evaluateAgentAccess(privacyDoc, folderNorm, { isFolder: true }).allowed;
+  let folderExists = !folderNorm || knownFolders.has(folderNorm);
+  if (!folderExists) {
+    const st = await pathStat(safeResolve(notesRootDir(archiveDir), folderNorm));
+    folderExists = Boolean(st && st.isDirectory());
+  }
+  const movedTo = !folderExists ? await resolveMovedFolder(archiveDir, folderNorm) : null;
 
   return {
     root: folderNorm,
     folder: folderNorm,
+    exists: folderExists,
+    ...(movedTo ? { movedTo } : {}),
     allowAgents: currentAllowAgents,
     trail,
     folders: foldersOut,
@@ -817,6 +870,162 @@ export async function getNotesTree(
       notes: totalNotes,
       attachments: totalAttachments,
       folders: knownFolders.size,
+    },
+  };
+}
+
+/**
+ * Fast all-notes catalogue snapshot from the SQLite index (reads no note files from disk and fetches
+ * opening text only for the top `recent` notes): returns recent notes with openings, each top-level
+ * folder's count, direct subfolders, and top `perFolder` notes (without openings), plus loose root notes.
+ */
+export async function getNotesCatalogue(
+  archiveDir,
+  { recent = 4, perFolder = 7, looseLimit = 21, sort = 'name', sync = false } = {}
+) {
+  const { db, folders: allFolders } = await forDisplay(archiveDir, Boolean(sync), true);
+  const recentLimit = Math.max(0, Math.min(12, Number(recent) || 4));
+  const folderLimit = Math.max(1, Math.min(24, Number(perFolder) || 7));
+  const looseCap = Math.max(folderLimit, Math.min(5000, Number(looseLimit) || 21));
+
+  const recentRows = recentLimit
+    ? db.prepare(`
+        SELECT path, folder, name, title, opening, mtime_ms
+        FROM files
+        WHERE kind IN ('markdown', 'text')
+        ORDER BY mtime_ms DESC, path ASC
+        LIMIT ?
+      `).all(recentLimit)
+    : [];
+
+  const totalRow = db.prepare(`
+    SELECT COUNT(*) AS total
+    FROM files
+    WHERE kind IN ('markdown', 'text')
+  `).get();
+  const total = Number(totalRow?.total || 0);
+
+  const aggRows = db.prepare(`
+    SELECT folder, COUNT(*) AS notes, MAX(mtime_ms) AS max_mtime
+    FROM files
+    WHERE kind IN ('markdown', 'text')
+    GROUP BY folder
+  `).all();
+
+  const byTop = new Map();
+  const subsByTop = new Map();
+  let looseTotal = 0;
+
+  const ensureTop = (top) => {
+    let rec = byTop.get(top);
+    if (!rec) {
+      rec = { path: top, name: top, count: 0, maxMtime: 0, subs: [], notes: [] };
+      byTop.set(top, rec);
+    }
+    return rec;
+  };
+  const noteSub = (folderPath) => {
+    const slash = folderPath.indexOf('/');
+    if (slash < 0) return;
+    const top = folderPath.slice(0, slash);
+    const rest = folderPath.slice(slash + 1);
+    const child = rest.includes('/') ? rest.slice(0, rest.indexOf('/')) : rest;
+    if (!child) return;
+    let set = subsByTop.get(top);
+    if (!set) subsByTop.set(top, (set = new Set()));
+    set.add(child);
+  };
+
+  for (const f of allFolders || []) {
+    if (typeof f !== 'string' || !f) continue;
+    const slash = f.indexOf('/');
+    const top = slash < 0 ? f : f.slice(0, slash);
+    ensureTop(top);
+    if (slash >= 0) noteSub(f);
+  }
+  for (const r of aggRows) {
+    const f = r.folder || '';
+    const count = Number(r.notes || 0);
+    const maxM = Number(r.max_mtime || 0);
+    if (!f) {
+      looseTotal += count;
+      continue;
+    }
+    const slash = f.indexOf('/');
+    const top = slash < 0 ? f : f.slice(0, slash);
+    const rec = ensureTop(top);
+    rec.count += count;
+    if (maxM > rec.maxMtime) rec.maxMtime = maxM;
+    if (slash >= 0) noteSub(f);
+  }
+
+  const recentPaths = recentRows.map((r) => r.path);
+  const notIn = recentPaths.length ? `AND path NOT IN (${recentPaths.map(() => '?').join(',')})` : '';
+  const rankedRows = total > recentRows.length
+    ? db.prepare(`
+        WITH ranked AS (
+          SELECT
+            path, folder, name, title, mtime_ms,
+            CASE WHEN instr(folder, '/') > 0 THEN substr(folder, 1, instr(folder, '/') - 1) ELSE folder END AS top_folder,
+            ROW_NUMBER() OVER (
+              PARTITION BY CASE WHEN instr(folder, '/') > 0 THEN substr(folder, 1, instr(folder, '/') - 1) ELSE folder END
+              ORDER BY mtime_ms DESC, path ASC
+            ) AS rn
+          FROM files
+          WHERE kind IN ('markdown', 'text') ${notIn}
+        )
+        SELECT path, folder, name, title, mtime_ms, top_folder
+        FROM ranked
+        WHERE rn <= CASE WHEN top_folder = '' THEN ? ELSE ? END
+        ORDER BY top_folder ASC, rn ASC
+      `).all(...recentPaths, looseCap, folderLimit)
+    : [];
+
+  const looseNotes = [];
+  for (const r of rankedRows) {
+    const item = { path: r.path, folder: r.folder, name: r.name, title: r.title, mtimeMs: r.mtime_ms };
+    if (!r.top_folder) looseNotes.push(item);
+    else ensureTop(r.top_folder).notes.push(item);
+  }
+
+  const cmpName = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  for (const [top, rec] of byTop.entries()) {
+    const subs = subsByTop.get(top);
+    rec.subs = subs ? [...subs].sort(cmpName).map((name) => ({ path: `${top}/${name}`, name })) : [];
+  }
+
+  const folders = [...byTop.values()];
+  if (sort === 'updated') {
+    const root = notesRootDir(archiveDir);
+    await Promise.all(
+      folders
+        .filter((f) => f.count === 0 && f.maxMtime === 0)
+        .map(async (f) => {
+          const st = await pathStat(path.join(root, f.path)).catch(() => null);
+          if (st?.mtimeMs) f.maxMtime = st.mtimeMs;
+        })
+    );
+    folders.sort((a, b) => (b.maxMtime - a.maxMtime) || cmpName(a.name, b.name));
+  } else {
+    folders.sort((a, b) => cmpName(a.name, b.name));
+  }
+
+  const recentLoose = recentRows.filter((r) => !r.folder).length;
+  return {
+    total,
+    recent: recentRows.map((r) => ({
+      path: r.path,
+      folder: r.folder,
+      name: r.name,
+      title: r.title,
+      opening: r.opening || '',
+      mtimeMs: r.mtime_ms,
+    })),
+    folders,
+    loose: {
+      count: looseTotal,
+      remaining: Math.max(0, looseTotal - recentLoose),
+      notes: looseNotes,
     },
   };
 }
@@ -1051,8 +1260,9 @@ export async function listNotes(
 
   const visibleRows = [];
   let hiddenWaiting = 0;
+  const isWaitingCopy = createWaitingCopyChecker(archiveDir);
   for (const r of rows) {
-    if (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${r.path}`, { checkSiblings: originalsOfNote(r.path).length > 0 })) {
+    if (await isWaitingCopy(`memory/notes/${r.path}`, { checkSiblings: originalsOfNote(r.path).length > 0 })) {
       hiddenWaiting += 1;
       continue;
     }
@@ -1238,6 +1448,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
       opening: parsed.opening || '',
       updated: new Date(mtimeMs).toISOString(),
       mtimeMs,
+      birthtimeMs: st.birthtimeMs > 0 ? Math.round(st.birthtimeMs) : null,
       rev,
       size,
       words: parsed.words,
@@ -1391,7 +1602,7 @@ async function missingAncestorFolders(root, relPath, isFolder) {
  */
 export async function createNote(
   archiveDir,
-  { path: rawPath, folder = '', title = '', content = '', clientKey = null, expectedRev = null, unique = false, keepClosed = false, startClosed = false } = {}
+  { path: rawPath, folder = '', title = '', content = '', clientKey = null, expectedRev = null, unique = false, keepClosed = false, keepHeld = false, startClosed = false } = {}
 ) {
   if (rawPath !== undefined && rawPath !== null && typeof rawPath !== 'string') {
     throw httpError(400, 'Note path must be a string.');
@@ -1535,16 +1746,16 @@ export async function createNote(
     await wroteHere(archiveDir, relPath, content, { isNew: true }).catch(() => {});
     // Looked at again as the words go into place: another program may have made the file meanwhile.
     await atomicWriteFile(absPath, content, 'utf8', { lastLook: taken });
-    if (!keepClosed && !startClosed) {
+    if (!startClosed) {
       if (!relPath.includes('/')) {
-        await openIfNeededForApp(archiveDir, relPath, false).catch(() => false);
-        await noteOwnAppFile(archiveDir, relPath).catch(() => {});
+        if (!keepClosed) await openIfNeededForApp(archiveDir, relPath, false).catch(() => false);
+        if (!keepHeld) await noteOwnAppFile(archiveDir, relPath).catch(() => {});
       } else if (newlyCreatedFolders.length > 0) {
-        if (!newlyCreatedFolders[0].includes('/')) {
+        if (!keepClosed && !newlyCreatedFolders[0].includes('/')) {
           await openIfNeededForApp(archiveDir, newlyCreatedFolders[0], true).catch(() => false);
         }
-        await noteOwnAppPaths(archiveDir, { folders: newlyCreatedFolders, files: [relPath] }).catch(() => {});
-      } else {
+        if (!keepHeld) await noteOwnAppPaths(archiveDir, { folders: newlyCreatedFolders, files: [relPath] }).catch(() => {});
+      } else if (!keepHeld) {
         await noteOwnAppFile(archiveDir, relPath).catch(() => {});
       }
     }
@@ -1576,7 +1787,7 @@ export async function keepBeside(archiveDir, relPath, content, { closed = false 
     if (there) continue;
     await closeAsBefore(archiveDir, at, its, false, { closed: saved });
     try {
-      return await createNote(archiveDir, { path: its, content, keepClosed });
+      return await createNote(archiveDir, { path: its, content, keepClosed, keepHeld: keepClosed });
     } catch (err) {
       if (err.statusCode !== 409 || k > 50) throw err;
     }
@@ -1591,12 +1802,13 @@ export async function saveNote(
   archiveDir,
   relPath,
   content,
-  { expectedRev = null, expectedMtimeMs = null, priorContent = null, allowEncodingConversion = false, startClosed = false } = {}
+  { expectedRev = null, expectedMtimeMs = null, priorContent = null, saveKey = null, allowEncodingConversion = false, startClosed = false } = {}
 ) {
   const requestedPath = validateRelPath(relPath);
   if (typeof content !== 'string') {
     throw httpError(400, 'Note content must be a string.');
   }
+  const sKey = cleanClientKey(saveKey);
   let checkRev = false;
   let wantedRev = null;
   if (expectedRev !== null && expectedRev !== undefined) {
@@ -1629,6 +1841,7 @@ export async function saveNote(
 
     const prevDiskMs = Math.round(st.mtimeMs);
     const currentRev = contentRevision(existingBuf);
+    const nextRev = contentRevision(content);
     const makeConflict = (buf = existingBuf, ms = prevDiskMs) => {
       const there = decodeStrictUtf8(buf);
       const err = httpError(409, 'This note changed on disk since you opened it.');
@@ -1639,8 +1852,20 @@ export async function saveNote(
       return err;
     };
 
+    // A repeated saveKey succeeds only while disk still holds the exact text that key wrote (same hash),
+    // returning that text's version. Otherwise fall through as an ordinary save against expectedRev.
+    if (sKey) {
+      const done = lookupClientKey(archiveDir, 'note-save', sKey);
+      if (done?.path === normPath && done.rev === nextRev && currentRev === done.rev) {
+        return getNote(archiveDir, normPath, { alreadyQueued: true, written: { content, mtimeMs: prevDiskMs } });
+      }
+    }
+
     // The same words are there already: a closing window sends its last ones twice.
-    if (existingDecoded.ok && existingDecoded.text === content) return getNote(archiveDir, normPath, { alreadyQueued: true });
+    if (existingDecoded.ok && existingDecoded.text === content) {
+      if (sKey) rememberClientKey(archiveDir, 'note-save', sKey, { path: normPath, rev: currentRev });
+      return getNote(archiveDir, normPath, { alreadyQueued: true, written: { content, mtimeMs: prevDiskMs } });
+    }
 
     const matchesPrior = typeof priorContent === 'string' && existingDecoded.ok && existingDecoded.text === priorContent;
     if (checkRev) {
@@ -1655,7 +1880,6 @@ export async function saveNote(
 
     // Any replacement whose prior text was not confirmed by hash goes to archive .trash/ first, and so does what the
     // page knew if much of it goes.
-    const nextRev = contentRevision(content);
     let trashBackupPath = null;
     const confirmed = (checkRev || matchesPrior) && existingDecoded.ok;
     if (nextRev !== currentRev && !confirmed) {
@@ -1684,6 +1908,7 @@ export async function saveNote(
       }
       throw writeErr;
     }
+    if (sKey) rememberClientKey(archiveDir, 'note-save', sKey, { path: normPath, rev: nextRev });
 
     // Guarantee mtime advances strictly beyond prevDiskMs so concurrent saves with
     // the same expectedMtimeMs within the same millisecond always detect a conflict.
@@ -1732,7 +1957,7 @@ export async function createFolder(archiveDir, folderPath) {
 /**
  * Save a binary or text attachment atomically inside `memory/notes/`.
  */
-export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = false } = {}) {
+export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = false, keepClosed = false } = {}) {
   const requested = validateRelPath(relPath);
   return enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
@@ -1757,10 +1982,10 @@ export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = 
     await atomicWriteFile(absPath, buffer, 'utf8', { lastLook });
     if (!existingStat) {
       if (!normPath.includes('/')) {
-        await openIfNeededForApp(archiveDir, normPath, false).catch(() => false);
+        if (!keepClosed) await openIfNeededForApp(archiveDir, normPath, false).catch(() => false);
         await noteOwnAppFile(archiveDir, normPath).catch(() => {});
       } else if (newlyCreatedFolders.length > 0) {
-        if (!newlyCreatedFolders[0].includes('/')) {
+        if (!keepClosed && !newlyCreatedFolders[0].includes('/')) {
           await openIfNeededForApp(archiveDir, newlyCreatedFolders[0], true).catch(() => false);
         }
         await noteOwnAppPaths(archiveDir, { folders: newlyCreatedFolders, files: [normPath] }).catch(() => {});
@@ -2551,6 +2776,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       isFolder: isDir,
       extraMoves: versions.map(([f, t]) => [`memory/notes/${f}`, `memory/notes/${t}`]),
     }).catch(() => {});
+    if (isDir) recordFolderMove(archiveDir, fromPath, toPath);
 
     return {
       moved: {
@@ -2720,12 +2946,12 @@ export async function trashPath(
     const baseName = path.posix.basename(normPath);
     const trashRelPath = `${trashId}/${baseName}`;
     const destAbs = safeResolve(archiveDir, 'trash', 'notes', trashId, baseName);
-    const wentAt = nowIsoMs();
     const was = rulesIn(await readPrivacyDoc(archiveDir), normPath, isDir); // another may take its name, and be opened, before it comes back
     const held = isDir
       ? await isFolderHeldArrived(archiveDir, normPath).catch(() => false)
       : await isFileHeldArrived(archiveDir, normPath).catch(() => false);
     await lookForYours(archiveDir, root); // another program may have written over it a moment ago
+    const wentAt = nowIsoMs();
 
     const entry = {
       id: trashId,
@@ -2769,6 +2995,38 @@ export async function trashPath(
     safeNotifyDataIndex(archiveDir, isDir ? null : [normPath, ...movedCopyNoteRels]);
 
     return { trashed: entry };
+  });
+}
+
+const IGNORABLE_OS_DIR_ENTRIES = new Set(['.ds_store', 'desktop.ini', 'thumbs.db']);
+
+/**
+ * Copy a note's bytes into Notes > Trash (`trash/notes/`) under the note's own name without
+ * removing the live file, so it appears in Notes > Trash and can be restored later.
+ */
+export async function copyNoteToTrash(archiveDir, relPath, contentBuf) {
+  const normPath = validateRelPath(relPath);
+  return enqueueWrite(archiveDir, async () => {
+    const trashId = `tr-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+    const baseName = path.posix.basename(normPath);
+    const trashRelPath = `${trashId}/${baseName}`;
+    const destAbs = safeResolve(archiveDir, 'trash', 'notes', trashId, baseName);
+    const was = rulesIn(await readPrivacyDoc(archiveDir), normPath, false);
+    const held = await isFileHeldArrived(archiveDir, normPath).catch(() => false);
+    const entry = {
+      id: trashId,
+      originalPath: normPath,
+      trashRelPath,
+      isDir: false,
+      trashedAt: new Date().toISOString(),
+      rules: was,
+      ...(held ? { held: true } : {}),
+    };
+    await atomicWriteFile(destAbs, contentBuf);
+    const entries = await readTrashEntries(archiveDir);
+    entries.push(entry);
+    await writeTrashEntries(archiveDir, entries);
+    return entry;
   });
 }
 
@@ -2819,25 +3077,70 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
       throw httpError(404, 'Trashed file is no longer on disk.');
     }
     const there = await pathStat(destAbs);
+    let fillEmptyDir = false;
+    let ignorableInDest = [];
     if (there) {
-      if (targetPath) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
-      const { dir, name, ext } = path.posix.parse(destRel);
-      const [called, kind] = entry.isDir ? [name + ext, ''] : [name, ext];
-      if (!entry.isDir && there.isFile() && (await fsp.readFile(srcAbs)).equals(await fsp.readFile(destAbs))) {
-        throw httpError(409, `“${called}” is there already, word for word.`);
+      if (entry.isDir && there.isDirectory()) {
+        const kids = await fsp.readdir(destAbs).catch(() => null);
+        if (Array.isArray(kids) && kids.every((k) => IGNORABLE_OS_DIR_ENTRIES.has(k.toLowerCase()))) {
+          let allFiles = true;
+          for (const k of kids) {
+            const ks = await pathStat(path.join(destAbs, k));
+            if (!ks || !ks.isFile()) { allFiles = false; break; }
+          }
+          if (allFiles) {
+            fillEmptyDir = true;
+            ignorableInDest = kids;
+          }
+        }
       }
-      for (let n = 2; await pathStat(destAbs); n++) {
-        destRel = path.posix.join(dir, `${called} ${n}${kind}`);
-        destAbs = await assertNoSymlinkEscape(root, destRel);
+      if (!fillEmptyDir) {
+        if (targetPath) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
+        const { dir, name, ext } = path.posix.parse(destRel);
+        const [called, kind] = entry.isDir ? [name + ext, ''] : [name, ext];
+        if (!entry.isDir && there.isFile() && (await fsp.readFile(srcAbs)).equals(await fsp.readFile(destAbs))) {
+          throw httpError(409, `“${called}” is there already, word for word.`);
+        }
+        for (let n = 2; await pathStat(destAbs); n++) {
+          destRel = path.posix.join(dir, `${called} ${n}${kind}`);
+          destAbs = await assertNoSymlinkEscape(root, destRel);
+        }
       }
     }
-    const beforeRes = await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null, { trashedAt: entry.trashedAt });
+    let beforeRes = await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null, { trashedAt: entry.trashedAt });
     if (entry.rules) await comesBack(archiveDir, srcAbs, destRel, entry.isDir).catch(() => {});
 
     const newlyCreatedFolders = await missingAncestorFolders(root, destRel, entry.isDir);
-    await moveFileOrDirAtomic(srcAbs, destAbs, () => {
-      if (isThere(destAbs)) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
-    });
+    if (fillEmptyDir) {
+      try {
+        // The system's own files go to .trash, never deleted; one that will not move leaves the folder not empty.
+        for (const k of ignorableInDest) {
+          await moveToTrash(archiveDir, path.join(destAbs, k)).catch(() => {});
+        }
+        await fsp.rmdir(destAbs);
+      } catch (rmErr) {
+        if (rmErr && (rmErr.code === 'ENOTEMPTY' || rmErr.code === 'EEXIST')) {
+          fillEmptyDir = false;
+          const { dir, name, ext } = path.posix.parse(destRel);
+          const called = name + ext;
+          for (let n = 2; await pathStat(destAbs); n++) {
+            destRel = path.posix.join(dir, `${called} ${n}`);
+            destAbs = await assertNoSymlinkEscape(root, destRel);
+          }
+          beforeRes = await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null, { trashedAt: entry.trashedAt });
+        } else {
+          throw rmErr;
+        }
+      }
+    }
+    try {
+      await moveFileOrDirAtomic(srcAbs, destAbs, () => {
+        if (isThere(destAbs)) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
+      });
+    } catch (moveErr) {
+      if (fillEmptyDir) await fsp.mkdir(destAbs).catch(() => {});
+      throw moveErr;
+    }
     const keepClosed = !entry.rules || Boolean(entry.rules.closed) || Boolean(entry.held) || Boolean(beforeRes?.withheld);
     if (!keepClosed) {
       if (!destRel.includes('/')) {
@@ -2998,8 +3301,9 @@ export async function searchNotes(archiveDir, query, opts = {}) {
   const folder = opts.folder ? validateRelPath(opts.folder, { allowEmpty: true }) : null;
   const rawResults = querySearchNotes(db, query, { ...opts, folder });
   const results = [];
+  const isWaitingCopy = createWaitingCopyChecker(archiveDir);
   for (const r of rawResults) {
-    if (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${r.path}`, { checkSiblings: true })) continue;
+    if (await isWaitingCopy(`memory/notes/${r.path}`, { checkSiblings: true })) continue;
     results.push(r);
   }
   return { query: String(query || ''), results };

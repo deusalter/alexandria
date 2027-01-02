@@ -85,8 +85,8 @@ try {
     assert.deepEqual(railA.chapters, ['Low Water', 'Breakwater']);
     assert.equal(railA.questionsHref, `#questions/${MS_A}`);
 
-    // Switch to Manuscript B via left bar Projects list
-    await page.locator('#rail-here .rh-proj-list a', { hasText: 'Winter Harbour' }).click();
+    // On to Manuscript B: the bar follows
+    await page.evaluate((id) => window.AX.go(`#studio/${id}/home`), MS_B);
     await page.waitForFunction((id) => document.querySelector('.page.studio-table')?.dataset?.ms === id, MS_B);
     await page.waitForFunction(() => document.querySelector('#rail-here .rh-title')?.textContent?.trim() === 'Winter Harbour');
 
@@ -109,7 +109,7 @@ try {
     // Going to Sources from Winter Harbour keeps the left bar on Winter Harbour
     await page.evaluate((id) => window.AX.go(`#studio/${id}/home`), MS_B);
     await page.waitForFunction((id) => document.querySelector('.page.studio-table')?.dataset?.ms === id, MS_B);
-    await page.locator('#rail-here .rh-tools-grid a', { hasText: 'Sources' }).click();
+    await page.evaluate(() => window.AX.go('#sources'));
     await page.waitForFunction(() => location.hash === '#sources');
     await page.waitForFunction(() => document.querySelector('#rail-here .rh-title')?.textContent?.trim() === 'Winter Harbour');
 
@@ -126,7 +126,7 @@ try {
     assert.equal(railFolder.title, 'Field Sketches');
     assert.equal(railFolder.hasChapters, 0, 'folder project must not show chapters of another manuscript');
     assert.equal(railFolder.hasToolsGrid, false, 'folder project must not show People/Days of another manuscript');
-    assert.ok(!railFolder.items.includes('People') && !railFolder.items.includes('Days'), `unexpected People/Days in folder rail: ${railFolder.items.join(', ')}`);
+    assert.ok(!railFolder.items.includes('People') && !railFolder.items.includes('History'), `unexpected People/History in folder rail: ${railFolder.items.join(', ')}`);
     assert.ok(railFolder.items.includes('In Notes'), `missing In Notes link: ${railFolder.items.join(', ')}`);
 
     // All projects: left bar shows projects list, never one manuscript's chapters, People, or Days
@@ -197,6 +197,100 @@ try {
   });
 
   await ctx.close();
+
+  await runner.check('looking at a 40-chapter dashboard never moves stopped chapter to 1; card, bar, All projects, and Write all agree on chapter 40', async () => {
+    const MS_FORTY = 'ms-00-forty';
+    const fortyChapters = Array.from({ length: 40 }, (_, i) => {
+      const n = i + 1;
+      const code = String(n).padStart(2, '0');
+      const title = n === 1 ? 'Harbour Fog' : n === 40 ? 'The Outer Light' : `Crossing ${n}`;
+      const file = `${code}-chapter-${code}.md`;
+      writeFile(`manuscripts/${MS_FORTY}/${file}`, `Prose for chapter ${n} of the long voyage along the coast.\n`);
+      return { id: `${MS_FORTY}/${code}`, n, title, file, status: 'drafted', words: 11, lastEdited: '2026-12-30' };
+    });
+    writeFile(`manuscripts/${MS_FORTY}/manuscript.json`, JSON.stringify({
+      id: MS_FORTY,
+      title: 'Forty Bearings',
+      kind: 'novel',
+      chapters: fortyChapters,
+    }, null, 2));
+
+    const freshCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await authenticateContext(freshCtx, srv);
+    const p = await freshCtx.newPage();
+    p.setDefaultTimeout(15000);
+    p.on('pageerror', (e) => errors.push(String(e)));
+
+    // 1. Fresh visit on Library: left bar word beside Studio already names chapter 40 (never chapter 1).
+    await p.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=proof&light=night&nav=left&nohint&nopharos=1#library`, { waitUntil: 'load' });
+    await p.waitForFunction(() => {
+      const el = document.querySelector('#places .rail-resume[data-resume="studio"]');
+      return el && !el.hidden && el.textContent.trim().length > 0;
+    });
+    const barFirst = await p.evaluate(() => {
+      const el = document.querySelector('#places .rail-resume[data-resume="studio"]');
+      return { label: el?.textContent?.trim(), href: el?.getAttribute('href'), lastStudio: window.AX.store.get('last.studio', '') };
+    });
+    assert.equal(barFirst.label, 'The Outer Light', `bar beside Studio on first visit: ${JSON.stringify(barFirst)}`);
+    assert.equal(barFirst.href, `#studio/${MS_FORTY}/40`, `bar resume href on first visit: ${JSON.stringify(barFirst)}`);
+    assert.equal(barFirst.lastStudio, '', 'first visit must not invent last.studio');
+
+    // 2. Visit the 40-chapter dashboard: card shows chapter 40 and looking writes nothing to store.
+    await p.evaluate((id) => window.AX.go(`#studio/${id}/home`), MS_FORTY);
+    await p.waitForSelector('.page.studio-table .tb-open-title');
+    const cardFirst = await p.evaluate((id) => ({
+      title: document.querySelector('.page.studio-table .tb-open-title')?.textContent?.trim(),
+      folio: document.querySelector('.page.studio-table .tb-folio-no')?.textContent?.trim(),
+      lastStudio: window.AX.store.get('last.studio', ''),
+      place: window.AX.store.get('place.' + id, null),
+    }), MS_FORTY);
+    assert.equal(cardFirst.title, 'The Outer Light', `dashboard card first visit: ${JSON.stringify(cardFirst)}`);
+    assert.equal(cardFirst.folio, '40', `dashboard card folio first visit: ${JSON.stringify(cardFirst)}`);
+    assert.equal(cardFirst.lastStudio, '', `visiting dashboard must not write last.studio: ${JSON.stringify(cardFirst)}`);
+    assert.equal(cardFirst.place, null, `visiting dashboard must not write place: ${JSON.stringify(cardFirst)}`);
+
+    // 3. Go to Library and return to Studio: bar, card, All projects Continue, and Write all still agree on chapter 40.
+    await p.evaluate(() => window.AX.go('#library'));
+    await p.waitForFunction(() => location.hash === '#library');
+    const barAfter = await p.evaluate(() => {
+      const el = document.querySelector('#places .rail-resume[data-resume="studio"]');
+      return { label: el?.textContent?.trim(), href: el?.getAttribute('href') };
+    });
+    assert.equal(barAfter.label, 'The Outer Light', `bar after visiting dashboard: ${JSON.stringify(barAfter)}`);
+    assert.equal(barAfter.href, `#studio/${MS_FORTY}/40`, `bar href after visiting dashboard: ${JSON.stringify(barAfter)}`);
+
+    await p.evaluate(() => window.AX.go('#studio'));
+    await p.waitForSelector('.page.studio-table .tb-open-title');
+    const cardSecond = await p.evaluate(() => ({
+      title: document.querySelector('.page.studio-table .tb-open-title')?.textContent?.trim(),
+      folio: document.querySelector('.page.studio-table .tb-folio-no')?.textContent?.trim(),
+    }));
+    assert.equal(cardSecond.title, 'The Outer Light', `dashboard card after Library -> Studio: ${JSON.stringify(cardSecond)}`);
+    assert.equal(cardSecond.folio, '40', `dashboard card folio after Library -> Studio: ${JSON.stringify(cardSecond)}`);
+
+    // 4. All projects: the card shows the page of chapter 40 under its title, and Continue links to /40.
+    await p.evaluate(() => window.AX.go('#studio/projects'));
+    await p.waitForSelector('.page.studio-projects a[href*="' + MS_FORTY + '"]');
+    const projContinue = await p.evaluate((id) => {
+      const links = [...document.querySelectorAll('.page.studio-projects a.sp-continue-btn, .page.studio-projects a.sp-continue-quiet')];
+      const match = links.find((a) => (a.getAttribute('href') || '').startsWith(`#studio/${id}/`));
+      return match ? { text: match.textContent.trim(), href: match.getAttribute('href'), leaf: match.closest('.sp-folio')?.querySelector('.sp-leaf-head')?.textContent?.trim() } : null;
+    }, MS_FORTY);
+    assert.ok(projContinue, 'missing Continue link for Forty Bearings on All projects');
+    assert.equal(projContinue.leaf, 'The Outer Light', `All projects shows another chapter's page: ${JSON.stringify(projContinue)}`);
+    assert.equal(projContinue.text, 'Continue', `All projects Continue label: ${JSON.stringify(projContinue)}`);
+    assert.equal(projContinue.href, `#studio/${MS_FORTY}/40`, `All projects Continue href: ${JSON.stringify(projContinue)}`);
+
+    // 5. Return to dashboard and click Write: opens chapter 40 (never chapter 1).
+    await p.evaluate((id) => window.AX.go(`#studio/${id}/home`), MS_FORTY);
+    await p.waitForSelector('.page.studio-table .tb-write-btn');
+    await p.locator('.page.studio-table .tb-write-btn').click();
+    await p.waitForSelector('.writing-page .cm-content');
+    await p.waitForFunction((id) => location.hash === `#studio/${id}/40`, MS_FORTY);
+
+    await freshCtx.close();
+  });
+
   assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
 } finally {
   await browser.close().catch(() => {});

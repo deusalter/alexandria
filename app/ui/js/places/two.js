@@ -211,7 +211,11 @@ function one(page, id, chosenId, note, place = 1) {
     const mine = round.answers[i],
       unread = round.answers.some(t => t && t !== mine && t.status === 'done' && !hasRead(mine, t.by));
     if (!mine) return null;
-    if (c.running && round.last && (mine.status === 'streaming' || mine.read?.status === 'streaming')) return h('span', { class: 'ans-pulse', role: 'img', 'aria-label': mine.status === 'streaming' ? 'Thinking' : c.two.length > 2 ? 'Reading the others' : 'Reading the other answer' });
+    if (c.running && round.last && (mine.status === 'streaming' || mine.read?.status === 'streaming')) {
+      const aria = mine.status === 'streaming' ? 'Thinking' : c.two.length > 2 ? 'Reading the others' : 'Reading the other answer';
+      const words = mine.status === 'streaming' ? 'answering' : aria.toLowerCase();
+      return h('span', { class: 'ans-pulse du-wait', role: 'status', 'aria-label': aria }, words);
+    }
     const left = c.two.length > 2 ? 'Has not read the others.' : 'Has not read the other answer.';
     const why = mine.status !== 'done' ? whyNot(mine) : unread && !c.running ? left + (mine.read?.status === 'failed' && mine.read.error ? ' ' + whyNot(mine.read) : '') : null;
     return why && h('span', { class: 'du-none' + (mine.status !== 'done' ? ' empty' : '') }, h('span', null, why), round.last && !c.running ? [b('Ask again', again), calls(c.callsLeft)] : null);

@@ -3,7 +3,7 @@
 import { boundCover, coverOf, h, onBoard, onRailLayout, scale, state, textZoom } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
-import { longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt, verticalWalker } from '../../js/shelf-plan.js';
+import { breakableParts, keepShortHyphens, longest, plan, restOnRows, safeTitleWords, seenAt, spineTitle, standAgain, standAt, verticalWalker } from '../../js/shelf-plan.js';
 import { runs } from '../../js/script.js';
 
 const INK = { day: { type: '#1f1b17', earth: '#4a2412' }, night: { type: '#6d5a48', earth: '#cdb48e' } }, PALE = '#f3eddd', DRY = { day: { ...INK.day, [PALE]: INK.day.type }, night: INK.night }; // on a board without its colour yet, pale lettering is dark too
@@ -65,11 +65,11 @@ const FACES = ['17px "Libre Caslon Text"', 'italic 28px "IM Fell Double Pica"', 
 /** The title on a cover: the largest size at which every word fits and it takes three lines at most; a very long one
     is set small, in as many lines as there is height for. */
 function coverType(title, room, height, u) {
-  const words = title.split(/\s+/); let px = 40, lines = 1;
+  const words = breakableParts(title); let px = 40, lines = 1;
   for (px of [40, 34, 28, 24, 21, 18, 16, 14]) {
     let x = 0; lines = 1;
-    for (const w of words) { const m = widthOf(w, px * u, 'cover'), gap = .22 * px * u; if (x && x + gap + m > room) { lines++; x = m; } else x += m + (x ? gap : 0); }
-    if ((lines <= 3 || px < 21) && lines * px * 1.08 * u <= height && words.every((w) => widthOf(w, px * u, 'cover') <= room)) break;
+    for (const w of words) { const m = widthOf(w.text, px * u, 'cover'), gap = w.gap ? .22 * px * u : 0; if (x && x + gap + m > room) { lines++; x = m; } else x += m + (x ? gap : 0); }
+    if ((lines <= 3 || px < 21) && lines * px * 1.08 * u <= height && words.every((w) => widthOf(w.text, px * u, 'cover') <= room)) break;
   }
   return { px: px * u, lines };
 }
@@ -388,12 +388,21 @@ export function shelf(el, ctx) {
         it.append(boundCover(w, b, cu, { onerror: () => { w.coverLost = true; paintCover(); }, spine: clothCss }));
       } else {
         const rawAuthor = !w.id.startsWith('ms-') && w.author && !/^unknown$/i.test(String(w.author).trim()) ? w.author : '';
-        const room = Math.max(40, W - 30 * u);
+        const room = Math.max(36, W - 26 * u);
         const authorReserve = rawAuthor ? Math.min(2, Math.max(1, Math.ceil(rawAuthor.length / 15))) * 15 * u + 12 * u : 0;
-        const high = Math.max(36, H - 36 * u - authorReserve);
-        const px = Math.max(11 * u, Math.min(d.cover.px, 16 * u));
+        const high = Math.max(36, H - 34 * u - authorReserve);
+        const measureCov = (text, sz) => widthOf(text, sz, 'cover');
+        let px = Math.max(9 * u, Math.min(d.cover.px, 16 * u));
+        for (const sz of [16, 14, 12.5, 11, 10, 9]) {
+          const cand = sz * u;
+          if (cand > px) continue;
+          const words = breakableParts(titleOf(w));
+          if (words.every(wd => measureCov(wd.text, cand) <= room * .95)) { px = cand; break; }
+          px = cand;
+        }
+        const shown = safeTitleWords(onBoard(titleOf(w), room, high, u, px, measureCov), room, px, measureCov);
         it.append(h('span', { class: 'm-title', ...runs(titleOf(w), w.lang), style: { fontSize: px + 'px' } },
-          onBoard(titleOf(w), room, high, cu, px, (text, sz) => widthOf(text, sz, 'cover')).replace(/-/g, '\u2011')));
+          keepShortHyphens(shown, room, px, measureCov)));
         if (rawAuthor) it.append(h('span', { class: 'm-author', ...runs(rawAuthor, w.lang) }, rawAuthor));
       }
       ctx.bind?.(it, w, b);
@@ -411,14 +420,47 @@ export function shelf(el, ctx) {
   }
   el.classList.add('m-shelf', 'even');
   const line = h('canvas', { class: 'm-line' }), under = h('i', { class: 'm-under' }), stage = h('div', { class: 'm-stage' });
-  el.append(stage);
+  const pan = h('div', { class: 'shelf-pan' }, stage);
+  const pinName = h('span', { class: 'shelf-pin-name' });
+  const pin = h('div', { class: 'shelf-pin', 'aria-hidden': 'true', hidden: true }, pinName);
+  el.append(pin, pan);
   let now = { ...ctx }, p = null, look = null, size = '', rows = [], rowByEl = new WeakMap(), rowByBook = new Map(), shown = new Map(), watch = null;
   const night = () => document.documentElement.dataset.light === 'night';
   const unit = () => scale * textZoom();
 
-  const sizeNow = () => { const css = getComputedStyle(el), room = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight }; return [el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), room.row, room.case, unit(), night()].join(); };
+  const visWidth = () => { const css = getComputedStyle(el); return el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight); };
+  const lockedWidth = () => { const w = visWidth(); return now.flapLock?.width > w + 1 ? now.flapLock.width : w; };
+  const roomNow = () => {
+    const base = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight };
+    if (now.flapLock?.width > 0 && now.flapLock.height > 0) {
+      return { row: now.flapLock.rowHeight || base.row, case: now.flapLock.height };
+    }
+    return base;
+  };
+  const sizeNow = () => { const room = roomNow(); return [lockedWidth(), visWidth(), room.row, room.case, unit(), night()].join(); };
   let stood = 0; // where you left it. In a larger window the browser pulls it up before it is laid out again
-  el.addEventListener('scroll', () => { if (sizeNow() === size) stood = el.scrollTop; }, { passive: true });
+  const syncPin = () => {
+    if (!p || p.mode !== 'case' || !p.scrolls || !now.groups || now.groups.length < 2 || !p.rows.length) {
+      pin.hidden = true;
+      return;
+    }
+    const over = p.over || 0;
+    const topIdx = Math.max(0, Math.min(p.rows.length - 1, Math.floor((el.scrollTop - over + p.rowH * 0.15) / p.rowH)));
+    const r = p.rows[topIdx];
+    if (!r?.group) { pin.hidden = true; return; }
+    const gRow = r.groupRow ?? topIdx;
+    const headOutY = over + gRow * p.rowH + (p.rowH - p.base) + 14 * look.u;
+    if (el.scrollTop < headOutY) { pin.hidden = true; return; }
+    if (pinName.textContent !== r.group) {
+      const rr = runs(r.group);
+      if (rr.lang) pinName.lang = rr.lang; else pinName.removeAttribute('lang');
+      if (rr.dir) pinName.dir = rr.dir; else pinName.removeAttribute('dir');
+      pinName.textContent = r.group;
+    }
+    pinName.style.top = 4 * look.u + 'px';
+    pin.hidden = false;
+  };
+  el.addEventListener('scroll', () => { if (sizeNow() === size) stood = el.scrollTop; syncPin(); }, { passive: true });
   const name = h('span', { class: 'm-name', 'aria-hidden': 'true', style: { visibility: 'hidden', top: '0' } });
   const nameWide = (t) => {
     const k = unit() + '|' + t;
@@ -434,7 +476,7 @@ export function shelf(el, ctx) {
     return w;
   };
   function layout() {
-    const u = unit(), css = getComputedStyle(el), W = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), room = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight };
+    const u = unit(), visW = visWidth(), W = lockedWidth(), room = roomNow();
     const books = now.all.map((w) => {
       let leastVal = hasPicture(w) ? 0 : -1;
       return {
@@ -454,6 +496,11 @@ export function shelf(el, ctx) {
     if (now.index) { look.index = now.index(!!p.scrolls); if (look.index) p = at(W - look.index); }
     el.classList.toggle('lib-paired', !!p.paired);
     look.small = p.mode === 'case';
+    const maxEnd = Math.max(p.width || 0, ...(p.rows || []).map(r => r.end || 0));
+    const panning = W > visW + 1 && maxEnd > visW + 1;
+    el.dataset.pan = String(panning);
+    stage.style.width = panning ? Math.ceil(Math.max(maxEnd, W)) + 'px' : '';
+    if (!panning && pan.scrollLeft) pan.scrollLeft = 0;
     size = sizeNow();
     el.dataset.mode = p.mode;
     el.dataset.scrolls = String(!!p.scrolls);
@@ -478,8 +525,17 @@ export function shelf(el, ctx) {
       it.classList.add('st-has-pic');
       it.append(boundCover(w, b, u, { onerror: () => lost(w), spine: clothCss }));
     }
-    else if (b.face) it.append(h('span', { class: 'm-title', ...runs(titleOf(w), w.lang), style: { fontSize: d.cover.px + 'px' } }, onBoard(titleOf(w), b.w - 62 * u, b.h - 100 * u, u, d.cover.px, (text, px) => widthOf(text, px, 'cover')).replace(/-/g, '\u2011')), h('span', { class: 'm-author', ...runs(w.author || '', w.lang) }, w.author || ''));
-    else it.append(h('span', { class: 'm-spine', style: { fontSize: b.px + 'px' } }, spineTitle(titleOf(w))));
+    else if (b.face) {
+      const measureCov = (text, px) => widthOf(text, px, 'cover');
+      const room = b.w - 62 * u;
+      const shown = safeTitleWords(onBoard(titleOf(w), room, b.h - 100 * u, u, d.cover.px, measureCov), room * 1.04, d.cover.px, measureCov);
+      it.append(h('span', { class: 'm-title', ...runs(titleOf(w), w.lang), style: { fontSize: d.cover.px + 'px' } }, keepShortHyphens(shown, room, d.cover.px, measureCov)), h('span', { class: 'm-author', ...runs(w.author || '', w.lang) }, w.author || ''));
+    }
+    else {
+      const avail = b.label ? b.h * .44 : b.h - Math.max(26 * u, b.h * .092);
+      const text = safeTitleWords(spineTitle(titleOf(w)), avail, b.px, widthOf);
+      it.append(h('span', { class: 'm-spine', style: { fontSize: b.px + 'px' } }, text));
+    }
     if (d.sprigBox) it.dataset.artBox = [d.sprigBox.top, d.sprigBox.bottom, d.sprigBox.left, d.sprigBox.right].map((n) => Math.round(n)).join(',');
     it._onInk = () => {
       if (!w._hasInk && d.sprigBox) {
@@ -500,10 +556,11 @@ export function shelf(el, ctx) {
 
   // One row: each book has its own canvas, so that it can move when another turns to face you.
   function drawRow() {
-    const { u } = look, floor = p.rowH - p.base, edge = parseFloat(getComputedStyle(el).paddingLeft), row = p.rows[0], keep = new Map();
+    const { u } = look, floor = p.rowH - p.base, css = getComputedStyle(el), edge = parseFloat(css.paddingLeft), edgeR = parseFloat(css.paddingRight), row = p.rows[0], keep = new Map();
+    const fullW = el.dataset.pan === 'true' ? Math.max(el.clientWidth, Math.ceil((parseFloat(stage.style.width) || row.end || 0) + edge + edgeR)) : el.clientWidth;
     stage.style.height = p.rowH + 'px';
     if (!line.isConnected) { stage.replaceChildren(line, under); shown.clear(); }
-    paint(line, { x: 0, y: 0, w: el.clientWidth, h: 16 * u, strokes: [ground(line, el.clientWidth, row.books.length, u, false, edge).stroke], blobs: [], look, seed: 1 });
+    paint(line, { x: 0, y: 0, w: fullW, h: 16 * u, strokes: [ground(line, fullW, row.books.length, u, false, edge).stroke], blobs: [], look, seed: 1 });
     line.style.transform = `translate(${-edge}px, ${floor - 6.5 * u}px)`;
     stage.querySelectorAll('.m-name').forEach((n) => n.remove());
     stage.append(...names(row, floor + 7 * u));
@@ -538,7 +595,9 @@ export function shelf(el, ctx) {
 
   // A case: one canvas to a row, painted when the row comes near.
   function paintCase(row) {
-    const { u } = look, edge = parseFloat(getComputedStyle(el).paddingLeft), floor = p.rowH - p.base, W = el.clientWidth - look.index, strokes = [], blobs = [], items = [];
+    const { u } = look, css = getComputedStyle(el), edge = parseFloat(css.paddingLeft), edgeR = parseFloat(css.paddingRight), floor = p.rowH - p.base;
+    const W = (el.dataset.pan === 'true' ? Math.max(el.clientWidth, Math.ceil((parseFloat(stage.style.width) || row.plan.end || 0) + edge + edgeR)) : el.clientWidth) - look.index;
+    const strokes = [], blobs = [], items = [];
     for (const b of row.plan.books) {
       const w = workOf(b.id); if (!w) continue;
       const lift = b.id === now.selected && !b.flat ? LIFT * u : 0, d = drawing(w, b, p, look), dx = edge + b.x, dy = floor - lift - (b.rise || 0);
@@ -563,10 +622,15 @@ export function shelf(el, ctx) {
       return row;
     });
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map((r) => r.el));
-    let top = standAgain(p, was, s);
+    const sameGrid = was
+      && p.rows.length === was.rows.length
+      && Math.abs(p.rowH - was.rowH) < 1
+      && p.rows[0]?.books?.length === was.rows[0]?.books?.length
+      && p.rows[0]?.books?.[0]?.id === was.rows[0]?.books?.[0]?.id;
+    let top = sameGrid ? s : standAgain(p, was, s);
     if (p.scrolls && typeof now.restoreScrollTop === 'number') {
       top = now.restoreScrollTop;
-    } else if (p.scrolls && typeof now.anchorY === 'number') {
+    } else if (p.scrolls && !sameGrid && typeof now.anchorY === 'number') {
       const anchorId = now.selected || now.cursor;
       const r = rowByBook.get(anchorId);
       if (r) {
@@ -583,7 +647,7 @@ export function shelf(el, ctx) {
       }
     } else if (bring && p.scrolls) {
       const r = rowByBook.get(now.selected || now.cursor);
-      if (r) { const to = standAt(p, r.i, top); if (to != null) top = to; }
+      if (r) { const to = standAt(p, r.i, top, now.first); if (to != null) top = to; }
     }
     const viewH = (now.room ? now.room().case : el.clientHeight) || el.clientHeight;
     const totalH = (p.over || 0) + p.rows.length * p.rowH;
@@ -592,6 +656,7 @@ export function shelf(el, ctx) {
     watch = new IntersectionObserver((seen) => { for (const s of seen) { const r = rowByEl.get(s.target); if (s.isIntersecting && r && !r.done) paintCase(r); } }, { root: el, rootMargin: '240px 0px' });
     rows.forEach((r) => watch.observe(r.el));
     paintNear(top, viewH);
+    syncPin();
     return top;
   }
   const paintNear = (from = el.scrollTop, H = el.clientHeight) => {
@@ -602,7 +667,39 @@ export function shelf(el, ctx) {
   };
   const rowOf = (id) => rowByBook.get(id);
   const holdStill = restOnRows(el, () => p);
+  function panToBook(id, smooth = false) {
+    if (!p || !id) return;
+    if (el.dataset.pan !== 'true' || pan.scrollWidth <= pan.clientWidth + 1) {
+      if (pan.scrollLeft) pan.scrollLeft = 0;
+      return;
+    }
+    let b = null;
+    for (const r of p.rows || []) {
+      b = r.books.find(x => x.id === id);
+      if (b) break;
+    }
+    if (!b) return;
+    const padL = parseFloat(getComputedStyle(pan).paddingLeft) || 0;
+    const bLeft = padL + b.x;
+    const bRight = bLeft + b.w;
+    const sL = pan.scrollLeft;
+    const cW = pan.clientWidth;
+    const maxL = Math.max(0, pan.scrollWidth - cW);
+    const gap = Math.min(20 * look.u, cW * 0.08);
+    if (bLeft >= sL + 2 && bRight <= sL + cW - 2) return;
+    let target = sL;
+    if (bRight > sL + cW - 2) {
+      target = Math.min(maxL, Math.ceil(bRight + gap - cW));
+      if (b.w + 8 <= cW && bLeft < target + 4) target = Math.max(0, Math.floor(bLeft - 4));
+    } else if (bLeft < sL + 2) {
+      target = Math.max(0, Math.floor(bLeft - gap));
+    }
+    if (Math.abs(target - sL) <= 1) return;
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    pan.scrollTo({ left: target, behavior: smooth && !calm ? 'smooth' : 'auto' });
+  }
   function bringIn(id, smooth, first) {
+    panToBook(id, smooth);
     const r = rowOf(id); if (!r) return;
     const s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches, to = standAt(p, r.i, s, first);
     if (to == null || Math.abs(to - s) <= 1) return;
@@ -615,7 +712,8 @@ export function shelf(el, ctx) {
     const was = p, mode = p && p.mode, s = resized ? stood : el.scrollTop, bring = was ? !resized || seenAt(was, focusId, s) : focusId !== now.unseen;
     layout();
     if (p.mode === 'case') stood = drawCase(was, s, bring);
-    else { if (watch) { watch.disconnect(); watch = null; rows = []; rowByEl = new WeakMap(); rowByBook = new Map(); } if (mode === 'case' || first) stage.replaceChildren(); drawRow(); stood = el.scrollTop; }
+    else { if (watch) { watch.disconnect(); watch = null; rows = []; rowByEl = new WeakMap(); rowByBook = new Map(); } if (mode === 'case' || first) stage.replaceChildren(); drawRow(); stood = el.scrollTop; pin.hidden = true; }
+    panToBook(focusId, false);
     if (p.mode !== mode && now.onMode) now.onMode(p.mode);
   }
   // A cover whose file has gone: the book is drawn again without one.
@@ -641,6 +739,9 @@ export function shelf(el, ctx) {
       const r = rowOf(focusId); if (r && !r.done) paintCase(r);
       syncDim();
       bringIn(focusId, true, c.first);
+    } else if (p.mode !== 'case' && same && sizeNow() === size) {
+      drawRow();
+      panToBook(focusId, true);
     } else draw();
   };
   let dead = false, measure = null, wait = 0, frame = 0, railAt = -Infinity, offRail = null;
@@ -670,7 +771,7 @@ export function shelf(el, ctx) {
     if (dead || !el.isConnected) return;
     if (!facesLoaded) { facesLoaded = true; widths.clear(); nameWidths.clear(); }
     draw(true); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
-    const redraw = () => { wait = 0; frame = 0; if (!dead && el.isConnected && sizeNow() !== size) draw(false, true); };
+    const redraw = () => { wait = 0; frame = 0; if (!ctx.flapLock && now.flapLock) now.flapLock = null; if (!dead && el.isConnected && sizeNow() !== size) draw(false, true); };
     const redrawSoon = () => { clearTimeout(wait); wait = 0; cancelAnimationFrame(frame); frame = requestAnimationFrame(redraw); };
     offRail = onRailLayout(el, () => { railAt = performance.now(); if (!dead) redrawSoon(); });
     measure = new ResizeObserver(() => {

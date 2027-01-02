@@ -11,7 +11,12 @@ import { startServer } from '../server/index.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
 import { lookup } from '../server/dictionary/english.mjs';
+import { lookUp } from '../server/dictionary/lookup.mjs';
 import { effectiveYear, isVulgarSense } from '../server/dictionary/era.mjs';
+
+const MODERN_BASELINE = JSON.parse(
+  await fs.readFile(new URL('./fixtures/dictionary-modern-baseline.json', import.meta.url), 'utf8'),
+);
 
 let failed = 0;
 async function check(name, fn) {
@@ -290,21 +295,100 @@ await check('vulgar senses never lead in books before 1950 when any non-vulgar s
   }
 });
 
-await check('effectiveYear resolves book year, classic author/translator reprints, life dates, and modern translations', () => {
+await check('oath, curse, and expletive in old books lead with swearing when the sentence is about swearing', () => {
+  const swearingCases = [
+    ['oath', 'He dropped the lantern with a dreadful', 'and staggered back.', { year: 1851 }, /profane or obscene expression/i, 'with a dreadful oath'],
+    ['oath', 'The captain rapped out a fierce', 'as the sheet parted.', { year: 1851 }, /profane or obscene expression/i, 'rapped out a fierce oath'],
+    ['oath', 'He swore a round', 'under his breath.', { year: 1818 }, /profane or obscene expression/i, 'swore a round oath'],
+    ['oath', 'He took a solemn', 'before the magistrate.', { year: 1851 }, /commitment|promise/i, 'solemn oath stays promise'],
+    ['curse', 'He muttered a low', 'under his breath when the oar snapped.', { year: 1851 }, /profane or obscene expression/i, 'muttered a low curse'],
+    ['curse', 'With a bitter', 'the sailor flung down the iron hook.', { year: 1851 }, /profane or obscene expression/i, 'with a bitter curse'],
+    ['curse', 'She laid a heavy', 'upon the house and all its heirs.', { year: 1818 }, /evil|supernatural|affliction/i, 'supernatural curse stays affliction'],
+    ['expletive', 'He let out a sharp', 'when the door slammed on his hand.', { year: 1851 }, /profane or obscene expression/i, 'let out a sharp expletive'],
+    ['expletive', 'With a sudden', 'he kicked the empty crate aside.', { year: 1880 }, /profane or obscene expression/i, 'with a sudden expletive'],
+    ['expletive', 'The word serves merely as an', 'filling out the metrical line.', { year: 1851 }, /fill out a sentence or metrical line/i, 'metrical expletive stays filler'],
+  ];
+  for (const [word, before, after, opts, expectRe, note] of swearingCases) {
+    const def = topDef(lookup(word, { before, after, ...opts }));
+    assert.match(def, expectRe, `[${note}] ${word}: "${def}"`);
+  }
+});
+
+await check(`modern books (after 1950) and undated lookups match the pre-PR baseline across all ${MODERN_BASELINE.length} cases`, () => {
+  const topInfo = (entries) => {
+    const e = entries?.[0];
+    if (!e) return ['', '', ''];
+    return [
+      e.word || '',
+      e.groups ? (e.groups[0]?.pos || '') : (e.pos || ''),
+      e.groups ? (e.groups[0]?.senses?.[0]?.definition || '') : (e.brief || ''),
+    ];
+  };
+  const diffs = [];
+  for (const [word, before, after, expWord, expPos, expDef] of MODERN_BASELINE) {
+    for (const [label, opts] of [
+      ['noYear', { before, after }],
+      ['year=2015', { before, after, year: 2015 }],
+      ['year=2022', { before, after, year: 2022 }],
+      ['year=2015+subjects', { before, after, year: 2015, subjects: ['World War, 1914-1918 -- Campaigns', 'England -- Social life and customs -- 19th century -- Fiction', 'Sea stories'] }],
+      ['noYear+subjects', { before, after, subjects: ['Great Britain -- History -- Henry VIII, 1509-1547 -- Fiction', 'Whaling ships'] }],
+    ]) {
+      const [gotWord, gotPos, gotDef] = topInfo(lookup(word, opts));
+      if (gotWord !== expWord || gotPos !== expPos || gotDef !== expDef) {
+        diffs.push(`${label} ${word}: expected (${expWord}/${expPos}) "${expDef.slice(0, 60)}" got (${gotWord}/${gotPos}) "${gotDef.slice(0, 60)}"`);
+      }
+    }
+  }
+  assert.deepEqual(diffs, [], `${diffs.length} modern regressions:\n${diffs.slice(0, 10).join('\n')}`);
+});
+
+await check('effectiveYear resolves book year, classic author/translator reprints, life dates, and never uses subject headings', () => {
   assert.equal(effectiveYear({ year: 1851 }), 1851);
   assert.equal(effectiveYear({ year: 2021, author: 'Herman Melville' }), 1891);
   assert.equal(effectiveYear({ author: 'Conrad, Joseph, 1857-1924' }), 1901);
   assert.equal(effectiveYear({ year: 2022, author: 'Dante Alighieri', translator: 'Henry Wadsworth Longfellow' }), 1867);
   // Modern translation of an older non-English work keeps its modern publication year.
   assert.equal(effectiveYear({ year: 2018, author: 'Homer', translator: 'Emily Wilson' }), 2018);
-  // Modern book stays modern.
+  // Modern book stays modern, even when subject headings mention earlier wars, monarchs, or centuries.
   assert.equal(effectiveYear({ year: 2022, author: 'Modern Author' }), 2022);
+  assert.equal(effectiveYear({ year: 2009, author: 'Modern Author', subjects: ['Great Britain -- History -- Henry VIII, 1509-1547 -- Fiction'] }), 2009);
+  assert.equal(effectiveYear({ year: 2015, author: 'Modern Author', subjects: ['England -- Social life and customs -- 19th century -- Fiction'] }), 2015);
+  assert.equal(effectiveYear({ year: 2005, author: 'Modern Author', subjects: ['World War, 1914-1918 -- Campaigns'] }), 2005);
+  assert.equal(effectiveYear({ author: 'Modern Author', subjects: ['World War, 1914-1918 -- Campaigns', '19th century'] }), null);
   // Modern books are not distorted into archaic senses when no old context is present.
   const modernPoop = topDef(lookup('poop', { year: 2022 }));
   assert.ok(modernPoop && !/rear part of a ship/i.test(modernPoop), `2022 poop should not force nautical sense: "${modernPoop}"`);
 });
 
-await check('/api/dictionary/lookup uses book meta.json (year, author, title, subjects) end-to-end', async () => {
+await check('subject headings with historical dates never turn a modern book old in lookUp', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-dict-subj-'));
+  await ensureArchiveLayout(dir);
+  try {
+    const books = [
+      { id: 'modern-tudor', title: 'Crown of Ash', author: 'Clara Fenwick', year: 2009, subjects: ['Great Britain -- History -- Henry VIII, 1509-1547 -- Fiction'] },
+      { id: 'modern-victorian', title: 'Fog Over Kent', author: 'Clara Fenwick', year: 2015, subjects: ['England -- Social life and customs -- 19th century -- Fiction'] },
+      { id: 'modern-ww1', title: 'The Western Front', author: 'Clara Fenwick', year: 2005, subjects: ['World War, 1914-1918 -- Campaigns'] },
+    ];
+    for (const meta of books) {
+      await atomicWriteJson(safeResolve(dir, 'books', meta.id, 'meta.json'), meta);
+    }
+    const baseCar = topDef(lookup('car', { before: 'She parked the', after: 'beside the station.', year: 2015 }));
+    const baseAwful = topDef(lookup('awful', { before: 'The traffic was', after: 'all afternoon.', year: 2015 }));
+    const baseNice = topDef(lookup('nice', { before: 'He drew a', after: 'distinction in the matter of law.', year: 2015 }));
+    for (const meta of books) {
+      const car = await lookUp(dir, { word: 'car', workId: meta.id, before: 'She parked the', after: 'beside the station.', places: false });
+      const awful = await lookUp(dir, { word: 'awful', workId: meta.id, before: 'The traffic was', after: 'all afternoon.', places: false });
+      const nice = await lookUp(dir, { word: 'nice', workId: meta.id, before: 'He drew a', after: 'distinction in the matter of law.', places: false });
+      assert.equal(topDef(car.entries), baseCar, `${meta.id} car must stay modern`);
+      assert.equal(topDef(awful.entries), baseAwful, `${meta.id} awful must stay modern`);
+      assert.equal(topDef(nice.entries), baseNice, `${meta.id} nice must stay modern`);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+await check('/api/dictionary/lookup uses book meta.json (year, author, title, subjects) end-to-end and does not accept author/authorYear query params', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-dict-old-'));
   await ensureArchiveLayout(dir);
   const bookId = 'reprint-melville';
@@ -319,8 +403,8 @@ await check('/api/dictionary/lookup uses book meta.json (year, author, title, su
   const { port } = srv.server?.address?.() || srv.address?.() || srv;
   const headers = srv.token ? { authorization: `Bearer ${srv.token}` } : {};
   try {
-    const ask = async (word, before = '', after = '') => {
-      const q = new URLSearchParams({ word, workId: bookId, places: '0', ...(before ? { before } : {}), ...(after ? { after } : {}) });
+    const ask = async (word, before = '', after = '', extra = {}) => {
+      const q = new URLSearchParams({ word, workId: bookId, places: '0', ...(before ? { before } : {}), ...(after ? { after } : {}), ...extra });
       const res = await fetch(`http://127.0.0.1:${port}/api/dictionary/lookup?${q}`, { headers });
       assert.equal(res.status, 200);
       return res.json();
@@ -333,6 +417,15 @@ await check('/api/dictionary/lookup uses book meta.json (year, author, title, su
     assert.match(topDef(coffer.entries), /chest|valuables/i, 'coffer leads with chest');
     const squitchy = await ask('squitchy', 'A boggy, soggy,', 'picture truly');
     assert.match(topDef(squitchy.entries), /squashed|sponge|soft/i, 'squitchy is found');
+    const oathSwear = await ask('oath', 'He dropped the lantern with a dreadful', 'and staggered back.');
+    assert.match(topDef(oathSwear.entries), /profane or obscene expression/i, 'dreadful oath leads with swearing');
+
+    // Query parameters `author` and `authorYear` are not accepted by the route.
+    const qModern = new URLSearchParams({ word: 'poop', places: '0', author: 'Herman Melville', authorYear: '1851' });
+    const resModern = await fetch(`http://127.0.0.1:${port}/api/dictionary/lookup?${qModern}`, { headers });
+    assert.equal(resModern.status, 200);
+    const bodyModern = await resModern.json();
+    assert.equal(topDef(bodyModern.entries), topDef(lookup('poop')), 'route ignores author/authorYear query params');
   } finally {
     await (srv.close?.() ?? srv.stop?.());
     await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });

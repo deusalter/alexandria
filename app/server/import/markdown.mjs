@@ -9,6 +9,7 @@ import {
   inspectAndSanitizeImage,
   sanitizeAssetFilename,
   normalizeRanges,
+  decodeBrokenUtf8,
   decodeTextBuffer,
   parseYearValue,
   splitBlocksIntoChapters,
@@ -1774,4 +1775,304 @@ export async function importMarkdownFile(archiveDir, filePath, options = {}) {
     ...options,
     _sourceDir: path.dirname(resolved),
   });
+}
+
+function createMemoryImageResolver(assets, extractedAssets) {
+  if (!Array.isArray(assets) || !assets.length) return () => null;
+  const byRel = new Map();
+  const byBase = new Map();
+  for (const a of assets) {
+    if (!a || typeof a.relPath !== 'string' || typeof a.dataBase64 !== 'string') continue;
+    const norm = a.relPath.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+    if (!norm) continue;
+    byRel.set(norm, a);
+    const base = path.posix.basename(norm);
+    if (base && !byBase.has(base)) byBase.set(base, a);
+  }
+  const cache = new Map();
+
+  return (baseDir) => async function resolveLocalImage(rawSrc) {
+    const trimmed = String(rawSrc || '').trim().replace(/^<|>$/g, '');
+    if (!trimmed) return null;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) || trimmed.startsWith('/') || trimmed.startsWith('\\') || trimmed.includes('\0')) {
+      return null;
+    }
+    let decoded = trimmed;
+    try {
+      decoded = decodeURIComponent(trimmed);
+    } catch {
+      // keep raw
+    }
+    const clean = decoded.replace(/\\/g, '/');
+    const joined = baseDir ? path.posix.normalize(path.posix.join(baseDir, clean)) : path.posix.normalize(clean);
+    const hit = (!joined.startsWith('..') && byRel.get(joined.toLowerCase())) || byBase.get(path.posix.basename(clean).toLowerCase());
+    if (!hit) return null;
+    const cacheKey = hit.relPath.toLowerCase();
+    if (cache.has(cacheKey)) return cache.get(cacheKey);
+
+    let rawBuf;
+    try {
+      rawBuf = Buffer.from(hit.dataBase64, 'base64');
+    } catch {
+      cache.set(cacheKey, null);
+      return null;
+    }
+    const checked = inspectAndSanitizeImage(rawBuf, '', hit.relPath);
+    if (!checked || (checked.width && checked.height && checked.width <= 2 && checked.height <= 2)) {
+      cache.set(cacheKey, null);
+      return null;
+    }
+    const assetFilename = sanitizeAssetFilename(hit.relPath, extractedAssets.length + 1, checked.ext);
+    extractedAssets.push({ filename: assetFilename, buffer: checked.buffer });
+    const info = {
+      src: `assets/${assetFilename}`,
+      width: checked.width,
+      height: checked.height,
+      filename: assetFilename,
+    };
+    cache.set(cacheKey, info);
+    return info;
+  };
+}
+
+const UNASSIGNED_CP1252 = new Set([0x81, 0x8d, 0x8f, 0x90, 0x9d]);
+const BAD_TEXT_CTRL_RE = /[\x00-\x08\x0b\x0e-\x1f\ufffd]/;
+
+/** Decode bytes of an imported text/Markdown file by BOM, UTF-16 heuristic, strict UTF-8, or Windows-1252.
+    Returns null when the bytes are binary or in an encoding that cannot be read reliably without losing characters. */
+function decodeStrictImportText(buf) {
+  if (!buf || !buf.length) return '';
+  // Reject UTF-32 BOMs rather than misreading NUL bytes as UTF-16.
+  if (
+    buf.length >= 4 &&
+    ((buf[0] === 0xff && buf[1] === 0xfe && buf[2] === 0x00 && buf[3] === 0x00) ||
+      (buf[0] === 0x00 && buf[1] === 0x00 && buf[2] === 0xfe && buf[3] === 0xff))
+  ) {
+    return null;
+  }
+  // UTF-16 LE BOM
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    if ((buf.length - 2) % 2 !== 0) return null;
+    try {
+      const text = new TextDecoder('utf-16le', { fatal: true }).decode(buf.subarray(2));
+      return BAD_TEXT_CTRL_RE.test(text) ? null : text;
+    } catch {
+      return null;
+    }
+  }
+  // UTF-16 BE BOM
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    if ((buf.length - 2) % 2 !== 0) return null;
+    try {
+      const text = new TextDecoder('utf-16be', { fatal: true }).decode(buf.subarray(2));
+      return BAD_TEXT_CTRL_RE.test(text) ? null : text;
+    } catch {
+      return null;
+    }
+  }
+  // UTF-8 BOM
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+    try {
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(buf.subarray(3));
+      return BAD_TEXT_CTRL_RE.test(text) ? null : text;
+    } catch {
+      return null;
+    }
+  }
+  // Heuristic UTF-16 without BOM
+  const sampleLen = Math.min(buf.length, 256);
+  let evenNuls = 0;
+  let oddNuls = 0;
+  for (let i = 0; i < sampleLen; i++) {
+    if (buf[i] === 0) {
+      if (i % 2 === 0) evenNuls++;
+      else oddNuls++;
+    }
+  }
+  if (sampleLen >= 16 && buf.length % 2 === 0) {
+    if (oddNuls > sampleLen / 4 && evenNuls < 4) {
+      try {
+        const text = new TextDecoder('utf-16le', { fatal: true }).decode(buf);
+        return BAD_TEXT_CTRL_RE.test(text) ? null : text;
+      } catch {
+        return null;
+      }
+    }
+    if (evenNuls > sampleLen / 4 && oddNuls < 4) {
+      try {
+        const text = new TextDecoder('utf-16be', { fatal: true }).decode(buf);
+        return BAD_TEXT_CTRL_RE.test(text) ? null : text;
+      } catch {
+        return null;
+      }
+    }
+  }
+  // Reject NUL or binary control bytes in non-UTF-16 files
+  for (let i = 0; i < buf.length; i++) {
+    const b = buf[i];
+    if (b === 0x00 || (b >= 0x01 && b <= 0x08) || b === 0x0b || (b >= 0x0e && b <= 0x1f)) return null;
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+  } catch {
+    for (let i = 0; i < buf.length; i++) {
+      if (UNASSIGNED_CP1252.has(buf[i])) return null;
+    }
+    return decodeBrokenUtf8(buf);
+  }
+}
+
+/** Combine a folder of Markdown/text files into one Library book, one chapter per file. */
+export async function importMarkdownBook(archiveDir, { title = '', files = [], assets = [], collections = [] } = {}) {
+  if (!archiveDir || typeof archiveDir !== 'string') {
+    throw httpError(400, 'Archive directory is required.');
+  }
+  if (!Array.isArray(files) || files.length === 0) {
+    throw httpError(400, 'At least one Markdown file is required.');
+  }
+
+  const skipped = [];
+  const decoded = [];
+  for (const f of files) {
+    if (!f || typeof f.relPath !== 'string') continue;
+    const relPath = f.relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!relPath) continue;
+    let rawText = null;
+    if (typeof f.dataBase64 === 'string') {
+      let buf;
+      try {
+        buf = Buffer.from(f.dataBase64, 'base64');
+      } catch {
+        skipped.push(path.posix.basename(relPath));
+        continue;
+      }
+      rawText = decodeStrictImportText(buf);
+      if (rawText === null) {
+        skipped.push(path.posix.basename(relPath));
+        continue;
+      }
+    } else if (typeof f.content === 'string') {
+      rawText = f.content;
+    } else {
+      continue;
+    }
+    const content = stripSoftHyphens(rawText).replace(/\r\n?/g, '\n');
+    if (content.trim()) decoded.push({ relPath, content });
+  }
+
+  const ordered = decoded.sort((a, b) => a.relPath.localeCompare(b.relPath, undefined, { numeric: true, sensitivity: 'base' }));
+
+  if (!ordered.length) {
+    if (skipped.length) {
+      throw httpError(400, `Could not read the text encoding of ${skipped.slice(0, 3).join(', ')}.`);
+    }
+    throw httpError(400, 'Those files contain no readable text.');
+  }
+
+  const extractedAssets = [];
+  const resolverForDir = createMemoryImageResolver(assets, extractedAssets);
+  const sections = [];
+  const sourceParts = [];
+  let rawAuthor = '';
+  let translator = null;
+  let parsedYear = { year: null, yearLabel: '' };
+  let rawLang = '';
+  let fmNote = '';
+  const fmTags = new Set();
+  const fmSubjects = new Set();
+  const fmCollections = new Set(Array.isArray(collections) ? collections.map((c) => String(c || '').trim()).filter(Boolean) : []);
+
+  for (const file of ordered) {
+    const { fm, body } = parseFrontmatter(file.content);
+    const { bodyWithoutDefs, footnoteDefs } = extractFootnoteDefinitions(withoutHiddenSigns(body));
+    const dir = path.posix.dirname(file.relPath);
+    const items = await parseMarkdownBlocks(bodyWithoutDefs, footnoteDefs, resolverForDir(dir === '.' ? '' : dir));
+    if (!items.length) continue;
+
+    if (!rawAuthor) rawAuthor = extractAuthorString(fm.author) || extractAuthorString(fm.authors) || '';
+    if (!translator && typeof fm.translator === 'string') translator = collapseProseWhitespace(fm.translator) || null;
+    if (!parsedYear.year && !parsedYear.yearLabel && (fm.year ?? fm.date)) {
+      const p = parseYearValue(fm.year ?? fm.date);
+      parsedYear = {
+        year: p.year,
+        yearLabel: typeof fm.yearlabel === 'string' && fm.yearlabel.trim() ? fm.yearlabel.trim() : p.yearLabel,
+      };
+    }
+    if (!rawLang) rawLang = typeof fm.language === 'string' ? fm.language : (typeof fm.lang === 'string' ? fm.lang : '');
+    if (!fmNote && typeof fm.description === 'string') fmNote = fm.description;
+    for (const t of toStringList(fm.tags)) fmTags.add(t);
+    for (const s of toStringList(fm.subjects)) fmSubjects.add(s);
+    for (const c of toStringList(fm.collections)) fmCollections.add(c);
+
+    const fileStem = collapseProseWhitespace(path.posix.basename(file.relPath, path.posix.extname(file.relPath)));
+    const fmTitle = typeof fm.title === 'string'
+      ? collapseProseWhitespace(fm.title.replace(WIKI_LINK_RE, (_, inner) => wikiWords(inner)))
+      : '';
+    let chapterTitle = fmTitle;
+    let bodyItems = items;
+    if (!chapterTitle && items[0]?.kind === 'h' && items[0].level === 1 && items[0].text) {
+      chapterTitle = items[0].text;
+      bodyItems = items.slice(1);
+    }
+    if (!chapterTitle) chapterTitle = fileStem || `Chapter ${sections.length + 1}`;
+    if (!bodyItems.length) bodyItems = items;
+
+    const referencedFnKeys = new Set();
+    for (const it of bodyItems) {
+      for (const rs of it.resolvedRefSpecs || []) {
+        if (rs && rs.key) referencedFnKeys.add(rs.key);
+      }
+    }
+    for (const [fnId, fnData] of footnoteDefs.entries()) {
+      if (!referencedFnKeys.has(fnId)) {
+        bodyItems.push({
+          kind: 'p',
+          text: `${fnData.mark || fnId}. ${fnData.paragraphs.join('\n\n')}`,
+        });
+      }
+    }
+
+    sections.push({
+      title: chapterTitle,
+      label: '',
+      matter: 'body',
+      depth: 0,
+      tocAncestors: [],
+      tocParentGroup: null,
+      bodyItems,
+    });
+    sourceParts.push(`# ${chapterTitle}\n\n${body.trim()}`);
+  }
+
+  if (!sections.length) {
+    throw httpError(400, 'No readable text could be extracted from those files.');
+  }
+
+  const finalTitle = collapseProseWhitespace(String(title || '').trim()) || sections[0].title || 'Untitled';
+  const sourceBuffer = Buffer.from(sourceParts.join('\n\n---\n\n') + '\n', 'utf8');
+  const sourceHash = computeSourceHash(sourceBuffer);
+
+  const result = await finalizeDocumentWork(archiveDir, {
+    title: finalTitle,
+    subtitle: '',
+    author: rawAuthor || 'Unknown',
+    translator,
+    year: parsedYear.year,
+    yearLabel: parsedYear.yearLabel,
+    rawLang,
+    subjects: [...fmSubjects],
+    tags: [...fmTags],
+    collections: [...fmCollections],
+    note: fmNote,
+    edition: 'Markdown',
+    sourceFormat: 'md',
+    sourceExt: '.md',
+    filename: `${finalTitle}.md`,
+    sourceBuffer,
+    sourceHash,
+    assets: extractedAssets,
+    sections,
+    options: { collections: [...fmCollections] },
+  });
+  return skipped.length ? { ...result, skipped } : result;
 }

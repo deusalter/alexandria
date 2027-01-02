@@ -14,7 +14,7 @@ import { store } from '../store.js';
 import { coming, slot } from '../themes.js';
 import { dayAt, iso, toDay } from './daybook.js';
 import { noteRule } from '../project-rules.js';
-import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, markMovingAway, movesAhead, newName, nowMade, nowOpen, parent, renameInLevels, startMoving, stem, syncNoteTitle, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade, savedNoteScroll, saveNoteScroll } from './folders.js';
+import { HOME, ask, b, called, enc, fileName, followFolder, forget, isNote, linksFollowed, markMovingAway, movesAhead, newName, nowMade, nowOpen, parent, renameInLevels, startMoving, stem, syncNoteTitle, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade, savedNoteScroll, saveNoteScroll } from './folders.js';
 import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
 import { backlinkList, margin, sameName } from './margin.js';
 import { mergeText } from './merge.js';
@@ -90,6 +90,7 @@ export async function note(P, at) {
   if (!P.beside) state.about = { ask: () => P.work?.ask(), get ref() { return P.path && P.page.isConnected ? 'note:' + P.path : null; }, get title() { return P.path ? stem(P.path) : ''; } };
   const madeHere = !P.path;
   let { mtime, rev, saved } = mine || { mtime: n.mtimeMs, rev: n.rev || null, saved: n.content },
+    bornMs = n.birthtimeMs ?? null,
     back = null,
     busy = null,
     timer = null,
@@ -108,14 +109,15 @@ export async function note(P, at) {
   const leads = new WeakMap(); // each link on the page: what is written in it
   const bookHref = b => (b.textId ? '#reader/' + b.textId + (b.blockId ? '?at=' + encodeURIComponent(b.blockId) : '') : openTarget(b.workId));
   const chooseBook = (anchorEl, list) => {
+    if (!P.page.isConnected || !list?.length) return;
     const items = list.map(b => ({
       label: [b.short || b.title, b.author, b.year || b.edition].filter(Boolean).join(' · '),
       act: () => go(bookHref(b)),
     }));
-    if (anchorEl?.isConnected) openMenu(anchorEl, items, { label: 'Choose a book' });
-    else if (items[0]) items[0].act();
+    openMenu(anchorEl?.isConnected ? anchorEl : null, items, { label: 'Choose a book' });
   };
   const chooseNote = (anchorEl, list, target, openBeside) => {
+    if (!P.page.isConnected || !list?.length) return;
     const items = list.map(p => ({
       label: p.replace(/\.(?:md|markdown)$/i, '').split('/').join(' › '),
       act: () => {
@@ -123,8 +125,7 @@ export async function note(P, at) {
         return lead(p, undefined, placeAfter(target, p));
       },
     }));
-    if (anchorEl?.isConnected) openMenu(anchorEl, items, { label: 'Choose a note' });
-    else if (items[0]) items[0].act();
+    openMenu(anchorEl?.isConnected ? anchorEl : null, items, { label: 'Choose a note' });
   };
   const link = (target, shown) => {
     target = target.trim();
@@ -203,6 +204,7 @@ export async function note(P, at) {
         home = from ? parent(from) : P.folder,
         folder = /^\.\.?\//.test(to) ? walk(home, parent(to)) : to.includes('/') ? parent(to) : home,
         nameOnly = to.split('/').pop().replace(/\.(?:md|markdown)$/i, '').trim();
+      if (openBeside && P.openBeside) return P.openBeside(null, { folder, called: nameOnly });
       const baseHref = [HOME + '/new', enc(folder)].filter(Boolean).join('/');
       go(nameOnly ? `${baseHref}?name=${encodeURIComponent(nameOnly)}` : baseHref);
     } catch (e) {
@@ -235,6 +237,8 @@ export async function note(P, at) {
         baseCtx: ctx,
       }),
     base: (text, how) => writtenBase(text, P.path, ctx, how),
+    heading: () => title.value.trim() || (P.path ? stem(P.path) : ''),
+    fileDates: () => ({ updated: mtime, created: bornMs }),
     blanks: true,
     up: () => {
       title.focus();
@@ -282,11 +286,28 @@ export async function note(P, at) {
       title.style.height = title.scrollHeight + 'px';
     }
     heading.textContent = title.value.trim() || hint || 'Untitled';
+    if (typeof body !== 'undefined') body?.refreshFront?.();
   };
   let keepaliveSent = null, visKeepaliveSent = null;
+  let editSeq = 0, editText = null, editBaseRev = null;
+  const draftKey = 'n-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
   const utf8Len = s => new TextEncoder().encode(s).length;
+  const contentRevOf = async s => {
+    if (!globalThis.crypto?.subtle) return null;
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+    return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
+  };
   const putSig = (path, moveTo, text) => 'PUT:' + path + ':' + (moveTo || '') + ':' + text;
   const clearKeepalive = () => { keepaliveSent = visKeepaliveSent = null; };
+  const saveKeyFor = text => {
+    const base = rev || '';
+    if (editText !== text || editBaseRev !== base) {
+      editText = text;
+      editBaseRev = base;
+      editSeq++;
+    }
+    return `${draftKey}:w${editSeq}`;
+  };
   const body = sheet({
     text: mine ? mine.text : n.content,
     ctx,
@@ -382,6 +403,12 @@ export async function note(P, at) {
     away = false, // you went to another page,
     left = false; // and its last words were sent
   P.save = () => (clearTimeout(timer), inTurn(() => (untitled ? rename() : write()))); // it moves with the name it gets
+  P.write = () => body.begin();
+  P.leaf.addEventListener('keydown', e => {
+    if (e.target !== P.leaf || e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    e.preventDefault();
+    body.begin();
+  });
   P.restoreRemoval = rec =>
     inTurn(async () => {
       clearTimeout(timer);
@@ -483,6 +510,7 @@ export async function note(P, at) {
   /* Another window, another computer or another program gave it another name. */
   async function calledNow(path) {
     const was = P.path;
+    followFolder(parent(was), parent(path));
     wasIn(path, was);
     lastWroteMoved(was, path);
     renamed(place => newName(place, { from: was, to: path }));
@@ -504,7 +532,9 @@ export async function note(P, at) {
     if (!now || now.content == null) return 'conflict';
     if (now.content === saved) {
       mtime = now.mtimeMs ?? mtime;
+      if (now.birthtimeMs != null) bornMs = now.birthtimeMs;
       rev = now.rev || rev;
+      body?.refreshFront?.();
       return 'same';
     }
     const mine = body.text();
@@ -512,7 +542,9 @@ export async function note(P, at) {
       if (!body.follow(now.content)) return 'wait';
       saved = now.content;
       mtime = now.mtimeMs ?? mtime;
+      if (now.birthtimeMs != null) bornMs = now.birthtimeMs;
       rev = now.rev || null;
+      body?.refreshFront?.();
       sameName(body.el, P);
       if (untitled && !title.value.trim()) fit();
       return 'merged';
@@ -522,7 +554,9 @@ export async function note(P, at) {
     if (!body.follow(got.text, got.shift)) return 'wait';
     saved = now.content;
     mtime = now.mtimeMs ?? mtime;
+    if (now.birthtimeMs != null) bornMs = now.birthtimeMs;
     rev = now.rev || null;
+    body?.refreshFront?.();
     sameName(body.el, P);
     if (untitled && !title.value.trim()) fit();
     if (schedule && body.text() !== saved) {
@@ -546,18 +580,37 @@ export async function note(P, at) {
         content: text,
         expectedMtimeMs: mtime,
         ...(rev ? { expectedRev: rev } : {}),
+        saveKey: saveKeyFor(text),
         ...(applyClosed ? { startClosed: true } : {}),
       };
       const ka = Boolean(opts.keepalive && utf8Len(JSON.stringify(payload)) < 60000);
       if (ka) visKeepaliveSent = putSig(P.path, '', text);
       const s = await api('PUT', '/api/notes/file', payload, ka ? { keepalive: true } : undefined).finally(() => (sent = null));
+      const wantedRev = await contentRevOf(text);
+      const ackRev = s?.note?.rev || null;
+      const ackMatches = wantedRev
+        ? Boolean(ackRev && ackRev === wantedRev)
+        : (s?.note?.content === undefined || s.note.content === text);
+      if (!ackMatches) {
+        const err = new Error('This note changed on disk since you opened it.');
+        err.status = 409;
+        err.data = {
+          conflict: true,
+          currentRev: ackRev,
+          currentContent: s?.note?.content ?? null,
+          diskMtimeMs: s?.note?.mtimeMs ?? mtime,
+        };
+        throw err;
+      }
       late = false;
       if (applyClosed) {
         if (begun) begun.startClosed = false;
         templateStartedClosed = false;
       }
       mtime = s.note.mtimeMs;
-      rev = s.note.rev || null;
+      if (s.note.birthtimeMs != null) bornMs = s.note.birthtimeMs;
+      rev = ackRev;
+      body?.refreshFront?.();
       wroteIn({ path: P.path }, saved, text);
       saved = text;
       if (s.note?.title && syncNoteTitle(P.path, s.note.title)) nowOpen()?.redrawColumn?.(false);
@@ -731,7 +784,6 @@ export async function note(P, at) {
   async function beside(text) {
     return api('POST', '/api/notes/beside', { path: P.path, content: text, closed: closed || Boolean(begun?.startClosed || templateStartedClosed) });
   }
-  const draftKey = 'n-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
   let renamingTo = null;
   /** The first words of a new note make its file. */
   async function make(text, opts = {}) {
@@ -783,7 +835,9 @@ export async function note(P, at) {
     if (away) back = leaves(P.path, page);
     wasIn(P.path, undefined, made.note.title);
     mtime = made.note.mtimeMs;
+    if (made.note.birthtimeMs != null) bornMs = made.note.birthtimeMs;
     rev = made.note.rev || null;
+    body?.refreshFront?.();
     wroteIn({ path: P.path }, given || '', text);
     saved = text;
     untitled = !(name && named); // a name you give meanwhile is asked for next
@@ -1021,8 +1075,19 @@ export async function note(P, at) {
   const worked = h('button', { type: 'button', class: 'ns-work', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => P.work?.begin(), ...keyed('Alt K', 'Ask for work') }, 'Work');
   const inlineBacklinks = h('section', { class: 'ns-backlinks', 'aria-label': 'Linked from', hidden: true });
   const isNarrowBack = () => !P.beside && !P.side.offsetWidth;
-  let marginIncomingOnly = false;
+  let marginIncomingOnly = false,
+    backTotalCount = 0,
+    backMarginCount = 0,
+    backHasOut = false,
+    backIntoClipped = false;
   const syncBackPressed = () => {
+    const narrowOrBeside = P.beside || !P.side.offsetWidth;
+    const useful = narrowOrBeside
+      ? backTotalCount > 0
+      : (marginIncomingOnly || (backHasOut && backMarginCount > 0 && backIntoClipped));
+    backCount.hidden = !useful;
+    const shownCount = narrowOrBeside || marginIncomingOnly || !backHasOut ? backTotalCount : backMarginCount;
+    if (shownCount) backCount.textContent = shownCount === 1 ? '1 backlink' : `${shownCount} backlinks`;
     if (P.beside) return;
     backCount.setAttribute('aria-pressed', String(isNarrowBack() ? !inlineBacklinks.hidden : marginIncomingOnly));
   };
@@ -1054,10 +1119,12 @@ export async function note(P, at) {
       }
     },
   });
-  P.onBacklinks = ({ count, backlinks, days, incomingOnly }) => {
+  P.onBacklinks = ({ count, marginCount = count, hasOut = false, clipped = false, backlinks, days, incomingOnly }) => {
     marginIncomingOnly = !!incomingOnly;
-    backCount.hidden = !count;
-    backCount.textContent = count === 1 ? '1 backlink' : `${count} backlinks`;
+    backTotalCount = count || 0;
+    backMarginCount = marginCount || 0;
+    backHasOut = !!hasOut;
+    backIntoClipped = !!clipped;
     if (count) {
       pendingInlineBacklinks = { backlinks, days };
       if (P.beside) {
@@ -1108,6 +1175,7 @@ export async function note(P, at) {
             const pickedForSplit = P.path ? pickedSlice(body) : null;
             openMenu(button, [
               ...(pickedForSplit ? [{ label: 'Make this a note of its own', act: () => runSplit(pickedForSplit) }] : []),
+              ...(body.hasFront() ? [{ label: 'Properties', act: () => body.editFront() }] : []),
               ...(P.openBeside ? [{ label: 'Open beside', act: () => P.openBeside() }] : []),
               ...(P.work && worked.hidden ? [{ label: 'Ask for work', act: () => P.work.begin() }] : []),
               {
@@ -1545,6 +1613,7 @@ export async function note(P, at) {
         expectedMtimeMs: mtime,
         ...(rev ? { expectedRev: rev } : {}),
         ...(sent !== null && sent !== saved ? { priorContent: sent } : {}),
+        saveKey: saveKeyFor(text),
         closed: closed || Boolean(begun?.startClosed || templateStartedClosed),
         ...((begun?.startClosed || templateStartedClosed) && !closed && text.trim() ? { startClosed: true } : {}),
         beside: true, // when it changed somewhere else, nobody is here any more to keep yours

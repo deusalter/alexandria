@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // What is there of a graph at a moment (ui/graphs/came.js): the days, the order within one, and how it stands again afterwards.
 import assert from 'node:assert/strict';
-import { ALWAYS, createCame, EVER } from '../ui/graphs/came.js';
+import { ALWAYS, createCame, EVER, UNKNOWN } from '../ui/graphs/came.js';
 
 let failed = 0;
 const check = (name, fn) => {
@@ -130,6 +130,35 @@ check('afterwards it stands as it is now, and the drawing is told of every chang
   assert.equal(came.on, false);
   came.door.came(null);
   assert.ok(came.things.every(t => t === ALWAYS));
+});
+check('a note marked with no known day (null) stays absent during Days and returns when leaving Days', () => {
+  const { came } = make();
+  came.door.came({
+    days: 3,
+    nodes: [
+      ['w-1', 0],
+      ['c-1', 0],
+      ['c-2', 0],
+      ['w-2', 1],
+      ['n-1', 2],
+      ['old', null],
+    ],
+    edges: [0, 2, -1, 0],
+  });
+  assert.equal(came.things[5], UNKNOWN);
+  came.door.moment(0);
+  assert.deepEqual(there(came), [], 'undated note is not there at moment 0');
+  came.door.moment(1);
+  assert.deepEqual(there(came), ['w-1', 'c-1', 'c-2']);
+  came.door.moment(2);
+  assert.equal(came.there(5), 0);
+  assert.equal(came.tieThere(2), 0, 'tie to an undated note stays hidden during Days');
+  came.door.moment(3);
+  assert.equal(came.there(5), 0, 'undated note stays hidden on the last dated day too');
+  assert.equal(came.isNew(5), 0);
+  came.door.moment(null);
+  assert.equal(came.there(5), 1, 'undated note returns when leaving Days');
+  assert.equal(came.tieThere(2), 1, 'tie to undated note returns when leaving Days');
 });
 console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);

@@ -243,15 +243,86 @@ export async function getPlaces(archiveDir, graph) {
   }
 
   const { liveNodes, liveTextIds, liveLands } = await loadLiveIds(archiveDir);
-  const nodes = {};
   let dropped = false;
+  const offRenamed = new Map();
+  if (graph === 'atlas') {
+    const missingOldLands = landKeys.filter((k) => !liveLands.has(k));
+    const missingNewLands = [...liveLands].filter((k) => !parsed.lands[k]);
+    if (missingOldLands.length && missingNewLands.length) {
+      const depthOf = (id) => (String(id || '').match(/\//g) || []).length;
+      const oldRels = new Map();
+      for (const oldId of missingOldLands) {
+        const pfx = `note:${oldId}/`;
+        const set = new Set();
+        for (const nid of nodeKeys) if (nid.startsWith(pfx)) set.add(nid.slice(pfx.length));
+        if (set.size) oldRels.set(oldId, set);
+      }
+      const newRels = new Map();
+      for (const newId of missingNewLands) {
+        const pfx = `note:${newId}/`;
+        const set = new Set();
+        for (const nid of liveNodes) if (nid.startsWith(pfx)) set.add(nid.slice(pfx.length));
+        if (set.size) newRels.set(newId, set);
+      }
+      const cands = [];
+      for (const [oldId, oSet] of oldRels) {
+        const od = depthOf(oldId);
+        for (const [newId, nSet] of newRels) {
+          if (depthOf(newId) !== od) continue;
+          let shared = 0;
+          for (const rel of oSet) if (nSet.has(rel)) shared++;
+          const ratio = shared / Math.max(oSet.size, nSet.size);
+          if (shared >= 1 && ratio >= 0.6) cands.push({ oldId, newId, ratio, shared });
+        }
+      }
+      cands.sort((a, b) => b.ratio - a.ratio || b.shared - a.shared);
+      const usedNew = new Set();
+      for (const c of cands) {
+        if (offRenamed.has(c.oldId) || usedNew.has(c.newId)) continue;
+        offRenamed.set(c.oldId, c.newId);
+        usedNew.add(c.newId);
+      }
+    }
+  }
+  const remapOfflineLand = (id) => {
+    if (!offRenamed.size || typeof id !== 'string') return id;
+    if (offRenamed.has(id)) return offRenamed.get(id);
+    for (const [o, n] of offRenamed) {
+      if (id.startsWith(`${o}/`)) return `${n}${id.slice(o.length)}`;
+    }
+    return id;
+  };
+  const remapOfflineNode = (id) => {
+    if (!offRenamed.size || typeof id !== 'string' || !id.startsWith('note:')) return id;
+    for (const [o, n] of offRenamed) {
+      const pfx = `note:${o}/`;
+      if (id.startsWith(pfx)) return `note:${n}/${id.slice(pfx.length)}`;
+    }
+    return id;
+  };
+  if (offRenamed.size) {
+    dropped = true;
+    await updateStateKey(archiveDir, 'atlas', (cur) => {
+      let next = cur;
+      let any = false;
+      for (const [o, n] of offRenamed) {
+        const res = renameAtlasEntries(next, o, n);
+        if (res.changed) { next = res.value; any = true; }
+      }
+      return any ? next : cur;
+    }).catch(() => {});
+  }
+
+  const nodes = {};
   for (const k of nodeKeys) {
-    if (nodeStillExists(k, liveNodes, liveTextIds)) nodes[k] = parsed.nodes[k];
+    const mk = remapOfflineNode(k);
+    if (nodeStillExists(mk, liveNodes, liveTextIds)) nodes[mk] = parsed.nodes[k];
     else dropped = true;
   }
   const lands = {};
   for (const k of landKeys) {
-    if (liveLands.has(k)) lands[k] = parsed.lands[k];
+    const mk = remapOfflineLand(k);
+    if (liveLands.has(mk)) lands[mk] = parsed.lands[k];
     else dropped = true;
   }
 
@@ -261,7 +332,8 @@ export async function getPlaces(archiveDir, graph) {
     for (const [theme, byLand] of Object.entries(hues)) {
       const keptTheme = {};
       for (const [landId, fam] of Object.entries(byLand)) {
-        if (liveLands.has(landId)) keptTheme[landId] = fam;
+        const ml = remapOfflineLand(landId);
+        if (liveLands.has(ml)) keptTheme[ml] = fam;
         else dropped = true;
       }
       if (Object.keys(keptTheme).length) nextHues[theme] = keptTheme;
@@ -283,7 +355,7 @@ export async function getPlaces(archiveDir, graph) {
       await atomicWriteJson(file, out);
     }).catch(() => {});
   }
-  return out;
+  return offRenamed.size ? { ...out, renamed: Object.fromEntries(offRenamed) } : out;
 }
 
 /** Atomically write validated `{ nodes, lands, view }` places cache for `graph`. */
@@ -358,8 +430,35 @@ export function renameAtlasEntries(atlas, fromRaw, toRaw) {
   const movedRes = rekeyFolderMap(atlas.moved, from, to);
   const coloursRes = rekeyFolderMap(atlas.colours, from, to);
   const familiesRes = rekeyFolderMap(atlas.colourFamilies, from, to);
+  const exactRes = rekeyFolderMap(atlas.colourExact, from, to);
   const shutRes = rekeyShut(atlas.shut, from, to);
-  if (!movedRes.changed && !coloursRes.changed && !familiesRes.changed && !shutRes.changed) {
+  const rekeyHistory = (list) => {
+    if (!Array.isArray(list)) return { value: list, changed: false };
+    let ch = false;
+    const next = list.map((e) => {
+      if (!isPlainObject(e)) return e;
+      let ech = false;
+      const out = { ...e };
+      if (typeof out.land === 'string') {
+        const nl = rekeyPath(out.land, from, to);
+        if (nl !== out.land) { out.land = nl; ech = true; }
+      }
+      if (isPlainObject(out.prevLands)) {
+        const r = rekeyFolderMap(out.prevLands, from, to);
+        if (r.changed) { out.prevLands = r.value; ech = true; }
+      }
+      if (isPlainObject(out.afterLands)) {
+        const r = rekeyFolderMap(out.afterLands, from, to);
+        if (r.changed) { out.afterLands = r.value; ech = true; }
+      }
+      if (ech) ch = true;
+      return ech ? out : e;
+    });
+    return { value: ch ? next : list, changed: ch };
+  };
+  const changesRes = rekeyHistory(atlas.changes);
+  const redoRes = rekeyHistory(atlas.redo);
+  if (!movedRes.changed && !coloursRes.changed && !familiesRes.changed && !exactRes.changed && !shutRes.changed && !changesRes.changed && !redoRes.changed) {
     return { value: atlas, changed: false };
   }
   return {
@@ -369,7 +468,10 @@ export function renameAtlasEntries(atlas, fromRaw, toRaw) {
       ...(atlas.moved !== undefined ? { moved: movedRes.value } : {}),
       ...(atlas.colours !== undefined ? { colours: coloursRes.value } : {}),
       ...(atlas.colourFamilies !== undefined ? { colourFamilies: familiesRes.value } : {}),
+      ...(atlas.colourExact !== undefined ? { colourExact: exactRes.value } : {}),
       ...(atlas.shut !== undefined ? { shut: shutRes.value } : {}),
+      ...(atlas.changes !== undefined ? { changes: changesRes.value } : {}),
+      ...(atlas.redo !== undefined ? { redo: redoRes.value } : {}),
     },
   };
 }

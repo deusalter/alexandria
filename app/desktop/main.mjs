@@ -334,6 +334,8 @@ function getWinState(win) {
       lastCloseSaveFailed: false,
       desiredFullScreen: null,
       fullScreenTransition: false,
+      preFsTimer: null,
+      postFsTimer: null,
       tracker: null,
     };
     winStates.set(win, st);
@@ -1011,9 +1013,16 @@ function cancelPreFullScreenBoundsTimer(st) {
   }
 }
 
+function cancelPostFullScreenBoundsTimer(st) {
+  if (st && st.postFsTimer) {
+    clearTimeout(st.postFsTimer);
+    st.postFsTimer = null;
+  }
+}
+
 function rememberPreFullScreenBounds(win, st) {
   cancelPreFullScreenBoundsTimer(st);
-  if (!win || win.isDestroyed() || !st || st.fullScreenTransition || win.isFullScreen() || win.isMaximized() || win.isMinimized()) {
+  if (!win || win.isDestroyed() || !st || st.fullScreenTransition || win.isFullScreen() || (process.platform !== 'darwin' && win.isMaximized()) || win.isMinimized()) {
     return;
   }
   const b = win.getBounds();
@@ -1030,7 +1039,7 @@ function rememberPreFullScreenBounds(win, st) {
 }
 
 function scheduleRememberPreFullScreenBounds(win, st) {
-  if (!win || win.isDestroyed() || !st || st.fullScreenTransition || win.isFullScreen() || win.isMaximized() || win.isMinimized()) {
+  if (!win || win.isDestroyed() || !st || st.fullScreenTransition || win.isFullScreen() || (process.platform !== 'darwin' && win.isMaximized()) || win.isMinimized()) {
     cancelPreFullScreenBoundsTimer(st);
     return;
   }
@@ -1407,7 +1416,7 @@ function rebuildMenu() {
           '#library': 'go.library',
           '#reader': 'go.reader',
           '#studio': 'go.studio',
-          '#human-memory': 'go.memory',
+          '#human-memory': 'go.human-memory',
           '#graph': 'go.graph',
         };
         const cmdId = map[hash];
@@ -2079,7 +2088,10 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined, prelo
   win.on('move', () => { scheduleRememberPreFullScreenBounds(win, st); });
   win.on('resize', () => { scheduleRememberPreFullScreenBounds(win, st); });
   win.once('show', () => { rememberPreFullScreenBounds(win, st); });
-  win.on('closed', () => { cancelPreFullScreenBoundsTimer(st); });
+  win.on('closed', () => {
+    cancelPreFullScreenBoundsTimer(st);
+    cancelPostFullScreenBoundsTimer(st);
+  });
 
   win.on('focus', () => {
     if (!win.isDestroyed()) mainWindow = win;
@@ -2222,6 +2234,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined, prelo
   // Keep macOS bar padding and focus chrome in sync with native full screen.
   win.on('enter-full-screen', () => {
     cancelPreFullScreenBoundsTimer(st);
+    cancelPostFullScreenBoundsTimer(st);
     if (st.desiredFullScreen === false) {
       st.fullScreenTransition = true;
       win.setFullScreen(false);
@@ -2233,6 +2246,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined, prelo
   });
 
   win.on('leave-full-screen', () => {
+    cancelPostFullScreenBoundsTimer(st);
     if (st.desiredFullScreen === true) {
       st.fullScreenTransition = true;
       win.setFullScreen(true);
@@ -2240,17 +2254,31 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined, prelo
     }
     st.desiredFullScreen = null;
     st.fullScreenTransition = false;
-    if (!win.isDestroyed() && !win.isMaximized() && !win.isFullScreen() && !win.isMinimized()) {
-      const target = restoreBoundsAfterFullScreen(
-        st.preFullScreenBounds,
-        win.getBounds(),
-        screen.getAllDisplays(),
-        screen.getPrimaryDisplay()
-      );
-      if (target) {
-        win.setBounds(target, false);
+    if (!win.isDestroyed() && (process.platform === 'darwin' || !win.isMaximized()) && !win.isFullScreen() && !win.isMinimized()) {
+      const savedPre = st.preFullScreenBounds ? { ...st.preFullScreenBounds } : null;
+      const applyRestore = () => {
+        if (win.isDestroyed() || win.isFullScreen() || win.isMinimized() || st.fullScreenTransition) return;
+        if (process.platform !== 'darwin' && win.isMaximized()) return;
+        const target = restoreBoundsAfterFullScreen(
+          savedPre,
+          win.getBounds(),
+          screen.getAllDisplays(),
+          screen.getPrimaryDisplay()
+        );
+        if (target) {
+          win.setBounds(target, false);
+        }
+        rememberPreFullScreenBounds(win, st);
+      };
+      applyRestore();
+      if (process.platform === 'darwin') {
+        // On macOS, AppKit can apply a wider saved frame a tick after leave-full-screen fires
+        // (and NSWindow.isZoomed reports isMaximized() true whenever it fills or exceeds workArea).
+        st.postFsTimer = setTimeout(() => {
+          st.postFsTimer = null;
+          applyRestore();
+        }, 140);
       }
-      rememberPreFullScreenBounds(win, st);
     }
     sendMenuAction({ action: 'fullscreen-changed', active: false }, win);
     if (focusMode && win === activeMainWindow()) {
@@ -2846,6 +2874,15 @@ function registerInProcessPdfPrinter() {
       registerIpcHandlers();
       const { powerForReading } = await import('../server/routes/reading.mjs');
       powerForReading(powerMonitor);
+      const notifyPower = (state) => {
+        for (const w of liveMainWindows()) {
+          try { w.webContents.send('desktop:power-state', state); } catch { /* window closing */ }
+        }
+      };
+      powerMonitor.on('suspend', () => notifyPower('sleep'));
+      powerMonitor.on('lock-screen', () => notifyPower('sleep'));
+      powerMonitor.on('resume', () => notifyPower('wake'));
+      powerMonitor.on('unlock-screen', () => notifyPower('wake'));
 
       // Keep every open window reachable when an external display is unplugged or rearranged.
       const keepWindowsOnScreen = () => {

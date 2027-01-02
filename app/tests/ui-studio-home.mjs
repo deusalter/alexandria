@@ -114,18 +114,14 @@ await check('long names stay whole or end in dots, and small buttons can be pres
     await p.waitForSelector('.tb-open-sheet');
     wrong.push(...await p.evaluate(size => {
       const out = [], inRail = document.documentElement.dataset.nav === 'left' && document.documentElement.dataset.railFolded !== 'true';
-      const ways = [...document.querySelectorAll(inRail ? '#rail-here.is-studio .rh-pinned .rh-item' : '.tb-ways .tb-way')];
-      if (!ways.some(x => x.textContent.trim() === 'Note folder')) out.push(size + ' has no Note folder');
+      const ways = [...document.querySelectorAll(inRail ? '#rail-here.is-studio .rh-pinned .rh-item:not([hidden])' : '.tb-ways .tb-way')];
+      const notes = inRail ? 'Notes' : 'Note folder';
+      if (!ways.some(x => x.textContent.trim() === notes)) out.push(size + ' has no ' + notes);
       for (const x of ways) { const high = x.getBoundingClientRect().height; if (high < 23.5) out.push(`${size} ${x.textContent.trim()} is ${Math.round(high)}px high`); }
       if (inRail) {
         const pinned = document.querySelector('#rail-here.is-studio .rh-pinned');
         if (pinned && pinned.scrollHeight > pinned.clientHeight + 1) {
           out.push(`${size} Studio left bar links overflow by ${Math.round(pinned.scrollHeight - pinned.clientHeight)}px`);
-        }
-        const allProj = ways.find(x => x.textContent.trim() === 'All projects');
-        if (pinned && allProj) {
-          const pr = pinned.getBoundingClientRect(), ar = allProj.getBoundingClientRect();
-          if (ar.bottom > pr.bottom + 1) out.push(`${size} All projects clipped in Studio left bar`);
         }
       }
       for (const el of document.querySelectorAll('.tb-sheet-title')) {
