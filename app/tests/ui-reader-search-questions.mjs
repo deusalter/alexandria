@@ -107,6 +107,8 @@ try {
     await page.waitForSelector('.page-panel:not([hidden]) .pp-find');
     await page.locator('.page-panel .pp-find').fill('chronometer');
     await page.waitForSelector('.page-panel .pp-q-head');
+    // What was asked is here already, the words of the book are looked for: both must come.
+    await page.waitForSelector('.page-panel .pp-list > .pp-row:not(.pp-question)');
 
     const structure = await page.locator('.page-panel .pp-list > *').evaluateAll((els) =>
       els.map((el) => ({

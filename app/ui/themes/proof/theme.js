@@ -246,7 +246,7 @@ function syncPixelType() {
   const u = kit.scale || 1, dpr = window.devicePixelRatio || 1, k = .47 / DM_X;
   root.style.setProperty('--pf-t1', snapPixel(13 * u * k, dpr, 13, .005) + 'px');
   root.style.setProperty('--pf-t2', snapPixel(15 * u * k, dpr, 13, .005) + 'px');
-  root.style.setProperty('--pf-t3', snapPixel(17 * u * k, dpr, Math.max(13, 17 * u * k), .005) + 'px');
+  root.style.setProperty('--pf-t3', snapPixel(17 * u * k, dpr, Math.max(15, 17 * u * k), .005) + 'px');
   root.style.setProperty('--pf-t4', snapPixel(21 * u * k, dpr, 13, .12) + 'px');
   root.style.setProperty('--pf-rt1', snapPixel(13 * k, dpr, 13, .005) + 'px');
   root.style.setProperty('--pf-rt2', snapPixel(15 * k, dpr, 13, .005) + 'px');

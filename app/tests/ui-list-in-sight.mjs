@@ -75,7 +75,13 @@ try {
     }],
     // Run this after the other window has finished adding Beacon in the same folder.
     ['the column of your notes: drawn again three times', async (open) => {
-      const page = await open('#human-memory/n/Harbour/Mole%20150.md', '.nc-note.on'); await waitInPage(page, () => document.querySelectorAll('.nc-note').length > 55);
+      const page = await open('#human-memory/n/Harbour/Mole%20150.md', '.nc-note.on');
+      await waitInPage(page, () => {
+        const list = document.querySelector('.nc-list'), on = list?.querySelector('.nc-note.on');
+        if (!list || !on || list.scrollHeight < list.clientHeight + 500) return false;
+        const lr = list.getBoundingClientRect(), or = on.getBoundingClientRect();
+        return or.top >= lr.top - 2 && or.bottom <= lr.bottom + 2;
+      }, 'open note is not in sight');
       await stays(page, '.nc-list', '.nc-note', () => page.evaluate(async () => { const { redraw } = await import('/ui/js/router.js'); for (let i = 0; i < 3; i++) { document.querySelector('.nc-list')._old = true; redraw(); for (let n = 0; n < 200 && !document.querySelector('.nc-list .nc-note'); n++) await new Promise((r) => setTimeout(r, 20)); await new Promise((r) => setTimeout(r, 150)); } }), [() => { const l = document.querySelector('.nc-list'); return !l._old && l.querySelector('.nc-note'); }]);
     }],
     ['a note: drawn again twice in one moment', async (open) => {

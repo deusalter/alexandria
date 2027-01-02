@@ -200,7 +200,7 @@ html[data-theme=proof][data-light=night] .leaf-bed.leaf-bleed .leaf-stack.right 
 /* Large monitors (--ax-scale > 1): scale Library chrome, Memory & Discovery splits cleanly across full width */
 html[data-theme=proof] .page.library { --s: var(--ax-scale, 1); }
 html[data-theme=proof] .page.library .shelf { margin-top: calc(10px * var(--s)); }
-html[data-theme=proof] .lib-body.has-flap .lib-shelf-pane > .shelf.stand { padding-right: var(--edge); }
+html[data-theme=proof] .lib-body.has-flap .lib-shelf-pane > .shelf.stand { --side-end: var(--edge); padding-right: var(--side-end); }
 
 html[data-theme=proof] .page.memory { --s: var(--ax-scale, 1); }
 html[data-theme=proof] .page.memory .mi { font-size: calc(14.5px * var(--s)); }

@@ -85,7 +85,11 @@ try {
   const graph = value => Array.isArray(value?.nodes) && Array.isArray(value?.clusters);
   const previous = Worker.prototype.emit;
   Worker.prototype.emit = function (event, data, ...rest) {
-    if (event === 'message' && data?.value?.parts instanceof Map) workerBuf = data.value.graph.buffer;
+    if (event === 'message' && data?.value?.parts instanceof Map) {
+      const whole = [...data.value.parts.values()].filter(part => ['"nodes":[', '"clusters":['].every(name => new TextDecoder().decode(part).includes(name)));
+      assert.equal(whole.length, 1, 'the whole graph comes over once');
+      workerBuf = whole[0].buffer;
+    }
     return previous.call(this, event, data, ...rest);
   };
   try {

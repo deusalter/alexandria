@@ -7,7 +7,7 @@ import { act, firstRunSuite, ok, ten } from './helpers/first-run.mjs';
 await firstRunSuite(async ({ check, srv, browser, pageErrors, open }) => {
   let words = '';
   await check('with no book yet, every look is still shown with words set in it', async () => {
-    const page = await open('glossa', [1280, 800], '#settings'); await page.waitForSelector('.look-lectern .look-words'); words = (await page.locator('.look-lectern .look-words > span').allTextContents()).join('\n');
+    const page = await open('glossa', [1280, 800], '#settings'); await page.waitForSelector('.look-lectern .look-words'); words = (await page.locator('.look-lectern .look-words > span').allTextContents()).map((l) => l.trim()).filter(Boolean).slice(0, 6).join('\n');   // without the room between the stanzas
     ok(await page.locator('.look').count() >= 11 && words.length > 40, 'some have none');
     ok(await page.evaluate(() => { const b = document.querySelector('.look-lectern'), w = b.querySelector('.look-words'), r = w.getBoundingClientRect(), R = b.getBoundingClientRect(); return r.top >= R.top && Math.min(r.bottom, R.bottom) - r.top > 60 && w.scrollWidth <= w.clientWidth; }), 'they are cut'); await page.close();
   });

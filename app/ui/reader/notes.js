@@ -607,7 +607,7 @@ export function makeNotes(o) {
   }
 
   function over() {
-    if (dead || dragging || !host.isConnected) return;
+    if (dead || dragging || !o.scroller?.isConnected) return;
     const s = getSelection(), n = s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement);
     if (P()?._selectedAll) {
       const els = [...P().col.querySelectorAll('[data-block]:not(.shut)')].filter(el => el._text?.trim());

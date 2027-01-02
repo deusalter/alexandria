@@ -715,13 +715,8 @@ function stripTempCodeRanges(builtTexts) {
  * Mend repeating running heads, repeating standalone page numbers, cut paragraphs, ligatures,
  * and unambiguous single-reading OCR faults across a newly imported book.
  */
-export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
+function makeScanFaultsRunner(workMeta, builtTexts, options = {}) {
   const { preserveBlockIds = false, canRemoveBlock = null, canMergeBlocks = null, report = null, keepCodeRanges = false } = options || {};
-  if (!Array.isArray(builtTexts) || !builtTexts.length || shouldSkipBook(workMeta)) {
-    if (!keepCodeRanges) stripTempCodeRanges(builtTexts);
-    return { changed: false, count: 0 };
-  }
-
   const chapters = builtTexts.map((t) => t.data);
   const confirmedHeads = detectRunningHeadCores(workMeta, chapters);
   const hasConfirmedHeads = confirmedHeads.list.length > 0;
@@ -740,10 +735,10 @@ export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
   let totalMends = 0;
   const changedChars = new Map();
 
-  for (const ch of chapters) {
-    if (ch.form === 'verse') continue;
+  function runChapter(ch) {
+    if (ch.form === 'verse') return;
     const blocks = ch.blocks || [];
-    if (!blocks.length) continue;
+    if (!blocks.length) return;
 
     let chapChanged = false;
     let structureChanged = false;
@@ -939,9 +934,40 @@ export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
     }
   }
 
-  if (changedChars.size > 0 && Array.isArray(workMeta.toc)) {
-    updateTocChars(workMeta.toc, changedChars);
+  return {
+    chapters,
+    runChapter,
+    finish() {
+      if (changedChars.size > 0 && Array.isArray(workMeta.toc)) {
+        updateTocChars(workMeta.toc, changedChars);
+      }
+      if (!keepCodeRanges) stripTempCodeRanges(builtTexts);
+      return { changed: totalMends > 0, count: totalMends };
+    },
+  };
+}
+
+export function mendScanFaultsInBook(workMeta, builtTexts, options = {}) {
+  if (!Array.isArray(builtTexts) || !builtTexts.length || shouldSkipBook(workMeta)) {
+    if (!options?.keepCodeRanges) stripTempCodeRanges(builtTexts);
+    return { changed: false, count: 0 };
   }
-  if (!keepCodeRanges) stripTempCodeRanges(builtTexts);
-  return { changed: totalMends > 0, count: totalMends };
+  const runner = makeScanFaultsRunner(workMeta, builtTexts, options);
+  for (const ch of runner.chapters) runner.runChapter(ch);
+  return runner.finish();
+}
+
+/** Yielding version of `mendScanFaultsInBook` for background mending so the event loop stays responsive. */
+export async function mendScanFaultsInBookAsync(workMeta, builtTexts, options = {}) {
+  if (!Array.isArray(builtTexts) || !builtTexts.length || shouldSkipBook(workMeta)) {
+    if (!options?.keepCodeRanges) stripTempCodeRanges(builtTexts);
+    return { changed: false, count: 0 };
+  }
+  const yieldTurn = options.yieldTurn || (() => new Promise((r) => setImmediate(r)));
+  const runner = makeScanFaultsRunner(workMeta, builtTexts, options);
+  for (let i = 0; i < runner.chapters.length; i++) {
+    runner.runChapter(runner.chapters[i]);
+    if (i + 1 < runner.chapters.length) await yieldTurn();
+  }
+  return runner.finish();
 }

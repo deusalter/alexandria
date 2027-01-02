@@ -79,10 +79,14 @@ try {
       await authenticateContext(c, srv);
       const p = await c.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message));
       await p.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'load' });
-      await p.waitForSelector('.primary');
+      await p.waitForSelector('#to-search');
+      await p.locator('#to-search').click();
+      await p.waitForSelector('#finder:not([hidden]) input');
+      await p.locator('#finder input').first().fill('Soundings');
+      await p.waitForSelector('#finder .fi-go .primary');
       await p.evaluate(() => document.fonts.ready);
       const lib = await p.evaluate(() => {
-        const act = getComputedStyle(document.querySelector('.primary'));
+        const act = getComputedStyle(document.querySelector('#finder .fi-go .primary'));
         return { actBg: act.backgroundColor, actFg: act.color, actPx: parseFloat(act.fontSize), actAdj: act.fontSizeAdjust };
       });
       assert.equal(lib.actBg, 'rgb(46, 64, 214)', `night primary press must be Proof cobalt: ${lib.actBg}`);
@@ -91,11 +95,13 @@ try {
       if (dpr === 1) assert.equal(lib.actPx, 22, `primary press at 100% snaps to 22px: ${lib.actPx}`);
       await p.evaluate(async () => { (await import('/ui/js/themes.js')).setLight('day', { quiet: true }); });
       const dayAct = await p.evaluate(() => {
-        const act = getComputedStyle(document.querySelector('.primary'));
+        const act = getComputedStyle(document.querySelector('#finder .fi-go .primary'));
         return { bg: act.backgroundColor, fg: act.color };
       });
       assert.equal(dayAct.bg, 'rgb(43, 59, 217)', `day primary press must be Proof cobalt: ${dayAct.bg}`);
       assert.equal(dayAct.fg, 'rgb(244, 243, 238)', `day primary press ink: ${dayAct.fg}`);
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('#finder', { state: 'hidden' });
       await p.evaluate(() => { location.hash = '#reader'; });
       await p.waitForSelector('.book .text-head .chap');
       await p.evaluate(() => document.fonts.ready);
@@ -125,18 +131,22 @@ try {
       // Check switching away to every other theme leaves zero Proof overrides behind
       if (dpr === 1) {
         await p.evaluate(() => { location.hash = '#library'; });
-        await p.waitForSelector('.primary');
+        await p.waitForSelector('#to-search');
+        await p.locator('#to-search').click();
+        await p.waitForSelector('#finder:not([hidden]) input');
+        await p.locator('#finder input').first().fill('Soundings');
+        await p.waitForSelector('#finder .fi-go .primary');
         const others = ['mordant', 'legenda', 'engine', 'fairsheet', 'glossa', 'habitus', 'lucubration', 'selvedge', 'tacet', 'zwischenraum'];
         for (const t of others) {
           await p.evaluate(async (name) => {
-            (await import('/ui/js/themes.js')).setTheme(name, { transient: true });
+            await (await import('/ui/js/themes.js')).setTheme(name, { transient: true });
           }, t);
           await p.waitForFunction((name) => document.documentElement.dataset.theme === name, t);
           const check = await p.evaluate((name) => {
             const root = document.documentElement.style;
             const left = ['--pf-t1', '--pf-t2', '--pf-t3', '--pf-t4', '--pf-rt1', '--pf-rt2', '--pf-rt3'].filter((k) => root.getPropertyValue(k));
             const nav = getComputedStyle(document.querySelector('#head .place'));
-            const act = getComputedStyle(document.querySelector('.primary'));
+            const act = getComputedStyle(document.querySelector('#finder .fi-go .primary'));
             return { name, left, navAdj: nav.fontSizeAdjust, actBg: act.backgroundColor };
           }, t);
           assert.deepEqual(check.left, [], `${t} kept Proof CSS variables`);

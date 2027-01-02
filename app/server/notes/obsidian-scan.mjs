@@ -67,7 +67,20 @@ const SOURCES_FOLDER_RE = /^(?:sources?|references?|bibliography|bib|books?|libr
 const READING_FOLDER_RE = /^(?:readings?|reading notes|read|books|library|sources|references|research|clippings)$/i;
 /** And here the notes on them lie, one for each book, when they are written as notes are. */
 const BOOK_NOTES_FOLDER_RE = /^(?:books?|library|readings?)$/i;
+const FIRST_LINE_LINK_RE = /^(?:<https?:\/\/\S+>|https?:\/\/\S+|\[[^\]]*\]\(https?:\/\/[^)\s]+\))$/i;
 const A_TEXT = 3000; // words: longer than this on the average, they are the texts themselves
+
+function namesSource(text, frontMatter) {
+  const data = frontMatter?.data;
+  if (data && typeof data === 'object') {
+    for (const [k, v] of Object.entries(data)) {
+      if (/^(?:source|url)$/i.test(k) && String(v ?? '').trim()) return true;
+    }
+  }
+  const body = String(text || '').slice(frontMatter?.bodyOffset || 0);
+  const firstLine = body.split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
+  return FIRST_LINE_LINK_RE.test(firstLine);
+}
 const unnumbered = (name) => name.replace(/^\d+(?:\.\d+)?[\s._-]+/, ''); // "40 Reading" is Reading
 const DATED_FILENAME_RE = /^(\d{4}-\d{2}-\d{2})(?:[\s._-].*)?$/;
 export const ANY_DATE_IN_NAME_RE = /(\d{4}-\d{2}-\d{2})/;
@@ -1044,12 +1057,15 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles, keepsDays = 
     }
   }
 
-  // 4. Explicit Sources / References / Bibliography / Books / Reading folder name:
-  //    a folder of short Markdown files is notes whatever its name is; only EPUB/PDF/DOCX or long texts go to the Library by themselves.
-  if (SOURCES_FOLDER_RE.test(leafName) && (noteFiles.length > 0 || binarySourceFiles.length > 0)) {
+  // 4. Explicit Sources / References / Bibliography / Books / Reading / Clippings folder name:
+  //    short Markdown files are notes unless they mostly name where they come from (source:/url: or a first-line link);
+  //    EPUB/PDF/DOCX and long texts go to the Library by themselves.
+  if (SOURCES_FOLDER_RE.test(unnumbered(leafName)) && (noteFiles.length > 0 || binarySourceFiles.length > 0)) {
     const words = noteFiles.reduce((n, f) => n + f.words, 0);
     const longTexts = noteFiles.length > 0 && words / noteFiles.length >= A_TEXT;
-    return { suggest: binarySourceFiles.length > 0 || longTexts ? 'sources' : 'notes', chapters: null };
+    const sourcedNotes = noteFiles.length > 0 &&
+      noteFiles.filter((f) => f.hasSource).length / noteFiles.length > 0.5;
+    return { suggest: binarySourceFiles.length > 0 || longTexts || sourcedNotes ? 'sources' : 'notes', chapters: null };
   }
 
   return { suggest: 'notes', chapters: null };
@@ -1385,6 +1401,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       let chapterOrder = extractChapterOrder(f, null);
       let templater = false;
       let hasProperties = false;
+      let hasSource = false;
       let longform = null;
       let linked = false;
 
@@ -1420,6 +1437,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
             const parsed = parseMarkdown(decoded.text, { fallbackTitle: f.stem || f.name });
             words = parsed.words;
             hasProperties = parsed.frontMatter.hasFrontMatter;
+            hasSource = namesSource(decoded.text, parsed.frontMatter);
             linked = parsed.links.some((l) => !l.external);
             templater = hasTemplaterCommands(decoded.text);
             title = parsed.title;
@@ -1458,6 +1476,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
         chapterOrder,
         templater,
         hasProperties,
+        hasSource,
         longform,
         linked,
       };

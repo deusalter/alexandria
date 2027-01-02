@@ -156,44 +156,6 @@ export function makePlanCards(o) {
     area.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
-  function clearPendingPlan() {
-    if (!pendingPlan) return;
-    document.removeEventListener('keydown', pendingPlan.onKey, true);
-    pendingPlan = null;
-  }
-
-  function startPendingPlan(num) {
-    clearPendingPlan();
-    const keys = [];
-    const onKey = (e) => {
-      if (dead || !opened.has(num)) { clearPendingPlan(); return; }
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        clearPendingPlan();
-        close(num, true);
-        return;
-      }
-      if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
-      if (document.activeElement !== document.body) return;
-      if (e.key === 'Backspace') { e.preventDefault(); e.stopImmediatePropagation(); keys.pop(); }
-      else if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); keys.push('\n'); }
-      else if (e.key.length === 1) { e.preventDefault(); e.stopImmediatePropagation(); keys.push(e.key); }
-    };
-    document.addEventListener('keydown', onKey, true);
-    pendingPlan = { num, keys, onKey };
-  }
-
-  function flushPendingPlan(num, area) {
-    if (!pendingPlan || pendingPlan.num !== num) return;
-    const queued = pendingPlan.keys.slice();
-    clearPendingPlan();
-    if (!queued.length || !area) return;
-    area.value += queued.join('');
-    area.setSelectionRange(area.value.length, area.value.length);
-    area.dispatchEvent(new Event('input', { bubbles: true }));
-  }
-
   const sendPlan = (id, n, payload, opts) =>
     api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${Number(n)}`, payload, opts);
 

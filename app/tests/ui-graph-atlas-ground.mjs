@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, waitInPage } from './ui-harness.mjs';
 import {
   LEGACY_SWATCHES,
   assignLandHues,
@@ -443,10 +443,10 @@ try {
       assert.equal(daySnap.exported.colours.Quarry, 2, 'exported state must keep legacy numeric index 2 for downgrade compatibility');
 
       // Verify one-time migration persisted colourFamilies to state.json while keeping legacy colours.Quarry = 2.
-      await page.waitForFunction(async () => {
+      await waitInPage(page, async () => {
         const res = await fetch('/api/state').then(r => r.json()).catch(() => null);
         return res?.state?.atlas?.colourFamilies?.Quarry === 'green' && res?.state?.atlas?.colours?.Quarry === 2;
-      }, null, { timeout: 10000 });
+      }, null, "the colours are not written by their names", 10000);
 
       // Switch to Mordant night: Quarry stays green (#8EC77A)!
       await page.evaluate(async () => { (await import('/ui/js/themes.js')).chooseLight('night'); });

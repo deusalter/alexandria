@@ -257,9 +257,15 @@ try {
     assert.ok(afterReconcile.updates >= 1, `expected applyLiveUpdate to run (updates=${afterReconcile.updates})`);
     assert.equal(afterReconcile.colourFamilies?.Reading, pickedFamily, 'colour family chosen during stale phase must survive reconciliation');
     assert.equal(afterReconcile.chosenFamily, pickedFamily, 'rendered Reading land must keep chosen colour family after reconciliation');
-    assert.ok(Number.isInteger(afterReconcile.colours?.Reading), 'legacy numeric colour must stay recorded after reconciliation');
+    assert.equal(afterReconcile.colours?.Reading, 3, 'legacy numeric colour (ochre) must stay recorded after reconciliation');
 
     // Move another land ('Ideas') afterwards via pointer drag and verify BOTH edits persist in state.json.
+    // The new note has just come in and pushes the lands about: take hold of the name once it stands.
+    await f.waitForFunction(() => {
+      const a = window.graph.atlas, k = a.lands.findIndex((l) => l.id === 'Ideas'), b = a.names.boxes.find((x) => x[0] === k), at = b && [b[1], b[2]].map(Math.round).join();
+      if (at !== window.__ideasAt) { window.__ideasAt = at; window.__ideasSince = performance.now(); }
+      return at && performance.now() - window.__ideasSince > 400;
+    }, null, { timeout: 20000 });
     const ideasPos = await f.evaluate(() => {
       const a = window.graph.atlas;
       const k = a.lands.findIndex((l) => l.id === 'Ideas');
@@ -278,7 +284,7 @@ try {
 
     const saved = await fetch(`${srv.baseUrl}/api/state`, { headers: srv.headers }).then((r) => r.json());
     assert.equal(saved.state?.atlas?.colourFamilies?.Reading, pickedFamily, 'state.json must retain stale-phase colour family after a later move');
-    assert.ok(Number.isInteger(saved.state?.atlas?.colours?.Reading), 'state.json must retain legacy numeric colour after a later move');
+    assert.equal(saved.state?.atlas?.colours?.Reading, 3, 'state.json must retain legacy numeric colour (ochre) after a later move');
     assert.ok(Array.isArray(saved.state?.atlas?.moved?.Ideas), 'state.json must also save the moved Ideas land');
 
     // Step back undoes the move and then the stale-phase colour cleanly.

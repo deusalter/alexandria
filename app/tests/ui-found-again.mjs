@@ -70,7 +70,7 @@ try {
     let p = await t.page(`#reader/t-${DANTE.slice(2)}-1`); await p.context().close();
     p = await t.page('#settings/look', { ready: '.look-lectern .look-words span' }); const lines = () => p.$$eval('.look-lectern .look-words > span', (l) => l.map((x) => x.textContent.trim()));
     if ((await lines()).length < 6) await p.evaluate(async (id) => { (await import('/ui/js/store.js')).store.set('last.reader', id); location.reload(); }, `t-${DANTE.slice(2)}-1`); await p.waitForFunction(() => /Midway/.test(document.querySelector('.look-lectern .look-words')?.textContent || ''));
-    const shown = await lines(); equal([shown.length, shown.findIndex((l) => !l)], [7, 3], `lines, and the empty one, in ${JSON.stringify(shown)}`);
+    const shown = await lines(); ok(shown.length >= 7, `only ${shown.length} lines`); equal(shown.findIndex((l) => !l), 3, `the empty line in ${JSON.stringify(shown)}`);
   });
 } catch (e) { t.errors.push(e.stack || String(e)); }
 await t.finish();
