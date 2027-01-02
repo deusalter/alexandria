@@ -10,6 +10,7 @@ import { readDress, mix, hex } from './dress.js';
 import { createDraw } from './draw.js';
 import { createNames } from './names.js';
 import { closer, layLands, readLands } from './lands.js';
+import { createArranged } from './arranged.js';
 
 const Q = new URLSearchParams(location.search),
   still = matchMedia('(prefers-reduced-motion: reduce)');
@@ -66,7 +67,8 @@ async function begin() {
   const tops = lands.map((l, k) => k).filter(k => lands[k].parent < 0).sort((a, b) => lands[b].all - lands[a].all);
   const membersOf = k => { const all = [], go = x => { for (const i of lands[x].own) all.push(i); lands[x].kids.forEach(go); }; go(k); return all; };
 
-  let hover = -1, hoverLand = -1, chosen = -1, chosenLink = -1, litSet = null, dimNow = 0, dimGoal = 0, drag = null, app = null;
+  let hover = -1, hoverLand = -1, chosen = -1, chosenLink = -1, litSet = null, dimNow = 0, dimGoal = 0, drag = null, app = null, arranged = null;
+  let shutEasing = false, onlyEasing = false, colourT = 1;
 
   // ---------- the scheduler, the view ----------
   const cam = { x: 0, y: 0, k: 0.5 }, to = { x: 0, y: 0, k: 0.5 };
@@ -74,7 +76,7 @@ async function begin() {
     anchor = null, // the place in the world that stays under the pointer while you go nearer
     W = innerWidth, H = innerHeight, dpr = 1, grain = 1, grown = null, travels = false, titlesMove = true, born = still.matches ? -1e9 : 0, clock = 0;
   const sched = createRest({
-    busy: () => travels || titlesMove || moving || drag != null || dimNow !== dimGoal || clock - born < 3 || (hover >= 0 && !still.matches && dimNow > 0),
+    busy: () => travels || titlesMove || moving || drag != null || dimNow !== dimGoal || shutEasing || onlyEasing || colourT < 1 || clock - born < 3 || (hover >= 0 && !still.matches && dimNow > 0),
     hasDecor: () => false,
     onResize: () => resize(),
     onShow: () => { worker.postMessage({ op: 'sleep', on: false }); },
@@ -83,7 +85,7 @@ async function begin() {
     onGrain: k => { grain = k; resize(true); },
   });
   const came = createCame(graph, sched);
-  const names = createNames(document.getElementById('names'), { nodes, lands, size, rank });
+  const names = createNames(document.getElementById('names'), { nodes, lands, size, rank, edges, landOf });
   function resize(onlyGrain = false) {
     W = Math.max(1, innerWidth); H = Math.max(1, innerHeight);
     dpr = draw.software ? 1 : Math.min(devicePixelRatio || 1, 2);
@@ -108,7 +110,12 @@ async function begin() {
     const s = laid[k];
     let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
     for (const i of membersOf(k)) { const x = at[2 * i], y = at[2 * i + 1]; if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y; }
-    return [Math.min(l - 55, s.x - s.w / 2), Math.min(t - 55, lands[k].name ? s.y - (s.px * 0.6) / zoom : Infinity), Math.max(r + 55, s.x + s.w / 2), b + 55];
+    return [
+      Math.min(l - 55, s.x - s.w / 2),
+      Math.min(t - 55, lands[k].name ? s.y - (s.px * 0.6) / zoom : Infinity),
+      Math.max(r + 55, s.x + s.w / 2),
+      Math.max(b + 55, lands[k].name ? s.y + (s.px * 0.6) / zoom : -Infinity),
+    ];
   }
   /** The view that holds these lands. Their names are larger in the world the further away you are, so it is looked for three times. */
   function holdingLands(list, free, most, air) {
@@ -127,6 +134,64 @@ async function begin() {
   let at = new Float32Array(rows * WIDE * 2), goal = null, moving = true;
   at.set(first);
   lands.forEach((l, k) => { at[2 * (N + k)] = l.x; at[2 * (N + k) + 1] = l.y; });
+  // Reusable draw buffer & precomputed shut-land tables so 60 fps holds even with thousands of shut notes.
+  const drawAt = new Float32Array(at.length);
+  drawAt.set(at);
+  let drawAtDirty = true, anyShut = false;
+  const shutNodeLand = new Int32Array(N).fill(-1);
+  const shutNodeHasOut = new Uint8Array(N);
+  const shutLandAnc = new Int32Array(lands.length).fill(-1);
+  const shutProg = new Float32Array(lands.length);
+  const shutGoal = new Float32Array(lands.length);
+  let shutActiveNodes = [];
+  function syncShutCache(instant = still.matches) {
+    const shutSet = arranged?.shutSet();
+    let changed = false;
+    for (let k = 0; k < lands.length; k++) {
+      let anc = -1;
+      if (shutSet && shutSet.size > 0) {
+        for (let a = k; a >= 0; a = lands[a].parent) if (shutSet.has(a)) anc = a;
+      }
+      shutLandAnc[k] = anc;
+      const g = anc === k ? 1 : 0;
+      if (shutGoal[k] !== g) { shutGoal[k] = g; changed = true; }
+      if (instant) shutProg[k] = g;
+    }
+    let active = false;
+    for (let k = 0; k < lands.length; k++) {
+      if (shutGoal[k] > 0 || shutProg[k] > 0) { active = true; break; }
+    }
+    anyShut = active;
+    if (!active) {
+      shutNodeLand.fill(-1);
+      shutNodeHasOut.fill(0);
+      shutActiveNodes = [];
+      drawAtDirty = true;
+      if (changed) sched.wake();
+      return;
+    }
+    const act = [];
+    for (let i = 0; i < N; i++) {
+      let sk = -1;
+      for (let a = landOf[i]; a >= 0; a = lands[a].parent) {
+        if (shutGoal[a] > 0 || shutProg[a] > 0) sk = a;
+      }
+      shutNodeLand[i] = sk;
+      if (sk >= 0) act.push(i);
+    }
+    shutActiveNodes = act;
+    shutNodeHasOut.fill(0);
+    for (let p = 0; p < act.length; p++) {
+      const i = act[p], sk = shutNodeLand[i], list = tied[i];
+      for (let t = 0; t < list.length; t++) {
+        const e = edges[list[t]];
+        const other = e.source === i ? e.target : e.source;
+        if (shutNodeLand[other] !== sk) { shutNodeHasOut[i] = 1; break; }
+      }
+    }
+    drawAtDirty = true;
+    if (changed) sched.wake();
+  }
   const links = [];
   edges.forEach(e => {
     const { source: a, target: b } = e;
@@ -205,26 +270,15 @@ async function begin() {
   }
 
   // ---------- what it looks like ----------
-  let look = null, tint = [];
-  function dress() {
-    look = readDress();
-    document.documentElement.style.background = hex(look.ground);
-    for (const [name, value] of Object.entries({ '--ground': hex(look.ground), '--ink': hex(look.ink), '--soft': hex(look.soft), '--accent': hex(look.accent), '--label': look.faces.label })) document.documentElement.style.setProperty(name, value);
-    const of = lands.map(() => null);
-    let r = 0;
-    tops.forEach(k => (of[k] = lands[k].name ? look.hues[r++ % look.hues.length] : look.soft));
-    lands.forEach((l, k) => {
-      if (l.parent < 0) return;
-      const nth = lands[l.parent].kids.indexOf(k), swing = ((nth * 0.618034) % 1) - 0.5, hue = look.hues[(tops.indexOf(topOf(k)) + 1 + (nth % 3)) % look.hues.length];
-      const c = mix(of[l.parent], hue, l.depth === 1 ? 0.10 + 0.10 * (nth % 3) : 0.05);
-      of[k] = mix(c, swing > 0 ? look.ink : look.ground, Math.abs(swing) * 0.22);
-    });
-    tint = of.map(c => hex(mix(c, look.ink, 0.22)));
-    const how = new Float32Array(N * 4), col = new Float32Array(N * 3), top = new Float32Array(N * 3), colour = i => (landOf[i] < 0 ? look.soft : of[landOf[i]]);
+  let look = null, tint = [], colourEase = null, colourStepAt = 0;
+  function buildDressBuffers(of) {
+    const how = new Float32Array(N * 4), col = new Float32Array(N * 3), top = new Float32Array(N * 3);
+    const colour = i => arranged?.colorOfNode(i) || (landOf[i] < 0 ? look.soft : of[landOf[i]]);
+    const topCol = i => (landOf[i] < 0 ? look.soft : arranged?.colorOfLand(landOf[i]) || of[topOf(landOf[i])]);
     for (let i = 0; i < N; i++) {
       how[4 * i] = size[i]; how[4 * i + 1] = KIND[nodes[i].type] || 0;
       col.set(mix(colour(i), look.ink, look.night ? 0.12 : 0.06), 3 * i);
-      top.set(landOf[i] < 0 ? look.soft : of[topOf(landOf[i])], 3 * i);
+      top.set(topCol(i), 3 * i);
     }
     const many = new Map();
     const pairOf = e => { const a = topOf(landOf[e.source]), b = topOf(landOf[e.target]); return a === b ? a : Math.min(a, b) + ' ' + Math.max(a, b); };
@@ -238,10 +292,87 @@ async function begin() {
       way.set([far ? 0.10 * (topOf(landOf[a]) < topOf(landOf[b]) ? 1 : -1) : 0.035 * (k % 2 ? 1 : -1), far ? 1.25 : 0.95, guessed ? 2 : far ? 1 : 0, (1 / Math.sqrt(1 + Math.max(deg[a], deg[b]) / 45)) * Math.min(1, ((far ? 40 : 320) / many.get(pairOf(e))) ** 0.45)], 4 * k);
       from.set(mix(colour(a), look.ink, 0.2), 3 * k); into.set(mix(colour(b), look.ink, 0.2), 3 * k);
     });
-    draw.set({ how, tint: col, top, ends, way, from, to: into });
+    return { how, col, top, ends, way, from, into };
+  }
+  let dressState = null; // { how, col, top, ends, way, from, into, landRgb }
+  function dress(easeColour = false) {
+    look = readDress();
+    document.documentElement.style.background = hex(look.ground);
+    for (const [name, value] of Object.entries({ '--ground': hex(look.ground), '--ink': hex(look.ink), '--soft': hex(look.soft), '--accent': hex(look.accent), '--label': look.faces.label })) document.documentElement.style.setProperty(name, value);
+    const of = lands.map(() => null);
+    let r = 0;
+    tops.forEach(k => (of[k] = lands[k].name ? look.hues[r++ % look.hues.length] : look.soft));
+    lands.forEach((l, k) => {
+      if (l.parent < 0) return;
+      const nth = lands[l.parent].kids.indexOf(k), swing = ((nth * 0.618034) % 1) - 0.5, hue = look.hues[(tops.indexOf(topOf(k)) + 1 + (nth % 3)) % look.hues.length];
+      const c = mix(of[l.parent], hue, l.depth === 1 ? 0.10 + 0.10 * (nth % 3) : 0.05);
+      of[k] = mix(c, swing > 0 ? look.ink : look.ground, Math.abs(swing) * 0.22);
+    });
+    if (arranged) {
+      for (let k = 0; k < lands.length; k++) {
+        const ov = arranged.colorOfLand(k);
+        if (ov) of[k] = ov;
+      }
+    }
+    const landRgb = of.map(c => mix(c, look.ink, 0.22));
+    const next = buildDressBuffers(of);
+    const nextState = { ...next, landRgb };
+    if (easeColour && dressState && !still.matches) {
+      let prev = dressState;
+      if (colourEase && colourT < 1) {
+        const u = colourT * colourT * (3 - 2 * colourT);
+        const snap = (a, b) => a.map((v, i) => v + (b[i] - v) * u);
+        prev = {
+          ...colourEase.goal,
+          col: snap(colourEase.prev.col, colourEase.goal.col),
+          top: snap(colourEase.prev.top, colourEase.goal.top),
+          from: snap(colourEase.prev.from, colourEase.goal.from),
+          into: snap(colourEase.prev.into, colourEase.goal.into),
+          landRgb: colourEase.goal.landRgb.map((c, k) => mix(colourEase.prev.landRgb[k], c, u)),
+        };
+      }
+      colourEase = {
+        prev,
+        goal: nextState,
+        col: new Float32Array(next.col.length),
+        top: new Float32Array(next.top.length),
+        from: new Float32Array(next.from.length),
+        into: new Float32Array(next.into.length),
+      };
+      colourT = 0;
+      colourStepAt = 0;
+    } else {
+      colourEase = null;
+      colourT = 1;
+      dressState = nextState;
+      tint = landRgb.map(c => hex(c));
+      draw.set({ how: next.how, tint: next.col, top: next.top, ends: next.ends, way: next.way, from: next.from, to: next.into });
+    }
     draw.dress(look);
     names.dress(look);
     sched.wake();
+  }
+  function stepColourEase(dt) {
+    if (!colourEase || colourT >= 1) return;
+    colourT = Math.min(1, colourT + dt / 0.34);
+    const u = colourT * colourT * (3 - 2 * colourT);
+    const { prev, goal: g, col, top, from, into } = colourEase;
+    tint = g.landRgb.map((c, k) => hex(mix(prev.landRgb[k], c, u)));
+    colourStepAt += dt;
+    if (colourT >= 1 || colourStepAt >= 0.045) {
+      colourStepAt = 0;
+      const lerpArr = (dst, a, b) => { for (let i = 0; i < dst.length; i++) dst[i] = a[i] + (b[i] - a[i]) * u; };
+      lerpArr(col, prev.col, g.col);
+      lerpArr(top, prev.top, g.top);
+      lerpArr(from, prev.from, g.from);
+      lerpArr(into, prev.into, g.into);
+      draw.set({ how: g.how, tint: col, top, ends: g.ends, way: g.way, from, to: into });
+    }
+    if (colourT >= 1) {
+      dressState = g;
+      tint = g.landRgb.map(c => hex(c));
+      colourEase = null;
+    }
   }
   dress();
   resize();
@@ -257,7 +388,7 @@ async function begin() {
   } catch { /* it stands alone */ }
 
   // ---------- what stands out ----------
-  const lit = new Float32Array(N), litGoal = new Float32Array(N).fill(1), seen = new Float32Array(N).fill(1), marks = new Uint8Array(rows * WIDE * 4);
+  const lit = new Float32Array(N), litGoal = new Float32Array(N).fill(1), seen = new Float32Array(N).fill(1), onlyVis = new Float32Array(N).fill(1), marks = new Uint8Array(rows * WIDE * 4);
   const focus = () => (hover >= 0 ? hover : chosenLink >= 0 ? -1 : chosen);
   let waysLit = edges.length; // how many ways stand out at once: the more, the quieter is each
   function outstanding() {
@@ -273,6 +404,7 @@ async function begin() {
     } else if (chosenLink >= 0) (litGoal[edges[chosenLink].source] = litGoal[edges[chosenLink].target] = 1), (dimGoal = 1);
     else if (hoverLand >= 0 && lands.length > 1) { for (const i of membersOf(hoverLand)) litGoal[i] = 1; for (let k = 0; k < lands.length; k++) for (let a = k; a >= 0; a = lands[a].parent) if (a === hoverLand) lands[k].lit = true; dimGoal = 0.72; }
     else if (litSet) { for (const i of litSet) litGoal[i] = 1; dimGoal = 1; }
+    else if (arranged?.litSet()) { for (const i of arranged.litSet()) litGoal[i] = 1; dimGoal = 1; }
     else (dimGoal = 0), litGoal.fill(1);
     waysLit = f >= 0 && tied[f].length ? tied[f].length : edges.reduce((sum, e) => sum + (litGoal[e.source] && litGoal[e.target] ? 1 : 0), 0);
     sched.wake();
@@ -286,7 +418,7 @@ async function begin() {
     let best = -1, least = Infinity;
     const n = near();
     for (let i = 0; i < N; i++) {
-      if (seen[i] < 0.5) continue;
+      if (seen[i] < 0.5 || (shutNodeLand[i] >= 0 && shutGoal[shutNodeLand[i]] > 0)) continue;
       const d = Math.hypot(X(i) - x, Y(i) - y) - size[i] * n;
       if (d < least) (least = d), (best = i);
     }
@@ -463,8 +595,10 @@ async function begin() {
       const M = N + lands.length, calm = still.matches ? 1 : 1 - Math.exp(-dt / 0.03);
       let far = 0;
       for (let i = 0; i < 2 * M; i++) { const d = goal[i] - at[i]; at[i] += d * calm; if (Math.abs(d) > far) far = Math.abs(d); }
+      drawAtDirty = true;
       if (far < 0.02 && !moving) { at.set(goal); goal = null; } else if (!moving) sched.nudge();
     }
+    stepColourEase(dt);
     if (slow && follows && moving && !drag && chosen < 0) goTo(whole_());
     if (travels) {
       const f = still.matches ? 1 : 1 - Math.exp(-dt / (slow ? 0.45 : 0.085)), k0 = cam.k;
@@ -480,18 +614,87 @@ async function begin() {
     const e = 1 - Math.exp(-dt / (dimGoal > dimNow ? 0.07 : 0.13));
     dimNow = Math.abs(dimGoal - dimNow) < 0.01 ? dimGoal : dimNow + (dimGoal - dimNow) * e;
     const age = clock - born, back = came.on, over = chosenLink >= 0 ? new Set([edges[chosenLink].source, edges[chosenLink].target]) : null;
+    const onlySet = arranged?.onlySet() || null;
+    // Ease shut/open progress (~0.4 s, instant under reduced motion) and update reusable drawAt only when needed.
+    shutEasing = false;
+    let shutFinishedOpen = false;
+    if (anyShut) {
+      const stepShut = still.matches ? 1 : dt / 0.4;
+      for (let k = 0; k < lands.length; k++) {
+        const g = shutGoal[k], p = shutProg[k];
+        if (p !== g) {
+          const np = g > p ? Math.min(1, p + stepShut) : Math.max(0, p - stepShut);
+          shutProg[k] = np;
+          if (np !== g) shutEasing = true;
+          else if (np === 0) shutFinishedOpen = true;
+          drawAtDirty = true;
+        }
+      }
+      if (shutFinishedOpen && !shutEasing) syncShutCache(false);
+    }
+    const activeAt = anyShut ? drawAt : at;
+    if (anyShut && (drawAtDirty || moving || shutEasing)) {
+      drawAt.set(at);
+      for (let p = 0; p < shutActiveNodes.length; p++) {
+        const i = shutActiveNodes[p], sk = shutNodeLand[i], pr = shutProg[sk];
+        if (pr <= 0) continue;
+        const u = pr * pr * (3 - 2 * pr);
+        const cx = at[2 * (N + sk)], cy = at[2 * (N + sk) + 1];
+        drawAt[2 * i] = at[2 * i] + (cx - at[2 * i]) * u;
+        drawAt[2 * i + 1] = at[2 * i + 1] + (cy - at[2 * i + 1]) * u;
+      }
+      drawAtDirty = false;
+    }
+    const onlyRate = still.matches ? 1 : 1 - Math.exp(-dt / 0.14);
+    onlyEasing = false;
     for (let i = 0; i < N; i++) {
       lit[i] += (litGoal[i] - lit[i]) * e;
-      let s = back ? came.there(i) : 1;
-      if (age < 3) { const l = landOf[i], cx = l < 0 ? 0 : at[2 * (N + l)], cy = l < 0 ? 0 : at[2 * (N + l) + 1]; s *= step(0, 0.55, age - 0.12 - Math.min(1.1, Math.hypot(at[2 * i] - cx, at[2 * i + 1] - cy) / 420) - (((i * 37) % 17) / 17) * 0.25); }
+      const og = !onlySet || onlySet.has(i) ? 1 : 0;
+      if (onlyVis[i] !== og) {
+        const nv = onlyVis[i] + (og - onlyVis[i]) * onlyRate;
+        onlyVis[i] = Math.abs(nv - og) < 0.01 ? og : nv;
+        if (onlyVis[i] !== og) onlyEasing = true;
+      }
+      let s = (back ? came.there(i) : 1) * onlyVis[i];
+      if (s > 0 && anyShut) {
+        const sk = shutNodeLand[i];
+        if (sk >= 0) {
+          const pr = shutProg[sk];
+          if (pr > 0) {
+            const u = pr * pr * (3 - 2 * pr);
+            // Nodes with links crossing out of the shut island stay anchored at its centre so edges end at the island.
+            s *= shutNodeHasOut[i] ? 1 - 0.15 * u : 1 - u;
+          }
+        }
+      }
+      if (age < 3 && s > 0) { const l = landOf[i], cx = l < 0 ? 0 : at[2 * (N + l)], cy = l < 0 ? 0 : at[2 * (N + l) + 1]; s *= step(0, 0.55, age - 0.12 - Math.min(1.1, Math.hypot(at[2 * i] - cx, at[2 * i + 1] - cy) / 420) - (((i * 37) % 17) / 17) * 0.25); }
       seen[i] = s;
       marks[4 * i] = lit[i] * 255; marks[4 * i + 1] = s * 255; marks[4 * i + 2] = i === chosen || over?.has(i) ? 255 : 0;
     }
-    for (const l of lands) l.there = back || age < 3 ? (l.own.length ? Math.max(...l.own.slice(0, 40).map(i => seen[i])) : Math.max(0, ...l.kids.map(c => lands[c].there))) : 1;
-    if (back || age < 3) for (let k = lands.length - 1; k >= 0; k--) for (const c of lands[k].kids) lands[k].there = Math.max(lands[k].there, lands[c].there);
+    const checkThere = back || Boolean(onlySet) || onlyEasing || age < 3;
+    for (let k = 0; k < lands.length; k++) {
+      const l = lands[k];
+      let baseThere = checkThere ? (l.own.length ? Math.max(...l.own.slice(0, 40).map(i => seen[i])) : Math.max(0, ...l.kids.map(c => lands[c].there))) : 1;
+      if (anyShut) {
+        let anc = -1;
+        for (let a = k; a >= 0; a = lands[a].parent) if (shutGoal[a] > 0 || shutProg[a] > 0) anc = a;
+        if (anc >= 0) {
+          const pr = shutProg[anc], u = pr * pr * (3 - 2 * pr);
+          baseThere *= 1 - u;
+        }
+      }
+      l.there = baseThere;
+    }
+    if (checkThere) for (let k = lands.length - 1; k >= 0; k--) {
+      if (anyShut && shutLandAnc[k] >= 0) continue;
+      for (const c of lands[k].kids) lands[k].there = Math.max(lands[k].there, lands[c].there);
+    }
     const n = near(), f = focus();
-    draw.frame({ at, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, many: waysLit * (look.night ? 1 : 2.5), thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25) });
-    titlesMove = names.frame({ at, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: wayBox ? [wayBox] : [], right: chosen >= 0 || chosenLink >= 0 ? room().x + room().w : W, close: f >= 0 && tied[f].length <= 14 ? tied[f].map(k => (edges[k].source === f ? edges[k].target : edges[k].source)) : [] });
+    const frameNotes = arranged ? arranged.notesForFrame(tint, anyShut ? shutProg : null) : [];
+    const gatheredClose = f < 0 && frameNotes.length ? frameNotes.filter(x => x.kind === 'name' && Array.isArray(x.nodes)).flatMap(x => x.nodes) : [];
+    const closeNotes = f >= 0 && tied[f].length <= 14 ? tied[f].map(k => (edges[k].source === f ? edges[k].target : edges[k].source)) : gatheredClose.length <= 14 ? gatheredClose : [];
+    draw.frame({ at: activeAt, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, many: waysLit * (look.night ? 1 : 2.5), thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25) });
+    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: wayBox ? [wayBox] : [], right: chosen >= 0 || chosenLink >= 0 ? room().x + room().w : W, close: closeNotes, notes: frameNotes });
     crumbs();
     app?.frame?.();
     placeWay();
@@ -541,15 +744,82 @@ async function begin() {
     inspect: h.inspect,
     opened: (i, x, y) => h.opened(i, x, y),
   };
-  Object.assign((window.graph ??= {}), came.door, {
-    wear: async () => {}, direct: async list => list.map(() => ({ ok: false, why: 'The Atlas is not arranged by agents yet.' })),
-    log: () => [], stepBack: () => false, revert() {}, untouched() {},
-    atlas: { nodes, lands, landOf, cam, to, names, size, get at() { return at; }, get moving() { return moving; }, X, Y, noteAt, landAt },
+  arranged = createArranged({
+    nodes, edges, lands, landOf, tied, membersOf,
+    getAt: () => at,
+    getLook: () => look,
+    getView: view,
+    setView: v => {
+      if (!v) return;
+      mine();
+      const [nx, ny] = keepIn(v.x, v.y);
+      goTo([nx, ny, v.k]);
+    },
+    frameLand: (k, zoom) => {
+      const f = room();
+      mine();
+      // Place the land in the middle of the free space (between bar and card), filling ~60% of its height.
+      const v = holdingLands([k], { x: f.x + 24, y: f.y + 24, w: f.w - 48, h: f.h - 48 }, 6, 1.65);
+      if (zoom != null) {
+        const nz = clamp(zoom, limit(), NEAREST);
+        const cx = v[0] - (W / 2 - f.x - f.w / 2) / v[2];
+        const cy = v[1] - (H / 2 - f.y - f.h / 2) / v[2];
+        v[0] = cx + (W / 2 - f.x - f.w / 2) / nz;
+        v[1] = cy + (H / 2 - f.y - f.h / 2) / nz;
+        v[2] = nz;
+      }
+      const [nx, ny] = keepIn(v[0], v[1]);
+      goTo([nx, ny, v[2]]);
+    },
+    frameNodes: (list, zoom) => {
+      if (!list.length) return;
+      const f = room();
+      mine();
+      const v = around(list.map(i => [at[2 * i], at[2 * i + 1], 14]), f, 4, 1.65);
+      if (zoom != null) {
+        const nz = clamp(zoom, limit(), NEAREST);
+        const cx = v[0] - (W / 2 - f.x - f.w / 2) / v[2];
+        const cy = v[1] - (H / 2 - f.y - f.h / 2) / v[2];
+        v[0] = cx + (W / 2 - f.x - f.w / 2) / nz;
+        v[1] = cy + (H / 2 - f.y - f.h / 2) / nz;
+        v[2] = nz;
+      }
+      const [nx, ny] = keepIn(v[0], v[1]);
+      goTo([nx, ny, v[2]]);
+    },
+    frameWhole: () => { follows = true; slow = 0; goTo(whole_()); },
+    holdNode: (i, x, y) => worker.postMessage({ op: 'hold', i, x, y }),
+    dropNode: i => worker.postMessage({ op: 'drop', i }),
+    onVisualChange: ({ colourChanged, lightChanged }) => {
+      syncShutCache(still.matches);
+      if (colourChanged) dress(true);
+      if (lightChanged) outstanding();
+      sched.wake();
+    },
   });
-  addEventListener('message', ev => {
+  Object.assign((window.graph ??= {}), came.door, {
+    wear: async () => {},
+    direct: list => arranged.direct(list),
+    log: () => arranged.log(),
+    stepBack: () => arranged.stepBack(),
+    revert: () => arranged.revert(),
+    untouched: () => arranged.untouched(),
+    atlas: { nodes, lands, landOf, cam, to, names, size, arranged, get at() { return at; }, get moving() { return moving; }, X, Y, noteAt, landAt },
+  });
+  addEventListener('message', async ev => {
     const m = ev.data;
     if (ev.source !== window.parent || !m) return;
-    if (m.type === 'graph.direct') window.parent.postMessage({ type: 'graph.directed', ok: false, applied: 0, refused: (m.list || []).map((d, index) => ({ index, verb: String(d?.verb || ''), reason: 'The Atlas is not arranged by agents yet.' })) }, location.origin);
-    if (m.type === 'graph.control' && ['legend', 'revert', 'untouched', 'stepBack', 'late'].includes(m.op)) { if (m.op === 'late') dress(); window.parent.postMessage({ type: 'graph.controlled', op: m.op, ok: true }, location.origin); }
+    if (m.type === 'graph.direct') {
+      const res = await arranged.direct(m.list || []);
+      window.parent.postMessage({ type: 'graph.directed', ok: res.ok, applied: res.applied, refused: res.refused }, location.origin);
+    }
+    if (m.type === 'graph.control' && ['legend', 'revert', 'untouched', 'stepBack', 'late'].includes(m.op)) {
+      let ok = true;
+      if (m.op === 'late') dress();
+      else if (m.op === 'stepBack') ok = arranged.stepBack();
+      else if (m.op === 'revert') arranged.revert();
+      else if (m.op === 'untouched') arranged.untouched();
+      window.parent.postMessage({ type: 'graph.controlled', op: m.op, ok }, location.origin);
+    }
   });
 }
