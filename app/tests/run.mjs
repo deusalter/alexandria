@@ -275,7 +275,8 @@ const run = (file, round = 1) => new Promise((resolve) => {
   p.on('close', (code) => { clearTimeout(timer);
     const ms = Date.now() - t;
     let ok = code === 0 && !/^FAIL[: ]/m.test(out);
-    const undone = ok ? leftUndone(fs.readFileSync(path.join(DIR, file), 'utf8'), out) : [];
+    const filePath = path.join(DIR, file);
+    const undone = ok ? leftUndone(fs.readFileSync(filePath, 'utf8'), out, filePath) : [];
     if (undone.length) {
       ok = false;
       out += undone.map((what) => `\nFAIL: did not run: ${what}`).join('');

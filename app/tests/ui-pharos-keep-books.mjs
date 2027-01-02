@@ -47,6 +47,7 @@ try {
         await page.locator('.adding').first().waitFor({ state: 'visible', timeout: 6000 });
         const addingText = await page.locator('.adding').first().innerText();
         ok(/Adding/i.test(addingText), `Expected Library adding progress line after leaving at ${delayMs}ms, got: ${addingText}`);
+        await page.unroute('**/api/starters/*');
         await waitForCondition(async () => (await starterCount(srv)) === 10, `Not all 10 arrived after leaving Setup at ${delayMs}ms`, 90000);
         await waitForCondition(async () => (await page.locator('.shelf [role="option"]').count()) >= 10, `Library shelf did not show all 10 books after leaving at ${delayMs}ms`, 20000);
         await ctx.close();
