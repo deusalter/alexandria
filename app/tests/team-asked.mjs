@@ -1096,10 +1096,11 @@ await check('rewritten lines, replaced fields, swapped sheets, and Put it in aft
     equal([a.chapter(2), back.stayed], [rewritten, ['c1']], 'rewritten sentence ending with same word stays untouched');
   }
 
-  // 5. Fixed-seed random comparison across five kinds of sheets (400 runs each, Step back and Put it in).
-  // Baseline on trial/next (4,000 runs each, Step back): bare-name 848 wrong, ## Name 1019 wrong, **Name** 1708 wrong,
-  // several ## Appearance 1016 wrong, prose 1152 wrong. Here wrong must be 0 across all five for both existing and new lines.
+  // 5. Fixed-seed random comparison across seven kinds of texts (1,500 runs each = 10,500 runs, Step back and Put it in),
+  // including lines rewritten beginning like the old one and look-alike lines set off by blank lines.
   {
+    const SEED = 42 >>> 0;
+    const RUNS_PER_KIND = 1500;
     const NAMES = ['Mira', 'Tobit', 'Sal', 'Wren', 'Bram', 'Cora', 'Orin', 'Linden'];
     const EYES = ['brown', 'green', 'grey', 'hazel', 'blue', 'amber'];
     const HAIR = ['red', 'black', 'silver', 'flaxen', 'chestnut'];
@@ -1111,20 +1112,99 @@ await check('rewritten lines, replaced fields, swapped sheets, and Put it in aft
       'She counted the lanterns along the quay.',
       'She folded the letter and set it on the bench.',
     ];
+    const VERSE_LINES = [
+      'The harbour at night',
+      'the tide comes in',
+      'Nothing moves on the quay',
+      'only the ropes',
+      'A cold wind rose from the sea',
+      'bells rang across the pier',
+      'lanterns swung above the steps',
+      'salt clung to the iron rail',
+    ];
     const lineIndexAt = (lines, off) => { let pos = 0; for (let i = 0; i < lines.length; i++) { const end = pos + lines[i].text.length; if (off <= end) return i; pos = end + 1; } return lines.length - 1; };
-    for (const kind of ['bare-name', 'h2-name', 'bold-name', 'several-appearance', 'prose']) {
-      let s = 42 >>> 0;
+    let totalRuns = 0, totalWrong = 0;
+    for (const kind of ['bare-name', 'h2-name', 'bold-name', 'several-appearance', 'prose', 'dialogue-list', 'verse-blank']) {
+      let s = SEED;
       const rnd = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
       const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
       let wrong = 0;
-      for (let n = 0; n < 400; n++) {
-        let lines, targetId, words, instead, newColor, oldColor, isNote, targetBlock = 0;
+      for (let n = 0; n < RUNS_PER_KIND; n++) {
+        let lines, targetId, words, instead, newColor, oldColor, isNote, targetBlock = 0, dlgMode = '';
         if (kind === 'prose') {
-          const paras = Array.from({ length: 5 }, (_, i) => ({ id: 'p' + i, text: pick(PROSE_P) }));
-          const t = 1 + Math.floor(rnd() * 3);
-          paras[t].text = 'She reached the harbour before dark.';
-          lines = paras.flatMap((p, i) => (i ? [{ id: 'b' + i, text: '' }, p] : [p]));
-          targetId = 'p' + t; words = 'She reached the harbour before dark.'; instead = 'She reached the harbour before nightfall.'; isNote = false;
+          const singleBreak = rnd() < 0.35;
+          if (singleBreak) {
+            const p0 = pick(PROSE_P), p2 = pick(PROSE_P.filter((x) => x !== p0));
+            lines = [
+              { id: 'p0', text: p0 },
+              { id: 'p1', text: 'She said yes.' },
+              { id: 'p2', text: p2 },
+              { id: 'b1', text: '' },
+              { id: 'p3', text: pick(PROSE_P) },
+            ];
+            targetId = 'p1'; words = 'She said yes.'; instead = 'She said no.'; isNote = false;
+          } else {
+            const paras = Array.from({ length: 5 }, (_, i) => ({ id: 'p' + i, text: pick(PROSE_P) }));
+            const t = 1 + Math.floor(rnd() * 3);
+            paras[t].text = 'She reached the harbour before dark.';
+            lines = paras.flatMap((p, i) => (i ? [{ id: 'b' + i, text: '' }, p] : [p]));
+            targetId = 'p' + t; words = 'She reached the harbour before dark.'; instead = 'She reached the harbour before nightfall.'; isNote = false;
+          }
+        } else if (kind === 'dialogue-list') {
+          dlgMode = pick(['quote', 'quote-two', 'quote-tight', 'list-plain', 'list-dot']);
+          if (dlgMode === 'quote') {
+            lines = [
+              { id: 'd0', text: pick(PROSE_P) },
+              { id: 'b0', text: '' },
+              { id: 'd1', text: '“No.”' },
+              { id: 'b1', text: '' },
+              { id: 'd2', text: pick(PROSE_P) },
+            ];
+            targetId = 'd1'; words = '“No.”'; instead = '“Never.”'; isNote = false;
+          } else if (dlgMode === 'quote-two') {
+            lines = [
+              { id: 'd0', text: pick(PROSE_P) },
+              { id: 'b0', text: '' },
+              { id: 'd1', text: '“Oh no.”' },
+              { id: 'b1', text: '' },
+              { id: 'd2', text: pick(PROSE_P) },
+            ];
+            targetId = 'd1'; words = '“Oh no.”'; instead = '“Oh never.”'; isNote = false;
+          } else if (dlgMode === 'quote-tight') {
+            lines = [
+              { id: 'd0', text: pick(PROSE_P) },
+              { id: 'd1', text: '“No.”' },
+              { id: 'd2', text: pick(PROSE_P) },
+            ];
+            targetId = 'd1'; words = '“No.”'; instead = '“Never.”'; isNote = false;
+          } else if (dlgMode === 'list-plain') {
+            lines = [
+              { id: 'd0', text: '## Stores' },
+              { id: 'd1', text: '- bread' },
+              { id: 'd2', text: '- milk' },
+              { id: 'd3', text: '- eggs' },
+            ];
+            targetId = 'd2'; words = '- milk'; instead = '- oats'; isNote = true;
+          } else {
+            lines = [
+              { id: 'd0', text: '## Stores' },
+              { id: 'd1', text: '- bread.' },
+              { id: 'd2', text: '- milk.' },
+              { id: 'd3', text: '- eggs.' },
+            ];
+            targetId = 'd2'; words = '- milk.'; instead = '- oats.'; isNote = true;
+          }
+        } else if (kind === 'verse-blank') {
+          const pool = [...VERSE_LINES].sort(() => rnd() - 0.5);
+          lines = [
+            { id: 'v0', text: pool[0] },
+            { id: 'v1', text: 'the lamp is low' },
+            { id: 'v2', text: pool[1] },
+            { id: 'b0', text: '' },
+            { id: 'v3', text: pool[2] },
+            { id: 'v4', text: pool[3] },
+          ];
+          targetId = 'v1'; words = 'the lamp is low'; instead = 'the lamp is out'; isNote = false;
         } else {
           const names = [...NAMES].sort(() => rnd() - 0.5).slice(0, 4);
           const blocks = names.map((name, i) => {
@@ -1151,6 +1231,7 @@ await check('rewritten lines, replaced fields, swapped sheets, and Put it in aft
         const baseText = lines.map((l) => l.text).join('\n') + '\n';
         const raw = changeIn(baseText, { words, instead }, { note: isNote });
         if (raw.problem) continue;
+        totalRuns++;
         const laid = layIn(baseText, [{ id: 'c1', ...raw }]);
         const c = { ...laid.done[0], state: 'made' };
         const postSplit = laid.text.split('\n');
@@ -1161,13 +1242,90 @@ await check('rewritten lines, replaced fields, swapped sheets, and Put it in aft
         const valColor = dirBack ? newColor : oldColor;
         const valWord = dirBack ? 'nightfall' : 'dark';
         if (kind === 'prose') {
-          const op = pick(['addBelow', 'addSentenceEnd', 'rewriteEnd', 'cutAndNew', 'move', 'dup']);
-          if (op === 'addBelow') curLines.push({ id: 'n1', text: '', origin: 'new' }, { id: 'n2', text: 'She stayed by the lamp.', origin: 'new' });
-          else if (op === 'addSentenceEnd') curLines[tIdx] = { ...curLines[tIdx], text: curLines[tIdx].text + ' The mist was thick.', origin: 'target-ext' };
-          else if (op === 'rewriteEnd') curLines[tIdx] = { id: 'rw', text: `At dusk she heard the sound of ${valWord}.`, origin: 'new' };
-          else if (op === 'cutAndNew') curLines.splice(tIdx, 1, { id: 'np', text: `By the river before ${valWord}, he waited.`, origin: 'new' });
-          else if (op === 'move') { const [it] = curLines.splice(tIdx, 1); curLines.push({ id: 'nb', text: '', origin: 'new' }, { ...it, origin: 'target' }); }
-          else if (op === 'dup') curLines.push({ id: 'nb', text: '', origin: 'new' }, { id: 'nd', text: curLines[tIdx].text, origin: 'new' });
+          const isShort = curLines[tIdx].text.startsWith('She said ');
+          if (isShort) {
+            const lineVal = curLines[tIdx].text;
+            const op = pick(['cutAndBlankLookalike', 'cutAndBlankMiddle', 'rewriteBegin', 'addBelow', 'splitAbove', 'splitUnder']);
+            if (op === 'cutAndBlankLookalike') {
+              curLines.splice(tIdx, 1);
+              curLines.push({ id: 'nb1', text: '', origin: 'new' }, { id: 'nl1', text: lineVal, origin: 'new' });
+            } else if (op === 'cutAndBlankMiddle') {
+              curLines.splice(tIdx, 1);
+              curLines.push({ id: 'nb1', text: '', origin: 'new' }, { id: 'nl1', text: lineVal, origin: 'new' }, { id: 'nb2', text: '', origin: 'new' }, { id: 'nc1', text: 'The fog closed in.', origin: 'new' });
+            } else if (op === 'rewriteBegin') {
+              curLines[tIdx] = { id: 'rw', text: lineVal.replace(/\.$/, ', turning back to the stair.'), origin: 'new' };
+            } else if (op === 'addBelow') {
+              curLines.push({ id: 'nb1', text: '', origin: 'new' }, { id: 'n2', text: 'The bell rang once.', origin: 'new' });
+            } else if (op === 'splitAbove') {
+              curLines.splice(tIdx, 0, { id: 'sb1', text: '', origin: 'new' }, { id: 'sn1', text: 'A cold wind rose.', origin: 'new' }, { id: 'sb2', text: '', origin: 'new' });
+            } else if (op === 'splitUnder') {
+              curLines.splice(tIdx + 1, 0, { id: 'sb1', text: '', origin: 'new' }, { id: 'sn1', text: 'A cold wind rose.', origin: 'new' }, { id: 'sb2', text: '', origin: 'new' });
+            }
+          } else {
+            const op = pick(['addBelow', 'addSentenceEnd', 'rewriteEnd', 'rewriteBegin', 'cutAndNew', 'move', 'dup']);
+            if (op === 'addBelow') curLines.push({ id: 'n1', text: '', origin: 'new' }, { id: 'n2', text: 'She stayed by the lamp.', origin: 'new' });
+            else if (op === 'addSentenceEnd') curLines[tIdx] = { ...curLines[tIdx], text: curLines[tIdx].text + ' The mist was thick.', origin: 'target-ext' };
+            else if (op === 'rewriteEnd') curLines[tIdx] = { id: 'rw', text: `At dusk she heard the sound of ${valWord}.`, origin: 'new' };
+            else if (op === 'rewriteBegin') curLines[tIdx] = { id: 'rw', text: `She reached the harbour before ${valWord}, though the gate was shut.`, origin: 'new' };
+            else if (op === 'cutAndNew') curLines.splice(tIdx, 1, { id: 'np', text: `By the river before ${valWord}, he waited.`, origin: 'new' });
+            else if (op === 'move') { const [it] = curLines.splice(tIdx, 1); curLines.push({ id: 'nb', text: '', origin: 'new' }, { ...it, origin: 'target' }); }
+            else if (op === 'dup') curLines.push({ id: 'nb', text: '', origin: 'new' }, { id: 'nd', text: curLines[tIdx].text, origin: 'new' });
+          }
+        } else if (kind === 'dialogue-list') {
+          const curTxt = curLines[tIdx].text;
+          const itemWord = dirBack ? 'oats' : 'milk';
+          const dlgWord = dirBack ? 'Never' : 'No';
+          const op = pick(['rewriteBegin', 'rewriteBegin2', 'rewritePunct', 'addNote', 'cutAndBlankLookalike', 'addBelow']);
+          if (dlgMode === 'quote' || dlgMode === 'quote-two' || dlgMode === 'quote-tight') {
+            const stem = dlgMode === 'quote-two' ? 'Oh ' + dlgWord.toLowerCase() : dlgWord;
+            if (op === 'rewriteBegin') curLines[tIdx] = { id: 'rw', text: `“${stem}. Not while your father lives.”`, origin: 'new' };
+            else if (op === 'rewriteBegin2') curLines[tIdx] = { id: 'rw', text: `“${stem}, not while I draw breath.”`, origin: 'new' };
+            else if (op === 'rewritePunct') curLines[tIdx] = { id: 'rw', text: `“${stem}!”`, origin: 'new' };
+            else if (op === 'addNote') curLines[tIdx] = { id: 'rw', text: `“${stem}.” She turned away.`, origin: dlgMode === 'quote-two' ? 'target-ext' : 'new' };
+            else if (op === 'cutAndBlankLookalike') {
+              curLines.splice(tIdx, 1);
+              if (dlgMode !== 'quote-tight') {
+                // Separate from the old blank-line-separated scene by a fresh scene of new paragraphs.
+                for (let k = 0; k < 7; k++) curLines.push({ id: 'fsb' + k, text: '', origin: 'new' }, { id: 'fs' + k, text: `A fresh line ${k} in another room.`, origin: 'new' });
+              }
+              curLines.push({ id: 'nb1', text: '', origin: 'new' }, { id: 'nl1', text: curTxt, origin: 'new' });
+            } else curLines.push({ id: 'nb1', text: '', origin: 'new' }, { id: 'n2', text: 'He shut the door.', origin: 'new' });
+          } else {
+            if (op === 'rewriteBegin') curLines[tIdx] = { id: 'rw', text: `- ${itemWord} for the porridge`, origin: 'new' };
+            else if (op === 'rewriteBegin2') curLines[tIdx] = { id: 'rw', text: `- ${itemWord}, honey, and salt`, origin: 'new' };
+            else if (op === 'rewritePunct') curLines[tIdx] = { id: 'rw', text: pick([`- ${itemWord}…`, `- ${itemWord}! Never buy that.`, `- ${itemWord}?`]), origin: 'new' };
+            else if (op === 'addNote') {
+              const suffix = dlgMode === 'list-dot' ? pick([' Kept by the door.', ' — rolled.', ' (two bags).']) : pick(['. Kept by the door.', ' — rolled.', ' (two bags).', '; two bags.']);
+              curLines[tIdx] = { ...curLines[tIdx], text: curTxt + suffix, origin: 'target-ext' };
+            } else if (op === 'cutAndBlankLookalike') {
+              curLines.splice(tIdx, 1);
+              curLines.push({ id: 'nb1', text: '', origin: 'new' }, { id: 'nl1', text: curTxt, origin: 'new' });
+            } else curLines.push({ id: 'n2', text: '- salt', origin: 'new' });
+          }
+        } else if (kind === 'verse-blank') {
+          const lineVal = curLines[tIdx].text;
+          const op = pick(['cutAndBlankEnd', 'cutAndBlankMid', 'cutAndNewStanzaTop', 'cutAndNewStanzaBot', 'splitAbove', 'splitUnder', 'rewriteBegin', 'dupBlank']);
+          if (op === 'cutAndBlankEnd') {
+            curLines.splice(tIdx, 1);
+            curLines.push({ id: 'nb1', text: '', origin: 'new' }, { id: 'nl1', text: lineVal, origin: 'new' });
+          } else if (op === 'cutAndBlankMid') {
+            curLines.splice(tIdx, 1);
+            curLines.splice(3, 0, { id: 'nb1', text: '', origin: 'new' }, { id: 'nl1', text: lineVal, origin: 'new' });
+          } else if (op === 'cutAndNewStanzaTop') {
+            curLines.splice(tIdx, 1);
+            curLines.push({ id: 'nb1', text: '', origin: 'new' }, { id: 'nl1', text: lineVal, origin: 'new' }, { id: 'nl2', text: 'a gull cries over the pier', origin: 'new' });
+          } else if (op === 'cutAndNewStanzaBot') {
+            curLines.splice(tIdx, 1);
+            curLines.push({ id: 'nb1', text: '', origin: 'new' }, { id: 'nl0', text: 'a gull cries over the pier', origin: 'new' }, { id: 'nl1', text: lineVal, origin: 'new' });
+          } else if (op === 'splitAbove') {
+            curLines.splice(tIdx, 0, { id: 'sb1', text: '', origin: 'new' }, { id: 'sn1', text: 'A cold wind rose from the quay.', origin: 'new' }, { id: 'sb2', text: '', origin: 'new' });
+          } else if (op === 'splitUnder') {
+            curLines.splice(tIdx + 1, 0, { id: 'sb1', text: '', origin: 'new' }, { id: 'sn1', text: 'A cold wind rose from the quay.', origin: 'new' }, { id: 'sb2', text: '', origin: 'new' });
+          } else if (op === 'rewriteBegin') {
+            curLines[tIdx] = { id: 'rw', text: lineVal + ' above the flooded steps', origin: 'new' };
+          } else if (op === 'dupBlank') {
+            curLines.push({ id: 'nb1', text: '', origin: 'new' }, { id: 'nd1', text: lineVal, origin: 'new' });
+          }
         } else {
           const bStart = curLines.findIndex((l) => l.id === `s${targetBlock}h`);
           let bEnd = bStart + 1; while (bEnd < curLines.length && curLines[bEnd].text !== '') bEnd++;
@@ -1201,8 +1359,10 @@ await check('rewritten lines, replaced fields, swapped sheets, and Put it in aft
           if (orig !== 'target' && orig !== 'target-ext') wrong++;
         }
       }
-      equal(wrong, 0, `${kind}: 0 wrong lines across 400 random runs`);
+      totalWrong += wrong;
+      equal(wrong, 0, `${kind}: 0 wrong lines across ${RUNS_PER_KIND} random runs (seed=${SEED})`);
     }
+    console.log(`random carry edits: seed=${SEED} runs=${totalRuns} wrong=${totalWrong}`);
   }
 });
 
@@ -1355,6 +1515,117 @@ await check('no whole copies or whole paragraphs are kept on disk; salted neighb
   await a.srv.close();
   await a.start();
   equal(fs.existsSync(legacySnap), false, 'legacy snap-*.md file removed on startup');
+});
+
+await check('unedited repetitive texts, verse with a new paragraph beside it, and notes added at the end of a sheet or list line all step back cleanly', async () => {
+  // 1. Repetitive texts where no neighbouring line is unique: Step back works cleanly when nothing was edited.
+  for (const [label, text, words, instead] of [
+    ['identical dialogue bookends', '“No.”\n\nShe waited by the stair until it was dark.\n\n“No.”\n', 'dark', 'nightfall'],
+    ['verse between identical refrains', 'And still the bells rang over the harbour.\nThe lantern dimmed at dusk.\nAnd still the bells rang over the harbour.\n', 'dimmed', 'shone'],
+    ['repeated checklist edit', '- [ ] check lantern\n- [ ] check lantern\n- [ ] check lantern\n', '- [ ] check lantern\n- [ ] check lantern\n- [ ] check lantern', '- [ ] check lantern\n- [x] check lantern\n- [ ] check lantern'],
+    ['repeated checklist delete', '- [ ] check lantern\n- [ ] check lantern\n- [ ] check lantern\n', '- [ ] check lantern\n- [ ] check lantern\n- [ ] check lantern', '- [ ] check lantern\n- [ ] check lantern'],
+  ]) {
+    const a = await open({ texts: ['Opening.', text] });
+    says({ ref: `${MS}/02`, words, instead });
+    const r = await a.ask({ about: { n: 2 }, ask: label });
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([back.state, back.stayed, a.chapter(2)], ['back', undefined, text], 'Step back on untouched ' + label);
+  }
+
+  // 2. Single-line-break verse/wrapped text: writing a new paragraph right under or above the changed line still steps back
+  // while the neighbour on the other side still stands right beside it.
+  {
+    const verse = 'The harbour slept beneath the fog.\nThe lantern dimmed by the stair.\nAnd still the bells rang over the harbour.\n';
+    const a1 = await open({ texts: ['Opening.', verse] });
+    says({ ref: `${MS}/02`, words: 'dimmed', instead: 'shone' });
+    const r1 = await a1.ask({ about: { n: 2 }, ask: 'Shone in verse.' });
+    const under = a1.chapter(2).replace('stair.\n', 'stair.\n\nA cold wind rose from the quay.\n\n');
+    await a1.save(2, under);
+    const b1 = (await a1.call('POST', `/asked/${r1.id}/back`, {})).asked;
+    equal([b1.state, b1.stayed, a1.chapter(2)], ['back', undefined, under.replace('shone', 'dimmed')], 'verse steps back after adding paragraph under changed line');
+
+    const a2 = await open({ texts: ['Opening.', verse] });
+    says({ ref: `${MS}/02`, words: 'dimmed', instead: 'shone' });
+    const r2 = await a2.ask({ about: { n: 2 }, ask: 'Shone in verse above.' });
+    const above = a2.chapter(2).replace('fog.\n', 'fog.\n\nA cold wind rose from the quay.\n\n');
+    await a2.save(2, above);
+    const b2 = (await a2.call('POST', `/asked/${r2.id}/back`, {})).asked;
+    equal([b2.state, b2.stayed, a2.chapter(2)], ['back', undefined, above.replace('shone', 'dimmed')], 'verse steps back after adding paragraph above changed line');
+  }
+
+  // 3. Adding a sentence or note to the end of a changed line on sheets and lists still steps back while keeping the person’s words.
+  for (const [label, text, words, instead, add] of [
+    ['sheet + period sentence', '## Mira\n- Eyes: grey\n- Hair: black\n', '- Eyes: grey', '- Eyes: green', '. She squinted.'],
+    ['sheet + paren note', '## Mira\n- Eyes: grey\n- Hair: black\n', '- Eyes: grey', '- Eyes: green', ' (like her mother).'],
+    ['sheet + em-dash note', '## Mira\n- Eyes: grey\n- Hair: black\n', '- Eyes: grey', '- Eyes: green', ' — changed in act two.'],
+    ['list item + sentence', '## Gear\n- lantern\n- rope\n', '- lantern', '- oil lamp', '. Kept by the door.'],
+    ['Chinese sheet + sentence', '米拉\n头发：黑色的\n眼睛：灰色的\n', '头发：黑色的', '头发：红色的', '。她剪短了。'],
+  ]) {
+    const c = changeIn(text, { words, instead }, { note: true });
+    const laid = layIn(text, [{ id: 'c1', ...c }]);
+    const targetLine = laid.text.split('\n')[1];
+    const edited = laid.text.replace(targetLine, targetLine + add);
+    const back = takeOut(edited, laid.done);
+    const origLine = text.split('\n')[1];
+    equal([back.done, back.text], [['c1'], text.replace(origLine, origLine + add)], label);
+  }
+  // 4. Rewritten dialogue/list lines beginning like the old one, and cut-and-rewritten look-alike lines set off by blank lines,
+  // must stay as the person wrote them and report stayed.
+  {
+    // Recipe 1: rewritten dialogue line ("No." -> "Never." -> "Never. Not while your father lives.") and rewritten list item.
+    const dlgBase = 'Mira stopped on the step.\n\n“No.”\n\nHe waited.\n';
+    const a1 = await open({ texts: ['Opening.', dlgBase] });
+    says({ ref: `${MS}/02`, words: '“No.”', instead: '“Never.”' });
+    const r1 = await a1.ask({ about: { n: 2 }, ask: 'Never.' });
+    const dlgEdit = dlgBase.replace('“No.”', '“Never. Not while your father lives.”');
+    await a1.save(2, dlgEdit);
+    const b1 = (await a1.call('POST', `/asked/${r1.id}/back`, {})).asked;
+    equal([a1.chapter(2), b1.stayed], [dlgEdit, ['c1']], 'rewritten dialogue line stays untouched on Step back');
+
+    const dlgTwoBase = 'Mira stopped on the step.\n\n“Oh no.”\n\nHe waited.\n';
+    const a1b = await open({ texts: ['Opening.', dlgTwoBase] });
+    says({ ref: `${MS}/02`, words: '“Oh no.”', instead: '“Oh never.”' });
+    const r1b = await a1b.ask({ about: { n: 2 }, ask: 'Oh never.' });
+    const dlgTwoEdit = dlgTwoBase.replace('“Oh no.”', '“Oh never. Not while your father lives.”');
+    await a1b.save(2, dlgTwoEdit);
+    const b1b = (await a1b.call('POST', `/asked/${r1b.id}/back`, {})).asked;
+    equal([a1b.chapter(2), b1b.stayed], [dlgTwoEdit, ['c1']], 'rewritten two-word dialogue line stays untouched on Step back');
+
+    const listBase = '## Stores\n- bread\n- milk\n- eggs\n';
+    const a1c = await open({ texts: ['Opening.', listBase] });
+    says({ ref: `${MS}/02`, words: '- milk', instead: '- oats' });
+    const r1c = await a1c.ask({ about: { n: 2 }, ask: 'Oats.' });
+    for (const bad of ['- oats for the porridge', '- oats, honey, and bread', '- oats…', '- oats! Never whole milk.', '- oats?']) {
+      const edited = listBase.replace('- milk', bad);
+      await a1c.save(2, edited);
+      const back = (await a1c.call('POST', `/asked/${r1c.id}/back`, {})).asked;
+      equal([a1c.chapter(2), back.stayed], [edited, ['c1']], `rewritten list item "${bad}" stays untouched on Step back`);
+    }
+
+    // Recipe 2: verse — cut the changed line and end the poem with a standalone stanza of one line (or a new unrelated 2-line stanza).
+    const poemBase = 'The harbour at night\nthe lamp is low\nthe tide comes in\n\nNothing moves on the quay\nonly the ropes\n';
+    const a2 = await open({ texts: ['Opening.', poemBase] });
+    says({ ref: `${MS}/02`, words: 'the lamp is low', instead: 'the lamp is out' });
+    const r2 = await a2.ask({ about: { n: 2 }, ask: 'Lamp is out.' });
+    const poemEdit = 'The harbour at night\nthe tide comes in\n\nNothing moves on the quay\nonly the ropes\n\nthe lamp is out\n';
+    await a2.save(2, poemEdit);
+    const b2 = (await a2.call('POST', `/asked/${r2.id}/back`, {})).asked;
+    equal([a2.chapter(2), b2.stayed], [poemEdit, ['c1']], 'standalone verse line written at end of poem stays untouched on Step back');
+    const poemEditTwo = 'The harbour at night\nthe tide comes in\n\nNothing moves on the quay\nonly the ropes\n\nthe lamp is out\na gull cries over the pier\n';
+    await a2.save(2, poemEditTwo);
+    const b2b = (await a2.call('POST', `/asked/${r2.id}/back`, {})).asked;
+    equal([a2.chapter(2), b2b.stayed], [poemEditTwo, ['c1']], 'look-alike verse line at top of a new unrelated stanza stays untouched on Step back');
+
+    // Recipe 3: prose — cut the changed line and later write the same line further down, set off by blank lines.
+    const proseBase = 'Mira waited at the gate.\nShe said yes.\nIt began to rain.\n';
+    const a3 = await open({ texts: ['Opening.', proseBase] });
+    says({ ref: `${MS}/02`, words: 'She said yes.', instead: 'She said no.' });
+    const r3 = await a3.ask({ about: { n: 2 }, ask: 'She said no.' });
+    const proseEdit = 'Mira waited at the gate.\nIt began to rain.\n\nLater on the pier, Cora asked about the ferry.\n\nShe said no.\n\nThe fog closed in.\n';
+    await a3.save(2, proseEdit);
+    const b3 = (await a3.call('POST', `/asked/${r3.id}/back`, {})).asked;
+    equal([a3.chapter(2), b3.stayed], [proseEdit, ['c1']], 'standalone prose look-alike set off by blank lines stays untouched on Step back');
+  }
 });
 
 await end();

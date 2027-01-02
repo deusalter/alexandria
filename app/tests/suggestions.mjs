@@ -149,6 +149,17 @@ await check('a suggestion never jumps onto a look-alike block when its own block
   const tailAt = withTail.indexOf('His brown eyes went to the door.');
   const tailAnchor = anchor(withTail, tailAt, tailAt + 32);
   equal(locate(withTail, tailAnchor), tailAt, 'unique left locates cleanly beside a >2000-char repeated tail');
+
+  // Repetitive texts where no neighbouring line is unique still locate cleanly when unedited.
+  for (const [label, txt, w, ins] of [
+    ['identical dialogue bookends', '“No.”\n\nShe waited by the stair until it was dark.\n\n“No.”\n', 'dark', 'nightfall'],
+    ['verse between identical refrains', 'And still the bells rang over the harbour.\nThe lantern dimmed at dusk.\nAnd still the bells rang over the harbour.\n', 'dimmed', 'shone'],
+    ['repeated checklist', '- [ ] check lantern\n- [ ] check lantern\n- [ ] check lantern\n', '- [ ] check lantern', '- [x] check lantern'],
+  ]) {
+    const idx = txt.indexOf(w);
+    const aRep = anchor(txt, idx, idx + w.length, ins);
+    equal(locate(txt, aRep), idx, 'unedited ' + label + ' locates cleanly');
+  }
 });
 
 resetConversationRunner(); for (const s of servers) await (s.close?.() ?? s.stop?.()); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); console.log(`failed: ${failed}`); process.exit(failed ? 1 : 0);
