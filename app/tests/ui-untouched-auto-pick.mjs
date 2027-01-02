@@ -295,6 +295,13 @@ try {
     await page.locator('#places a[href="#studio"]').click();
     await page.waitForSelector('.page.studio-front .sf-write');
     await page.locator('#back').click();
+    await page.waitForFunction(() => location.hash === '#library', null, { timeout: 10000 }).catch(async () => {
+      const diag = await page.evaluate(async () => {
+        const r = await import('/ui/js/router.js');
+        return { hash: location.hash, at: r.trail.at, entries: r.trail.entries.map((e) => ({ hash: e.hash, picked: !!e.picked, slot: e.slot })) };
+      });
+      throw new Error(`Studio auto-pick Back did not return to #library: ${JSON.stringify(diag)}`);
+    });
     await page.waitForSelector('.page.library .shelf');
 
     // 4. Reader auto-opened chapter -> another chapter from rail without touching -> 1st Back returns to Library

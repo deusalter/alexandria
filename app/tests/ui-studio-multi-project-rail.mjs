@@ -105,7 +105,7 @@ try {
 
     // Pressing People from Winter Harbour's bar opens Winter Harbour's People panel (never Salt Road's)
     await page.locator('#rail-here .rh-tools-grid button', { hasText: 'People' }).click();
-    await page.waitForSelector('.writing-page .cm-content');
+    await page.waitForSelector('.people-page:not([hidden])');
     assert.ok(page.url().includes(`#studio/${MS_B}/`), `People button opened wrong manuscript: ${page.url()}`);
 
     // Going to Sources from Winter Harbour keeps the left bar on Winter Harbour (Sources stays hidden in the bar until cited or open)

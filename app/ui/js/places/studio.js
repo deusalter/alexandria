@@ -158,6 +158,7 @@ const context = shell => ({
   everywhere: words => searchFor(true, false, words),
   letGo: closeAsk,
   opened(P) { if (!now) return; now.page = P; if (isAutoPicked()) guardAutoScroll(500); P.lay = () => now?.studio.sides?.place(); Object.defineProperty(P, 'drawer', { get: () => now?.studio.drawer || null, configurable: true }); emit('studio:drawer', now.studio.drawer || null); },
+  guardScroll: (ms = 400) => { if (isAutoPicked()) guardAutoScroll(ms); },
   reveal: () => revealRail(),
   /** The blank sheet became a manuscript under your hand. */
   became: studio => { if (now) now.studio = studio; },
