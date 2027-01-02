@@ -8,7 +8,8 @@ import { fitOf } from '../js/script.js';
 import { cachedCount, calibratedCpp as computeCalibratedCpp, charsPerPage, countKey, estimatePages, estimateWorkChapters, keepCount, lastCount } from '../js/places/book-pages-count.js';
 
 const IDLE_DELAY = 1800;
-const SLICE_BUDGET_MS = 12;
+const RESIZE_IDLE_DELAY = 350;
+const SLICE_BUDGET_MS = 10;
 const MAX_DOM_BLOCKS = 420;
 
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
@@ -491,6 +492,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   let displayFloor = 0;
   let displayCeil = Infinity;
   let lastShown = null;
+  let pendingResizeReconcile = false;
 
   function scrollerReady() {
     const sc = flow.scroller;
@@ -829,18 +831,16 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     return Math.max(1, Math.ceil(totalLines / linesPerPage));
   }
 
-  function measureBlocks(idx, blocks) {
+  function createMeasureJob(idx, blocks) {
     const sp = setMetrics();
     if (!sp || !blocks) return null;
     if (blocks.length > MAX_DOM_BLOCKS) {
-      // Very large chapter: line-aware non-exact estimate keeps slices < 50ms and never pretends to be exact.
-      return { count: estimateFromBlocks(idx, blocks, sp), exact: false };
+      return { idx, done: true, res: { count: estimateFromBlocks(idx, blocks, sp), exact: false } };
     }
     const box = ensureMeasureBox();
     const col = box._col;
     const ch = chapters[idx];
     const chLang = ch.lang || flow.active?.own?.lang || book.lang || 'en';
-    col.lang = chLang;
     const hy = flow.type.edge === 'ragged' ? null : hyphenatorHere(chLang);
     const soften = (s) => (hy ? hy.soften(s) : s);
     const indent = box._indent || '1.35em';
@@ -879,114 +879,168 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
       snapHead = true;
     }
     frag.append(head);
+    return {
+      idx,
+      ch,
+      chLang,
+      blocks,
+      sp,
+      col,
+      hy,
+      soften,
+      indent,
+      frag,
+      head,
+      snapHead,
+      elsByIdx: new Array(blocks.length).fill(null),
+      i: 0,
+      noIndent: true,
+      prevWasPara: false,
+      phase: 'build',
+      count: 1,
+      breaksState: null,
+      done: false,
+      res: null,
+    };
+  }
 
-    let noIndent = true, prevWasPara = false;
-    const elsByIdx = new Array(blocks.length).fill(null);
-    for (let i = 0; i < blocks.length; i++) {
-      const b = blocks[i];
-      if (b.duplicateTitle) continue;
-      if (b.page || b.pageLabel || b.pageBreaks?.length) seenPrintPages = true;
-      let el = null;
-      if (b.kind === 'h') {
-        el = document.createElement('div');
-        el.style.cssText = `margin:${Math.round(sp.line * 1.6)}px 0 ${Math.round(sp.line * 0.4)}px;font-weight:600;text-align:start;text-indent:0;break-after:avoid;`;
-        el.textContent = blockText(b);
-        noIndent = true; prevWasPara = false;
-      } else if (b.kind === 'break') {
-        el = document.createElement('div');
-        el.style.cssText = `height:${sp.line * 2}px;`;
-        noIndent = true; prevWasPara = false;
-      } else if (b.kind === 'verse' || b.type === 'stanza' || Array.isArray(b.lines)) {
-        const ls = Array.isArray(b.lines) ? b.lines : [{ text: b.text || '' }];
-        el = document.createElement('div');
-        const keep = ls.length <= 8 ? 'break-inside:avoid-column;' : 'break-inside:auto;';
-        el.style.cssText = `margin:${prevWasPara ? sp.line : 0}px 0 ${sp.line}px;text-align:start;text-indent:0;${keep}`;
-        for (const l of ls) {
-          const lineEl = document.createElement('div');
-          lineEl.style.cssText = 'padding-inline-start:2.4em;text-indent:-2.4em;';
-          lineEl.textContent = typeof l === 'string' ? l : (l.text || '');
-          el.append(lineEl);
-        }
-        noIndent = false; prevWasPara = false;
-      } else if (b.picture || b.kind === 'image' || b.kind === 'fig' || b.kind === 'pdf-page') {
-        el = buildMeasurePicture(b, sp);
-        noIndent = true; prevWasPara = false;
-      } else if (b.kind === 'table' || Array.isArray(b.rows)) {
-        el = document.createElement('figure');
-        el.style.cssText = `margin:${sp.line}px 0;text-indent:0;`;
-        const tbl = document.createElement('table');
-        tbl.style.cssText = 'width:100%;border-collapse:collapse;font-size:0.9em;line-height:1.4;';
-        const addRows = (rows, tag) => {
-          for (const r of rows || []) {
-            const tr = document.createElement('tr');
-            for (const c of r || []) {
-              const cell = document.createElement(tag);
-              cell.style.cssText = 'padding:0.25em 0.4em;text-align:start;vertical-align:top;';
-              cell.textContent = String(c ?? '');
-              tr.append(cell);
-            }
-            tbl.append(tr);
+  function stepMeasureJob(job, sliceStart) {
+    const { blocks, sp, col, hy, soften, indent, frag, elsByIdx } = job;
+    if (job.phase === 'build') {
+      while (job.i < blocks.length) {
+        const i = job.i++;
+        const b = blocks[i];
+        if (b.duplicateTitle) continue;
+        if (b.page || b.pageLabel || b.pageBreaks?.length) seenPrintPages = true;
+        let el = null;
+        if (b.kind === 'h') {
+          el = document.createElement('div');
+          el.style.cssText = `margin:${Math.round(sp.line * 1.6)}px 0 ${Math.round(sp.line * 0.4)}px;font-weight:600;text-align:start;text-indent:0;break-after:avoid;`;
+          el.textContent = blockText(b);
+          job.noIndent = true; job.prevWasPara = false;
+        } else if (b.kind === 'break') {
+          el = document.createElement('div');
+          el.style.cssText = `height:${sp.line * 2}px;`;
+          job.noIndent = true; job.prevWasPara = false;
+        } else if (b.kind === 'verse' || b.type === 'stanza' || Array.isArray(b.lines)) {
+          const ls = Array.isArray(b.lines) ? b.lines : [{ text: b.text || '' }];
+          el = document.createElement('div');
+          const keep = ls.length <= 8 ? 'break-inside:avoid-column;' : 'break-inside:auto;';
+          el.style.cssText = `margin:${job.prevWasPara ? sp.line : 0}px 0 ${sp.line}px;text-align:start;text-indent:0;${keep}`;
+          for (const l of ls) {
+            const lineEl = document.createElement('div');
+            lineEl.style.cssText = 'padding-inline-start:2.4em;text-indent:-2.4em;';
+            lineEl.textContent = typeof l === 'string' ? l : (l.text || '');
+            el.append(lineEl);
           }
-        };
-        addRows(b.headers, 'th');
-        addRows(b.rows, 'td');
-        el.append(tbl);
-        noIndent = true; prevWasPara = false;
-      } else if (b.kind === 'letter') {
-        el = document.createElement('div');
-        el.style.cssText = `margin:${sp.line}px 1.35em;text-indent:0;`;
-        for (const ln of blockText(b).split('\n')) {
-          const d = document.createElement('div');
-          d.textContent = soften(ln) || '\u00a0';
-          el.append(d);
+          job.noIndent = false; job.prevWasPara = false;
+        } else if (b.picture || b.kind === 'image' || b.kind === 'fig' || b.kind === 'pdf-page') {
+          el = buildMeasurePicture(b, sp);
+          job.noIndent = true; job.prevWasPara = false;
+        } else if (b.kind === 'table' || Array.isArray(b.rows)) {
+          el = document.createElement('figure');
+          el.style.cssText = `margin:${sp.line}px 0;text-indent:0;`;
+          const tbl = document.createElement('table');
+          tbl.style.cssText = 'width:100%;border-collapse:collapse;font-size:0.9em;line-height:1.4;';
+          const addRows = (rows, tag) => {
+            for (const r of rows || []) {
+              const tr = document.createElement('tr');
+              for (const c of r || []) {
+                const cell = document.createElement(tag);
+                cell.style.cssText = 'padding:0.25em 0.4em;text-align:start;vertical-align:top;';
+                cell.textContent = String(c ?? '');
+                tr.append(cell);
+              }
+              tbl.append(tr);
+            }
+          };
+          addRows(b.headers, 'th');
+          addRows(b.rows, 'td');
+          el.append(tbl);
+          job.noIndent = true; job.prevWasPara = false;
+        } else if (b.kind === 'letter') {
+          el = document.createElement('div');
+          el.style.cssText = `margin:${sp.line}px 1.35em;text-indent:0;`;
+          for (const ln of blockText(b).split('\n')) {
+            const d = document.createElement('div');
+            d.textContent = soften(ln) || '\u00a0';
+            el.append(d);
+          }
+          job.noIndent = true; job.prevWasPara = false;
+        } else if (b.kind === 'speech') {
+          el = document.createElement('p');
+          el.style.cssText = `margin:0 0 ${Math.round(sp.line * 0.25)}px;text-indent:-1.35em;padding-inline-start:1.35em;`;
+          el.textContent = soften((b.speaker ? b.speaker + ' ' : '') + blockText(b));
+          job.noIndent = false; job.prevWasPara = false;
+        } else if (b.kind === 'quote') {
+          el = document.createElement('p');
+          el.style.cssText = `margin:${Math.round(sp.line * 0.5)}px 1.9em;font-size:0.94em;text-indent:0;`;
+          el.textContent = soften(blockText(b));
+          job.noIndent = false; job.prevWasPara = false;
+        } else {
+          el = document.createElement('p');
+          el.style.cssText = job.noIndent ? 'margin:0;text-indent:0;' : `margin:0;text-indent:${indent};`;
+          job.noIndent = false; job.prevWasPara = true;
+          el.textContent = soften(blockText(b));
         }
-        noIndent = true; prevWasPara = false;
-      } else if (b.kind === 'speech') {
-        el = document.createElement('p');
-        el.style.cssText = `margin:0 0 ${Math.round(sp.line * 0.25)}px;text-indent:-1.35em;padding-inline-start:1.35em;`;
-        el.textContent = soften((b.speaker ? b.speaker + ' ' : '') + blockText(b));
-        noIndent = false; prevWasPara = false;
-      } else if (b.kind === 'quote') {
-        el = document.createElement('p');
-        el.style.cssText = `margin:${Math.round(sp.line * 0.5)}px 1.9em;font-size:0.94em;text-indent:0;`;
-        el.textContent = soften(blockText(b));
-        noIndent = false; prevWasPara = false;
-      } else {
-        el = document.createElement('p');
-        el.style.cssText = noIndent ? 'margin:0;text-indent:0;' : `margin:0;text-indent:${indent};`;
-        noIndent = false; prevWasPara = true;
-        el.textContent = soften(blockText(b));
+        elsByIdx[i] = el;
+        frag.append(el);
+        if (performance.now() - sliceStart >= SLICE_BUDGET_MS) return false;
       }
-      elsByIdx[i] = el;
-      frag.append(el);
+      job.phase = 'layout';
+      // Always give multi-column layout its own fresh slice if building already spent time in this one.
+      if (performance.now() - sliceStart >= 4) return false;
     }
-    col.replaceChildren(frag);
-    if (snapHead) {
-      const below = sp.line * 2;
-      const r = (head.getBoundingClientRect().height + below) % sp.line;
-      if (r) head.style.marginBottom = below + (r < 1 ? -r : sp.line - r) + 'px';
+
+    if (job.phase === 'layout') {
+      col.lang = job.chLang;
+      col.replaceChildren(frag);
+      if (job.snapHead) {
+        const below = sp.line * 2;
+        const r = (job.head.getBoundingClientRect().height + below) % sp.line;
+        if (r) job.head.style.marginBottom = below + (r < 1 ? -r : sp.line - r) + 'px';
+      }
+      fitMeasurePlates(col, sp);
+      const one = sp.measure + sp.fold;
+      const count = Math.max(1, Math.round((col.scrollWidth + sp.fold) / one));
+      job.count = count;
+      if (count > 1 && !breaks.has(job.ch.id) && book.marks?.(job.ch.id, blocks)?.length) {
+        const cRect = col.getBoundingClientRect();
+        const rtl = getComputedStyle(col).direction === 'rtl';
+        job.breaksState = {
+          cRect,
+          rtl,
+          one,
+          out: new Array(count - 1).fill(null),
+          nextPage: 1,
+          bi: 0,
+        };
+        job.phase = 'breaks';
+        if (performance.now() - sliceStart >= SLICE_BUDGET_MS) return false;
+      } else {
+        job.done = true;
+        job.res = { count, exact: true };
+        return true;
+      }
     }
-    fitMeasurePlates(col, sp);
-    const one = sp.measure + sp.fold;
-    const count = Math.max(1, Math.round((col.scrollWidth + sp.fold) / one));
-    if (count > 1 && !breaks.has(ch.id) && book.marks?.(ch.id, blocks)?.length) {
-      const cRect = col.getBoundingClientRect();
-      const rtl = getComputedStyle(col).direction === 'rtl';
-      const colOf = (r) => clamp(Math.floor(((rtl ? cRect.right - r.right : r.left - cRect.left) + 2) / one), 0, count - 1);
-      const out = new Array(count - 1).fill(null);
-      let nextPage = 1;
-      for (let i = 0; i < elsByIdx.length && nextPage < count; i++) {
+
+    if (job.phase === 'breaks') {
+      const st = job.breaksState;
+      const count = job.count;
+      const colOf = (r) => clamp(Math.floor(((st.rtl ? st.cRect.right - r.right : r.left - st.cRect.left) + 2) / st.one), 0, count - 1);
+      while (st.bi < elsByIdx.length && st.nextPage < count) {
+        const i = st.bi++;
         const el = elsByIdx[i];
         if (!el) continue;
         const rects = el.getClientRects();
         if (!rects.length) continue;
         const c0 = colOf(rects[0]);
         const c1 = colOf(rects[rects.length - 1]);
-        while (nextPage < count && c0 >= nextPage) { out[nextPage - 1] = [i, 0]; nextPage++; }
+        while (st.nextPage < count && c0 >= st.nextPage) { st.out[st.nextPage - 1] = [i, 0]; st.nextPage++; }
         const textNode = el.firstChild;
         const rawText = blockText(blocks[i]);
-        while (nextPage < count && c1 >= nextPage) {
-          if (!textNode || textNode.nodeType !== 3 || textNode.length <= 1) { out[nextPage - 1] = [i, 0]; nextPage++; continue; }
+        while (st.nextPage < count && c1 >= st.nextPage) {
+          if (!textNode || textNode.nodeType !== 3 || textNode.length <= 1) { st.out[st.nextPage - 1] = [i, 0]; st.nextPage++; continue; }
           let lo = 0, hi = textNode.length - 1, ans = textNode.length - 1;
           const rng = document.createRange();
           while (lo <= hi) {
@@ -994,20 +1048,24 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
             rng.setStart(textNode, mid);
             rng.setEnd(textNode, mid + 1);
             const r = rng.getClientRects()[0];
-            if (r && colOf(r) >= nextPage) { ans = mid; hi = mid - 1; }
+            if (r && colOf(r) >= st.nextPage) { ans = mid; hi = mid - 1; }
             else lo = mid + 1;
           }
-          // Strip soft-hyphen offset shift so offset matches raw block text.
           const rawOff = hy ? textNode.data.slice(0, ans).replaceAll('\u00AD', '').length : ans;
-          out[nextPage - 1] = [i, Math.min(rawText.length, rawOff)];
-          nextPage++;
+          st.out[st.nextPage - 1] = [i, Math.min(rawText.length, rawOff)];
+          st.nextPage++;
         }
+        if (performance.now() - sliceStart >= SLICE_BUDGET_MS) return false;
       }
-      while (nextPage < count) { out[nextPage - 1] = [blocks.length, 0]; nextPage++; }
-      breaks.set(ch.id, out);
-      breaksMode.set(ch.id, 'i');
+      while (st.nextPage < count) { st.out[st.nextPage - 1] = [blocks.length, 0]; st.nextPage++; }
+      breaks.set(job.ch.id, st.out);
+      breaksMode.set(job.ch.id, 'i');
+      job.done = true;
+      job.res = { count, exact: true };
+      return true;
     }
-    return { count, exact: true };
+
+    return true;
   }
 
   // On facing pages the chapters are counted by setting them as they will stand (reader/facing.js), not by this quicker box.
@@ -1034,29 +1092,34 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     return model.unmeasuredIndices(model.currentIdx).some((i) => !estimatedInIdle.has(i));
   }
 
-  function scheduleIdle() {
+  function scheduleIdle(fast = false) {
     if (dead || refining || model.complete || !hasIdleWork()) return;
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => {
-      idleTimer = 0;
-      if (dead || refining || model.complete || !hasIdleWork()) return;
-      if (isBusy?.()) { scheduleIdle(); return; }
-      if (typeof window.requestIdleCallback === 'function') {
-        idleUsingRic = true;
-        idleHandle = window.requestIdleCallback(() => {
-          idleHandle = 0;
-          if (!dead && !refining && !model.complete && hasIdleWork() && !isBusy?.()) startIdleRefine();
-        }, { timeout: 2500 });
-      } else {
-        startIdleRefine();
-      }
-    }, IDLE_DELAY);
+    const delay = fast ? RESIZE_IDLE_DELAY : IDLE_DELAY;
+    const wait = (ms) => {
+      idleTimer = setTimeout(() => {
+        idleTimer = 0;
+        if (dead || refining || model.complete || !hasIdleWork()) return;
+        if (isBusy?.()) { wait(400); return; }
+        if (typeof window.requestIdleCallback === 'function') {
+          idleUsingRic = true;
+          idleHandle = window.requestIdleCallback(() => {
+            idleHandle = 0;
+            if (!dead && !refining && !model.complete && hasIdleWork() && !isBusy?.()) startIdleRefine();
+            else if (!dead && !refining && !model.complete && hasIdleWork()) wait(400);
+          }, { timeout: fast ? 120 : 250 });
+        } else {
+          startIdleRefine();
+        }
+      }, ms);
+    };
+    wait(delay);
   }
 
   async function startIdleRefine() {
     const runKey = currentKey;
     const sc = flow.scroller;
-    if (!runKey || dead || refining || model.complete || (sc && (!sc.isConnected || sc.clientWidth < 1 || sc.clientHeight < 1))) return;
+    if (!runKey || dead || refining || model.complete || isBusy?.() || (sc && (!sc.isConnected || sc.clientWidth < 1 || sc.clientHeight < 1))) return;
     refining = true;
     measuredSinceSave = 0;
     try {
@@ -1066,70 +1129,96 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
       return;
     }
     if (dead || runKey !== currentKey) { refining = false; return; }
+    if (isBusy?.()) { refining = false; scheduleIdle(false); return; }
     const queue = model.unmeasuredIndices(model.currentIdx).filter((i) => !estimatedInIdle.has(i));
     if (!queue.length) { refining = false; return; }
+    let activeJob = null;
 
     const scheduleStep = (fn) => {
       if (typeof window.requestIdleCallback === 'function') {
         idleUsingRic = true;
-        idleHandle = window.requestIdleCallback(fn, { timeout: 800 });
+        idleHandle = window.requestIdleCallback(fn, { timeout: 60 });
       } else {
         idleUsingRic = false;
-        idleHandle = setTimeout(() => fn({ timeRemaining: () => SLICE_BUDGET_MS }), 24);
+        idleHandle = setTimeout(() => fn({ timeRemaining: () => SLICE_BUDGET_MS }), 16);
+      }
+    };
+
+    const recordResult = (idx, res) => {
+      if (res == null) return;
+      const hold = idx === model.currentIdx && !flow.type.turned
+        && (idx > 0 || (flow.progressOf?.(flow.active) || 0) > 0.01);
+      const kind = hold ? 'idle-hold' : 'idle';
+      if (res.exact) {
+        model.record(idx, res.count, kind);
+        measuredSinceSave++;
+      } else {
+        estimatedInIdle.add(idx);
+        model.recordEstimate(idx, res.count, kind);
       }
     };
 
     const runSlice = (deadline) => {
       idleHandle = 0;
-      if (dead || runKey !== currentKey || !scrollerReady()) { refining = false; removeMeasureBox(); return; }
+      if (dead || runKey !== currentKey || !scrollerReady()) { activeJob = null; refining = false; removeMeasureBox(); return; }
       if (isBusy?.()) {
-        // Never measure while a leaf is turning or user is interacting.
+        // Never measure while a leaf is turning or the person is interacting.
+        activeJob = null;
         refining = false;
         removeMeasureBox();
-        scheduleIdle();
+        scheduleIdle(false);
         return;
       }
       const sliceStart = performance.now();
       let didAny = false;
-      while (queue.length) {
-        if (didAny && (performance.now() - sliceStart >= SLICE_BUDGET_MS || (deadline?.timeRemaining?.() ?? 0) < 4)) break;
-        const idx = queue.shift();
-        const ch = chapters[idx];
-        const blocks = book.blocksOf?.(ch.id);
-        if (!blocks) continue;
-        // Prefer exact count if flow already has this chapter mounted/measured.
-        // While a chunked turned chapter is still measuring its slices in flow.js, leave its held estimate untouched.
-        const mounted = flow.pageOf(ch.id);
-        if (mounted?.page?.isConnected && flow.type.turned && mounted._chunked && !mounted._chunksComplete) continue;
-        let res = null;
-        if (mounted?.page?.isConnected && flow.type.turned && mounted.wordPages && (!mounted._chunked || mounted._chunksComplete)) res = { count: mounted.wordPages, exact: true };
-        else res = measureBlocks(idx, blocks);
-        if (res != null) {
-          const hold = idx === model.currentIdx && !flow.type.turned
-            && (idx > 0 || (flow.progressOf?.(flow.active) || 0) > 0.01);
-          const kind = hold ? 'idle-hold' : 'idle';
-          if (res.exact) {
-            model.record(idx, res.count, kind);
-            measuredSinceSave++;
-          } else {
-            estimatedInIdle.add(idx);
-            model.recordEstimate(idx, res.count, kind);
+      while (activeJob || queue.length) {
+        if (didAny && (performance.now() - sliceStart >= SLICE_BUDGET_MS || (deadline?.timeRemaining?.() ?? 0) < 2)) break;
+        if (!activeJob) {
+          const idx = queue.shift();
+          const ch = chapters[idx];
+          const blocks = book.blocksOf?.(ch.id);
+          if (!blocks) continue;
+          const mounted = flow.pageOf(ch.id);
+          if (mounted?.page?.isConnected && flow.type.turned && mounted._chunked && !mounted._chunksComplete) continue;
+          if (mounted?.page?.isConnected && flow.type.turned && mounted.wordPages && (!mounted._chunked || mounted._chunksComplete)) {
+            recordResult(idx, { count: mounted.wordPages, exact: true });
+            didAny = true;
+            continue;
           }
-          didAny = true;
+          activeJob = createMeasureJob(idx, blocks);
+          if (!activeJob) continue;
+          if (activeJob.done) {
+            recordResult(activeJob.idx, activeJob.res);
+            activeJob = null;
+            didAny = true;
+            continue;
+          }
         }
-        // Always yield after measuring at least one chapter so frames stay smooth (< 50ms).
-        if (performance.now() - sliceStart >= 6) break;
+        const finished = stepMeasureJob(activeJob, sliceStart);
+        didAny = true;
+        if (finished) {
+          recordResult(activeJob.idx, activeJob.res);
+          activeJob = null;
+        }
+        if (performance.now() - sliceStart >= SLICE_BUDGET_MS) break;
       }
-      if (queue.length && measuredSinceSave >= 12) {
+      if ((activeJob || queue.length) && measuredSinceSave >= 12) {
         writeCache(runKey);
         measuredSinceSave = 0;
       }
-      if (queue.length) {
+      if (activeJob || queue.length) {
         scheduleStep(runSlice);
       } else {
         refining = false;
         removeMeasureBox();
-        model.commitAfter();
+        if (pendingResizeReconcile && model.complete) {
+          pendingResizeReconcile = false;
+          displayFloor = 0;
+          displayCeil = Infinity;
+          model.reconcileNow();
+        } else {
+          model.commitAfter();
+        }
         writeCache(runKey);
         onUpdate?.();
       }
@@ -1141,8 +1230,10 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   function ensureLayout() {
     const sig = layoutKey();
     if (!sig || sig === currentKey) return false;
+    const hadKey = Boolean(currentKey);
     cancelIdle();
     currentKey = sig;
+    pendingResizeReconcile = hadKey;
     estimatedInIdle = new Set();
     displayFloor = 0;
     displayCeil = Infinity;
@@ -1230,7 +1321,12 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     } else {
       model.recordEstimate(idx, measured.count, kind);
     }
-    if ((kind === 'jump' || kind === 'open') && model.complete) model.reconcileNow();
+    if ((kind === 'jump' || kind === 'open' || pendingResizeReconcile) && model.complete) {
+      pendingResizeReconcile = false;
+      displayFloor = 0;
+      displayCeil = Infinity;
+      model.reconcileNow();
+    }
     if ((kind === 'step-forward' || kind === 'step-back') && model.complete && !model.certain) {
       noteMove(P, kind === 'step-forward' ? 1 : -1);
     }
@@ -1239,7 +1335,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     if (P.chapter?.marks?.length) capture(P);
     if (model.exactCount !== prevCached || reconciled || layoutChanged || kind !== 'active') writeCache(currentKey);
     if (reconciled || layoutChanged || chunksJustCompleted || ((releaseMode || kind !== 'active') && (model.total !== prevTotal || model.certain !== prevCertain))) onUpdate?.();
-    if (!model.complete) scheduleIdle();
+    if (!model.complete) scheduleIdle(layoutChanged && pendingResizeReconcile);
   }
 
   function rawTruePage(P) {
@@ -1614,10 +1710,10 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     return model.locatePage(pageNum);
   }
 
-  function pause() {
+  function pause(userActive = false) {
     const hadWork = Boolean(refining || idleHandle || idleTimer);
     cancelIdle(true);
-    if (!dead && !model.complete && (hadWork || chapters.length > 1)) scheduleIdle();
+    if (!dead && !model.complete && (hadWork || chapters.length > 1)) scheduleIdle(!userActive && pendingResizeReconcile);
   }
 
   return {

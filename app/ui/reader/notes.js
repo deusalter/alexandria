@@ -298,6 +298,8 @@ export function makeNotes(o) {
     if (entry.failed || dead) return false;
     // Its page, if it is held: it may come or go while the archive is asked. One you have turned past is held a while, out of sight, and comes back as it is.
     const its = () => flow()?.pageOf?.(entry.kept.textId) || null;
+    const curPage = its();
+    if (!(entry.note || '').trim() && curPage && (curPage.chapter.marks || []).some((x) => !x.gone && samePassage(x, entry.kept))) return false;
     const again = () => { entry.done = false; removed.push(entry); o.say('It could not be brought back.', { word: 'Try again', fn: () => restore(entry) }); return false; };
     if (entry.trash && entry.id) {
       let annotation, both = false;
@@ -385,7 +387,7 @@ export function makeNotes(o) {
         const typed = !cur && unsavedEdit && m._words; if (typed) { m._words.textContent = note; m._syncEmpty?.(); m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note, ...(m.rev ? { rev: m.rev } : {}) }, m._keepKey); }
         o.say(e.status === 409 ? 'This note changed elsewhere. The newer version is shown.' : why(e, 'It could not be removed.')); if (typed) save(page, m, note, true); return;
       } finally { leaving.delete(m); }
-      if (entry && !entry.done) o.say(note ? 'Note removed.' : 'Mark removed.', { word: 'Undo', fn: () => back(entry) });
+      if (entry && !entry.done) o.say(note ? 'Note removed.' : 'Mark removed.', { word: 'Undo', fn: () => back(entry) }, false, entry);
     })();
     if (entry) entry.pending = job;
     return job;
@@ -401,6 +403,20 @@ export function makeNotes(o) {
   const pageOf = (el) => { const id = el.closest('.book')?.dataset.text; const p = P(); return p && p.id === id ? p : flow().pageOf?.(id) || p; };
   const covers = (p, part) => p.block === part.block && p.start <= part.start && p.end >= part.end;
   const same = (page, part) => (page.chapter.marks || []).find((m) => covers(m, part) || m.further?.some(p => covers(p, part)));
+  function supersedeRemoved(page, marked) {
+    if (!page || !marked) return;
+    for (let i = removed.length - 1; i >= 0; i--) {
+      const entry = removed[i];
+      if (entry.kept.textId !== page.id) continue;
+      // Never discard a removed note that carries words of the person — even on the exact same passage;
+      // only a plain mark without words on the exact same passage is superseded.
+      if ((entry.note || '').trim()) continue;
+      if (!samePassage(entry.kept, marked)) continue;
+      entry.done = true;
+      removed.splice(i, 1);
+      o.hush?.(entry);
+    }
+  }
 
   async function mark(sel = current(), { quiet = false } = {}) {
     if (!sel) return;
@@ -409,6 +425,7 @@ export function makeNotes(o) {
     const made = [];
     // Mark still keeps a separate entry per paragraph. Set the page only once, even for Select all.
     for (const [page, parts] of Map.groupBy(sel.parts, part => pageOf(part.el))) {
+      for (const part of parts) supersedeRemoved(page, part);
       const freshMarks = parts.filter(part => !same(page, part)).map(draft);
       if (!freshMarks.length) continue;
       for (const m of freshMarks) { (page.chapter.marks ||= []).push(m); made.push([page, m]); }
@@ -425,7 +442,9 @@ export function makeNotes(o) {
     const chosen = { ...span(part), quote: sel.quote };
     if (sel.parts.length > 1) chosen.further = sel.parts.slice(1).map(span);
     const old = (page.chapter.marks || []).find(m => samePassage(m, chosen));
-    begin(page, old || add(page, draft(chosen)), { byKey });
+    const m = old || add(page, draft(chosen));
+    supersedeRemoved(page, m);
+    begin(page, m, { byKey });
   }
   function showStart(page, it) {
     const r = it.find()?.getClientRects()[0], c = page.col.getBoundingClientRect(), s = o.scroller.getBoundingClientRect();

@@ -485,12 +485,14 @@ export function createBookPageModel(w) {
   const hasPages = Boolean(cached || hasChapterChars || hasExplicitPages);
 
   let counts;
+  let exactCounts = [];
   let complete = false;
   if (!hasPages) {
     counts = [];
   } else if (cached) {
     const exact = Array.isArray(cached.exact) && cached.exact.length === chapters.length ? cached.exact : [];
     const savedPages = Array.isArray(cached.pages) && cached.pages.length === chapters.length ? cached.pages : [];
+    exactCounts = exact;
     const est = exact.every(n => Number.isInteger(n) && n >= 1) ? null : estimateWorkChapters(w, { exact });
     counts = chapters.map((_, i) => {
       const n = exact[i];
@@ -510,6 +512,7 @@ export function createBookPageModel(w) {
       counts = chapters.map((_, i) => Math.max(1, Math.round((i + 1) * per) - Math.round(i * per)));
     }
     complete = scanOnly && hasExplicitPages;
+    if (complete) exactCounts = counts.slice();
   } else {
     // Structural length+verse+heading+picture estimate, calibrated by counted peer books or quiet samples.
     counts = estimateWorkChapters(w);
@@ -544,6 +547,30 @@ export function createBookPageModel(w) {
   function chapterPages(idOrIdx) {
     const c = typeof idOrIdx === 'number' ? entries[idOrIdx] : byId.get(idOrIdx);
     return c ? c.pages : 1;
+  }
+
+  function isChapterStartExact(idOrIdx) {
+    if (complete) return true;
+    const c = typeof idOrIdx === 'number' ? entries[idOrIdx] : byId.get(idOrIdx);
+    if (!c) return false;
+    if (c.index === 0) return true;
+    for (let i = 0; i < c.index; i++) {
+      if (!(Number.isInteger(exactCounts[i]) && exactCounts[i] >= 1)) return false;
+    }
+    return true;
+  }
+
+  function isHeadingPageExact(hd) {
+    if (complete) return true;
+    if (!hd) return false;
+    const ch = (hd.textId || hd.id) ? byId.get(hd.textId || hd.id) : null;
+    if (!ch || !isChapterStartExact(ch.index)) return false;
+    if (hd.opening) return true;
+    if (hd.blockId) {
+      if (cachedChunkHeadingPage(ch.id, hd.blockId, ch.pages) >= 1) return true;
+      if (breakPageFor(ch.id, hd.blockId, 0) >= 1) return true;
+    }
+    return false;
   }
 
   function pageForFraction(frac) {
@@ -607,7 +634,7 @@ export function createBookPageModel(w) {
       }
       const within = (localIdx + intra) / Math.max(1, ch.pages);
       const f = ch.f0 + (ch.f1 - ch.f0) * within;
-      return { f, page, chapter: ch };
+      return { f, page, chapter: ch, exact: isChapterStartExact(ch.index) };
     }
 
     const span = bp?.spanById?.get(a.target);
@@ -626,7 +653,7 @@ export function createBookPageModel(w) {
     }
     const f = ch.f0 + (ch.f1 - ch.f0) * within;
     const page = ch.startPage + Math.min(ch.pages - 1, Math.floor(within * ch.pages));
-    return { f, page, chapter: ch };
+    return { f, page, chapter: ch, exact: complete };
   }
 
   function breakPageFor(textId, blockId, offset = 0) {
@@ -665,25 +692,25 @@ export function createBookPageModel(w) {
   }
 
   function pageForPlace(place, fallbackProgress = 0) {
-    if (!hasPages) return { page: 0, frac: clamp01(fallbackProgress) };
-    if (place?.end) return { page: total, frac: 1 };
+    if (!hasPages) return { page: 0, frac: clamp01(fallbackProgress), exact: false };
+    if (place?.end) return { page: total, frac: 1, exact: complete };
     const ch = place?.textId ? byId.get(place.textId) : null;
     if (ch) {
       if (!place.block && !(place.at > 0)) {
         const page = Math.min(total, ch.startPage);
-        return { page, frac: total > 1 ? (page - 1) / (total - 1) : 0 };
+        return { page, frac: total > 1 ? (page - 1) / (total - 1) : 0, exact: isChapterStartExact(ch.index) };
       }
       if (place.block) {
         const fromBreak = breakPageFor(ch.id, place.block, place.at || 0);
         if (fromBreak >= 1) {
           const page = Math.min(total, fromBreak);
-          return { page, frac: total > 1 ? (page - 1) / (total - 1) : 0 };
+          return { page, frac: total > 1 ? (page - 1) / (total - 1) : 0, exact: isChapterStartExact(ch.index) };
         }
       }
       if (place.certain && Number.isInteger(place.page) && place.page >= ch.startPage && place.page < ch.startPage + ch.pages &&
         (!cached?.layout || !place.layout || place.layout === cached.layout)) {
         const page = Math.min(total, place.page);
-        return { page, frac: total > 1 ? (page - 1) / (total - 1) : 0 };
+        return { page, frac: total > 1 ? (page - 1) / (total - 1) : 0, exact: true };
       }
       let within = 0;
       if (typeof place.book === 'number' && Number.isFinite(place.book)) {
@@ -699,10 +726,10 @@ export function createBookPageModel(w) {
       const local = ch.pages > 1 ? Math.min(ch.pages - 1, Math.round(within * (ch.pages - 1))) : 0;
       const page = Math.min(total, ch.startPage + local);
       const frac = total > 1 ? (page - 1) / (total - 1) : clamp01(ch.f0 + (ch.f1 - ch.f0) * within);
-      return { page, frac };
+      return { page, frac, exact: complete };
     }
     const f = clamp01(fallbackProgress);
-    return { page: pageForFraction(f), frac: f };
+    return { page: pageForFraction(f), frac: f, exact: complete };
   }
 
   return {
@@ -718,6 +745,8 @@ export function createBookPageModel(w) {
     formatPage,
     chapterStart,
     chapterPages,
+    isChapterStartExact,
+    isHeadingPageExact,
     breakPageFor,
     headingPage,
     pageForFraction,

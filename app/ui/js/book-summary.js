@@ -195,9 +195,10 @@ export function bookSummary(w, { sessions = null, overallPace = null, pageModel 
   if (model && !model.complete && !model.scanOnly) scheduleQuietSample(w);
   const place = store.get('place.' + w.id, null);
   const rawProgress = Math.max(0, Math.min(1, w.progress || 0));
-  const here = model ? model.pageForPlace(place, rawProgress) : { page: 0, frac: rawProgress };
+  const here = model ? model.pageForPlace(place, rawProgress) : { page: 0, frac: rawProgress, exact: false };
   const progress = isManuscript ? 0 : (rawProgress >= 1 ? 1 : (rawProgress > 0 || place ? here.frac : 0));
   const currentPage = model ? (progress >= 1 ? model.total : here.page) : 0;
+  const currentPageExact = Boolean(model && (progress >= 1 ? model.complete : here.exact));
   const pct = (!model?.scanOnly && progress > 0)
     ? (progress >= 1 ? 100 : Math.min(99, Math.round(progress * 100)))
     : 0;
@@ -267,7 +268,7 @@ export function bookSummary(w, { sessions = null, overallPace = null, pageModel 
   } else if (through(w)) {
     openWord = 'Read again';
   } else if (progress > 0 && progress < 1 && model?.hasPages && currentPage >= 1) {
-    openWord = `Continue on page ${model.formatPage(currentPage)}`;
+    openWord = `Continue on page ${currentPageExact ? '' : '~'}${model.formatPage(currentPage)}`;
   } else {
     openWord = openLabel(w);
   }
@@ -277,6 +278,7 @@ export function bookSummary(w, { sessions = null, overallPace = null, pageModel 
     pageModel: model,
     progress,
     currentPage,
+    currentPageExact,
     pct,
     pageWord,
     wpm,
