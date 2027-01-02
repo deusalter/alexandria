@@ -1893,8 +1893,8 @@ html .dlg:focus-visible, html :is(.ex-card, .ex-leaf, .ex-leaf > .lf-body):focus
 }
 .ex-knows-out:hover, .ex-knows-out:focus-visible { color: var(--ink); text-decoration: underline 1px; text-underline-offset: .18em; outline: none; }
 .ex-sign { padding: calc(5 * var(--u, 1px)) var(--s-2); }
-.book.turned.full-book:not(.narrow) .ex-sign { padding: calc(5 * var(--u, 1px)) var(--s-2); }
-html[data-theme=proof] .book.turned.full-book:not(.narrow) .ex-sign { padding-inline: var(--s-3) var(--s-2); }
+.book.turned.full-book:not(.narrow) .ex-sign { padding: calc(5 * var(--u, 1px)) var(--s-1) calc(5 * var(--u, 1px)) var(--s-2); }
+html[data-theme=proof] .book.turned.full-book:not(.narrow) .ex-sign { padding-inline: calc(15 * var(--u, 1px)) var(--s-1); }
 .ex-sign-btn {
   appearance: none; border: 0; background: none; padding: 0; width: 100%;
   text-align: left; cursor: pointer; color: inherit; display: flex; flex-direction: column; gap: 2px;

@@ -531,12 +531,14 @@ try {
       return vis.map((el) => ({
         isExplain: el.classList.contains('ex-sign'),
         h: Math.round(el.getBoundingClientRect().height),
+        toggleH: el.querySelector('.gloss-toggle') ? Math.round(el.querySelector('.gloss-toggle').getBoundingClientRect().height) : 0,
         gxClamp: getComputedStyle(el.querySelector('.gx') || el).webkitLineClamp,
       }));
     });
     assert.ok(resting.length >= 2, `Expected both Explain and Ask resting cards in margin: ${JSON.stringify(resting)}`);
     for (const card of resting) {
       assert.ok(card.h <= 175, `Resting margin card must stay short (2-3 lines), got ${JSON.stringify(card)}`);
+      assert.ok(card.toggleH <= 30, `Resting card "Read the rest" control must stay on one line, got ${JSON.stringify(card)}`);
     }
     const combinedH = resting.reduce((sum, c) => sum + c.h, 0);
     assert.ok(combinedH <= 340, `Explain + Ask resting cards together must stay calm beside the spread (<= 340px), got ${combinedH}: ${JSON.stringify(resting)}`);
