@@ -18,6 +18,7 @@ import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js'
 import { backlinkList, margin, sameName } from './margin.js';
 import { mergeText } from './merge.js';
 import { attachLinkHover } from './link-hover.js';
+import { attachNoteFind } from './find-in-note.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { folderWord } from './filing.js';
@@ -935,6 +936,27 @@ export async function note(P, at) {
     heads = outline(P.col, scroll, body, () => sameName(body.el, P));
   P.unfold = heads.draw;
   P.stop.push(heads.stop);
+  if (!P.beside) {
+    const finder = attachNoteFind(scroll, body);
+    P.stop.push(finder.destroy);
+    P.key = e => {
+      const k = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && k === 'f') {
+        finder.open();
+        return true;
+      }
+      if (finder.isOpen && (e.key === 'F3' || ((e.ctrlKey || e.metaKey) && !e.altKey && k === 'g'))) {
+        finder.step(e.shiftKey ? -1 : 1);
+        return true;
+      }
+      return false;
+    };
+    P.closeOne = () => {
+      if (!finder.isOpen) return false;
+      finder.close();
+      return true;
+    };
+  }
   P.words = body;
   if (!P.beside) {
     const local = nearbyNote({ api, store, toast }, P.page, () => !closed && P.path && { ref: 'note:' + P.path, text: body.text().replace(/\r\n?/g, '\n') }, ({ paragraph }) => {
