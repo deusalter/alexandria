@@ -129,7 +129,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       mine = held(),
       reading = blocks.map(b => b.kind + wordsOf(b) + (links.size && wordsOf(b).includes(']') ? led : '')), // where a link by a name leads stands in another block
       known = new Map(), // the number of a block → the element it was
-      kids = [...el.children].filter(d => d !== end);
+      kids = [...el.children].filter(d => d !== end && d !== commentCue);
     let top = 0,
       low = 0;
     while (top < reading.length && kids[top]?.reads === reading[top]) known.set(top, kids[top++]);
@@ -165,6 +165,9 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     });
     if (open && !want.includes(mine)) want.push(mine);
     direct(want);
+    const onlyHiddenComments = !open && want.length > 0 && want.every(d => d.hidden) && want.some(d => d.classList.contains('md-obs-comment'));
+    commentCue.hidden = !onlyHiddenComments;
+    if (onlyHiddenComments) want.push(commentCue);
     want.push(end);
     const wide = [...el.children].find(d => d.reads === null), // a table you were in
       left = wide?.scrollLeft;
@@ -192,6 +195,22 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     }
     el.classList.toggle('is-empty', Boolean(prompt && !blocks.length && !open));
   }
+  const commentCue = h(
+    'button',
+    {
+      type: 'button',
+      class: 'md-comment-cue',
+      hidden: true,
+      onclick: () => {
+        const idx = blocks.findIndex((b, i) => b.kind === 'comment' || el.children[i]?.classList.contains('md-obs-comment'));
+        if (idx >= 0) {
+          close();
+          edit(blocks[idx], 0, el.children[idx]);
+        }
+      },
+    },
+    'Comment',
+  );
   const end = h('button', {
     type: 'button',
     class: 'sheet-end',

@@ -114,10 +114,24 @@ function headOf(entry, fallbackWord = '') {
   const said = ipaOf(entry);
   const plain = entry.plain || '';
   return h('h3', { class: 'lw-head' },
-    entry.form && entry.form.toLowerCase() !== entry.word.toLowerCase() ? h('span', { class: 'lw-of' }, entry.form + ' → ') : null,
+    entry.form && !entry.contraction && entry.form.toLowerCase() !== entry.word.toLowerCase() ? h('span', { class: 'lw-of' }, entry.form + ' → ') : null,
     entry.word,
     said ? h('span', { class: 'lw-ipa' }, ' /' + said + '/') : null,
     plain ? h('span', { class: 'lw-plain' }, ' · ' + plain) : null);
+}
+
+/** First entry for each distinct headword (case-insensitive), keeping the dictionary's order. */
+function distinctParts(entries, limit = 3) {
+  const seen = new Set();
+  const out = [];
+  for (const e of entries) {
+    const k = e.word.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(e);
+    if (out.length >= limit) break;
+  }
+  return out;
 }
 
 /** What one dictionary says of a word. bare: without the word, where that stands there already. */
@@ -268,6 +282,10 @@ export function makeWord(o) {
   function meant(answer) {
     const [first] = answer.entries, meanings = answer.entries.flatMap((e) => (e.groups ? e.groups.flatMap((g) => g.senses) : e.texts));
     if (!first) return [...(leaf?.bodyEl.querySelectorAll('.lw-none, .lw-how') || [])].map((x) => x.textContent).join(' ');
+    if (first.contraction) {
+      const parts = distinctParts(answer.entries, 3);
+      if (parts.length > 1) return `${chosen || current || first.form}: ${parts.map((e) => e.word).join(', ')}.${meanings.length > parts.length ? ` ${meanings.length} meanings.` : ''}`;
+    }
     const what = first.groups ? `${first.groups[0].pos}, ${first.groups[0].senses[0].definition}` : (first.brief || leaf?.bodyEl.querySelector('.lw-text')?.textContent);
     const short = what?.length > 160 ? what.slice(0, 160).replace(/\s+\S*$/, '') + ' …' : String(what || '').replace(/\.$/, '') + '.';
     return `${first.word}, ${short}${meanings.length > 1 ? ` ${meanings.length} meanings.` : ''}`;
@@ -282,7 +300,7 @@ export function makeWord(o) {
       return;
     }
     const [first] = answer?.entries || [];
-    if (first?.compound) {
+    if (first?.compound || first?.contraction) {
       leaf.setHead(headOf(null, chosen || current), language);
       return;
     }
@@ -315,14 +333,12 @@ export function makeWord(o) {
       let primaryNodes = [];
       if (entries.length && entries[0].compound) {
         // An unlisted hyphenated compound split into its parts: say so plainly and show each distinct part.
-        const seenParts = new Set();
-        const partEntries = entries.filter((e) => {
-          const k = e.word.toLowerCase();
-          if (seenParts.has(k)) return false;
-          seenParts.add(k);
-          return true;
-        }).slice(0, 3);
+        const partEntries = distinctParts(entries, 3);
         primaryNodes = [line('lw-how lw-parts-note', 'Not listed as one word — its parts:'), ...partEntries.map((e) => brief(e, true, followRef))];
+      } else if (entries.length && entries[0].contraction) {
+        // A two-word contraction ("warn’t", "don’t", "’tis"): show each half in the compact leaf so neither is hidden behind More.
+        const partEntries = distinctParts(entries, 3);
+        primaryNodes = partEntries.map((e) => brief(e, true, followRef));
       } else if (entries.length) {
         primaryNodes = [brief(entries[0], typedMode, followRef)];
       }
@@ -349,7 +365,7 @@ export function makeWord(o) {
     } else {
       const renderedEntries = [
         ...(entries[0]?.compound ? [line('lw-how lw-parts-note', 'Not listed as one word — its parts:')] : []),
-        ...entries.map((e, i) => meaning(e, !typedMode && i === 0 && !e.compound, followRef, () => leaf?.place())),
+        ...entries.map((e, i) => meaning(e, !typedMode && i === 0 && !e.compound && !e.contraction, followRef, () => leaf?.place())),
       ];
       const elsewhere = places.length ? [
         h('h3', { class: 'pp-head lw-elsewhere' }, 'Elsewhere'),

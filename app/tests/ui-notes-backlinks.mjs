@@ -33,6 +33,12 @@ try {
   put('Scenes/Scene 02.md', '# Scene 02\n\nThe guild threatens [[Clara]] over the wharf lease.\n');
   put('Scenes/Scene 03.md', '# Scene 03\n\n[[Clara]] signs the harbour ledger in frost.\n');
 
+  // Character note with YAML front matter, intro paragraph, outgoing links on paragraph 2, and many long-titled backlinks
+  put('Characters/Clara-Profile.md', '---\nrole: protagonist\nstatus: active\nfaction: Old Meridian Observatory\nupdated: 2026-12-29\n---\n\nClara keeps the brass instruments at the Old Meridian Observatory and verifies the harbour soundings against the winter stars before dawn.\n\nHer closest ally is [[Old Foundry]] and her adversary sits beside [[North Quay]]. See also [[Brass Astrolabe]] and [[Optics]].\n');
+  for (let i = 1; i <= 12; i++) {
+    put(`Council/Admiralty Councillor ${String(i).padStart(2, '0')} — Long Title Ledger Entry.md`, `# Admiralty Councillor ${i}\n\nConnects directly to [[Clara-Profile]] and the altered harbour tables.\n`);
+  }
+
   // Hub note with many paragraphs, one note linking 10 times (sorts first!), and 120 other distinct notes (130 backlinks total).
   put('Atlas/Soundings-Ledger.md', '# Soundings Ledger\n\n' + Array.from({ length: 24 }, (_, i) => `Paragraph ${i + 1}: Winter harbor soundings and timber tallies recorded along the northern quay when the ice closed.`).join('\n\n') + '\n');
   put('A-First/Repeater.md', '# Repeater\n\n' + Array.from({ length: 10 }, (_, i) => `Section ${i + 1}: Checked [[Soundings-Ledger]] for entry ${i + 1}.`).join('\n\n') + '\n');
@@ -158,6 +164,24 @@ try {
       side.dispatchEvent(new Event('scroll'));
     });
     await page.waitForFunction(() => document.querySelectorAll('.mg-from').length === 84);
+  });
+
+  await runner.check('Linked from block never overlaps outgoing link cards at 1280x800 in Mordant', async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#human-memory/n/Characters/Clara-Profile.md`);
+    await page.waitForSelector('.mg .mg-to');
+    await page.waitForSelector('.mg .mg-into .mg-from');
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(150);
+    const geom = await page.evaluate(() => {
+      const into = document.querySelector('.mg .mg-into').getBoundingClientRect();
+      const outs = [...document.querySelectorAll('.mg .mg-to')].filter(el => !el.hidden).map(el => el.getBoundingClientRect());
+      const overlaps = outs.filter(r => into.bottom > r.top + 1 && into.top < r.bottom - 1);
+      return { intoTop: Math.round(into.top), intoBot: Math.round(into.bottom), outCount: outs.length, firstOutTop: outs[0] ? Math.round(outs[0].top) : null, overlaps: overlaps.length };
+    });
+    must(geom.outCount >= 2, 'expected outgoing cards: ' + JSON.stringify(geom));
+    must(geom.overlaps === 0, 'Linked from overlapped outgoing cards: ' + JSON.stringify(geom));
+    await page.setViewportSize({ width: 1440, height: 800 });
   });
 
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));
