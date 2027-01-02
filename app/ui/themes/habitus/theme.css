@@ -219,6 +219,8 @@ html[data-theme=habitus] .hb-plate {
 }
 html[data-theme=habitus] .hb-plate svg { max-width: 100%; max-height: 100%; width: auto; height: auto; display: block; }
 html[data-theme=habitus] .st-book.face:has(.hb-plate) .st-author { margin-top: 0; flex: none; }
+html[data-theme=habitus] .st-book.face:has(.lib-ink) .hb-plate,
+html[data-theme=habitus] .lib-pocket .hb-plate { display: none; }
 html[data-theme=habitus] .hb-plate .hb-p,
 html[data-theme=habitus] .hb-plate .hb-o { fill: var(--hb-bg, var(--leaf)); }
 html[data-theme=habitus] .st-spine { font-family: var(--f-text); font-weight: 400; }
@@ -1199,6 +1201,9 @@ html[data-theme=habitus] :is(.primary, .act, .gfoot button.gfoot-find)::before {
 html[data-theme=habitus] :is(.primary, .act, .gfoot button.gfoot-find):hover,
 html[data-theme=habitus] :is(.primary, .act, .gfoot button.gfoot-find):focus-visible {
   filter: brightness(1.16);
+}
+@media (forced-colors: active) {
+  html[data-theme=habitus] :is(.primary, .act, .gfoot button.gfoot-find) { clip-path: none; }
 }
 
 /* Studio dashboard: herbarium mounting board with stage-micrometer scale rule, gummed straps & pinned determination slips. */

@@ -162,20 +162,25 @@ export function createArranged({
   onLandMoveRestore,
 }) {
   const nodeIndex = new Map();
-  nodes.forEach((n, i) => {
-    if (n && n.id) nodeIndex.set(n.id, i);
-    if (n && n.ref) nodeIndex.set(n.ref, i);
-  });
-
   const landById = new Map();
   const landByLower = new Map();
-  lands.forEach((l, k) => {
-    landById.set(l.id, k);
-    landByLower.set(String(l.id).toLowerCase(), k);
-    if (l.name && !landByLower.has(String(l.name).toLowerCase())) {
-      landByLower.set(String(l.name).toLowerCase(), k);
-    }
-  });
+  function rebuildIndices() {
+    nodeIndex.clear();
+    nodes.forEach((n, i) => {
+      if (n && n.id) nodeIndex.set(n.id, i);
+      if (n && n.ref) nodeIndex.set(n.ref, i);
+    });
+    landById.clear();
+    landByLower.clear();
+    lands.forEach((l, k) => {
+      landById.set(l.id, k);
+      landByLower.set(String(l.id).toLowerCase(), k);
+      if (l.name && !landByLower.has(String(l.name).toLowerCase())) {
+        landByLower.set(String(l.name).toLowerCase(), k);
+      }
+    });
+  }
+  rebuildIndices();
 
   let state = emptyState();
   let entries = []; // unified chronological list of user + agent entries
@@ -492,7 +497,10 @@ export function createArranged({
     }
     const colourChanged = !coloursEqual(prev.landColours, next.landColours) || !coloursEqual(prev.nodeColours, next.nodeColours);
     const gathersChanged = prev.gathers.length !== next.gathers.length ||
-      prev.gathers.some((g, i) => g.name !== next.gathers[i]?.name || g.nodes.length !== next.gathers[i]?.nodes.length);
+      prev.gathers.some((g, i) => {
+        const ng = next.gathers[i];
+        return !ng || g.name !== ng.name || g.nodes.length !== ng.nodes.length || g.nodes.some((idx, j) => idx !== ng.nodes[j]);
+      });
     state = next;
     if (gathersChanged) {
       if (state.gathers.length === 0) releaseAllHolds();
@@ -891,6 +899,53 @@ export function createArranged({
   }
 
   return {
+    update(next) {
+      const oldNodeIds = nodes.map(n => n?.id || null);
+      const renamedTo = next.renamedTo instanceof Map ? next.renamedTo : null;
+      const remapId = id => (typeof id === 'string' && renamedTo && renamedTo.has(id) ? renamedTo.get(id) : id);
+      nodes = next.nodes;
+      edges = next.edges;
+      lands = next.lands;
+      landOf = next.landOf;
+      tied = next.tied;
+      membersOf = next.membersOf;
+      rebuildIndices();
+      // Rewrite renamed note targets inside timeline entries and remap stored prevHeld maps to new indices.
+      for (const e of entries) {
+        if (renamedTo && e.kind === 'agent' && Array.isArray(e.list)) {
+          for (const d of e.list) {
+            if (!d || !d.target || typeof d.target !== 'object') continue;
+            if (typeof d.target.node === 'string') d.target = { ...d.target, node: remapId(d.target.node) };
+            else if (Array.isArray(d.target.nodes)) d.target = { ...d.target, nodes: d.target.nodes.map(remapId) };
+          }
+        }
+        if (e.prevHeld instanceof Map && e.prevHeld.size > 0) {
+          const remapped = new Map();
+          for (const [oldIdx, pos] of e.prevHeld) {
+            const oldId = oldNodeIds[oldIdx];
+            if (!oldId) continue;
+            const ni = resolveNode(remapId(oldId));
+            if (ni >= 0) remapped.set(ni, pos);
+          }
+          e.prevHeld = remapped;
+        }
+      }
+      heldByGather.clear();
+      replay({ emit: false });
+      // Always refill heldByGather from the remapped gathers so a subsequent Step back releases every pinned node.
+      heldByGather.clear();
+      const curAt = getAt?.();
+      for (const g of state.gathers) {
+        for (const i of g.nodes) {
+          if (i >= 0) {
+            const x = curAt && 2 * i + 1 < curAt.length ? curAt[2 * i] : 0;
+            const y = curAt && 2 * i + 1 < curAt.length ? curAt[2 * i + 1] : 0;
+            heldByGather.set(i, [x, y]);
+          }
+        }
+      }
+    },
+    pinnedNodes: () => state.gathers.flatMap(g => g.nodes),
     direct,
     recordUser,
     clearUserOnly,

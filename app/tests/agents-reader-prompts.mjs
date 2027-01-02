@@ -232,7 +232,7 @@ try {
     assert.ok(askHeader.includes("Write for the book's margin"), 'Reader Ask has margin-sized answer guidance');
     assert.ok(askHeader.includes('no "In this passage"'), 'Reader Ask forbids throat-clearing');
     assert.ok(!askPrompt.includes('Shell vocabulary'), 'Ordinary Reader Ask omits 16 KB shell vocabulary');
-    assert.ok(askPrompt.includes('--- Optional Memory Block ---'), 'Ordinary Reader Ask keeps compact memory protocol');
+    assert.ok(askPrompt.includes('Available rearrange verbs'), 'Ordinary Reader Ask keeps compact one-line rearrange verbs');
     assert.ok(askPrompt.includes('Current place: The Logbook · ¶19 (read up to The Logbook · ¶20)'), 'Reader Ask shows Current place');
     assert.ok(askPrompt.includes('Lines right after this passage (already read / in view):'), 'Reader Ask includes afterBlocks');
     assert.ok(askPrompt.includes('turning the schooner south for Bristol'), 'Reader Ask includes text right after passage');

@@ -55,7 +55,7 @@ export function makeAsked(room) {
   const beside = (r) => { if (r.changes.some((c) => c.suggestion)) room.waiting(); };      // what waits stands in the text as every suggestion does
   function ended(r) { beside(r); if ([r.id, left].includes(top) || out.get(top)?.r.state !== 'done') { left = null; all(r); } if (r.state !== 'done') { if (r.problem) { const who = name(r); room.say(r.problem.startsWith(who) ? r.problem : `${who}: ${r.problem}`); } return; } const text = `${name(r)}: ${counted(r) || 'an answer'}.`; room.follow?.(); const it = out.get(r.id); if (it && inSight(it.el)) announce(text); else room.say(text, { word: 'See', fn: () => see(r.id) }); }
   const inSight = (el) => { const a = el.getBoundingClientRect(), b = room.root.getBoundingClientRect(); return el.isConnected && !el.hidden && a.height > 0 && a.top < b.bottom - 60 && a.bottom > b.top; };
-  function see(id) { const r = list.find((x) => x.id === id); if (!r) return; shut.delete(id); mine.add(id); mark(); draw(); const at = marks().find((x) => x.id.startsWith(id + '/')); if (at) room.to(at.from); else { const p = placeOf(r); if (p !== null) room.to(p); } all(r); if (room.narrow()) room.sides()?.tell?.(id); }
+  function see(id) { const r = list.find((x) => x.id === id); if (!r) return; shut.delete(id); mine.add(id); mark(); draw(); const at = marks().find((x) => x.id.startsWith(id + '/')); if (at) room.to(at.from); else { const p = placeOf(r); if (p !== null) room.to(p); } all(r); room.view()?.requestMeasure({ read() {}, write: () => room.sides()?.soon() }); if (room.narrow()) room.sides()?.tell?.(id); }
   const all = (r) => { top = whole = r.id; draw(); };
 
   // ---- beside the text ----
