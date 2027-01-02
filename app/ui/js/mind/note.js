@@ -1,5 +1,5 @@
 /* A note: its name, its words under your hands (mind/sheet.js), and what stands beside it (mind/margin.js). */
-import { agentName, api } from '../archive.js';
+import { agentName, api, refresh } from '../archive.js';
 import { nearbyNote } from '../nearby-note.js';
 import { afterYou, emit, on } from '../bus.js';
 import { h, orWords } from '../dom.js';
@@ -13,7 +13,7 @@ import { store } from '../store.js';
 import { coming, slot } from '../themes.js';
 import { dayAt, iso, toDay } from './daybook.js';
 import { noteRule } from '../project-rules.js';
-import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade, savedNoteScroll, saveNoteScroll } from './folders.js';
+import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, renameInLevels, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade, savedNoteScroll, saveNoteScroll } from './folders.js';
 import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
 import { backlinkList, margin, sameName } from './margin.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
@@ -213,11 +213,14 @@ export async function note(P, at) {
     }
     heading.textContent = title.value.trim() || hint || 'Untitled';
   };
+  let keepaliveSent = null;
+  const putSig = (path, moveTo, text) => 'PUT:' + path + ':' + (moveTo || '') + ':' + text;
   const body = sheet({
     text: mine ? mine.text : n.content,
     ctx,
     prompt: 'Write',
     onChange: () => {
+      keepaliveSent = null;
       names.sync();
       if (untitled && !title.value.trim()) fit();
       clearTimeout(timer);
@@ -243,6 +246,7 @@ export async function note(P, at) {
   const say = (own, again) => {
     const now = withName(begun, title.value.trim().replace(/\s+/g, ' '));
     if (again && now.text === begun.says) return;
+    keepaliveSent = null;
     begun.says = now.text;
     if (!P.path) given = now.text;
     body.fill(now.text, now.at, own, again);
@@ -259,20 +263,23 @@ export async function note(P, at) {
     away = false, // you went to another page,
     left = false; // and its last words were sent
   P.save = () => (clearTimeout(timer), inTurn(() => (untitled ? rename() : write()))); // it moves with the name it gets
-  const inTurn = act => {
+  const inTurn = (act, { sync = false } = {}) => {
     under++;
-    return (busy = (busy || Promise.resolve())
-      .then(act)
+    const job = busy ? busy.then(act) : (sync ? (async () => act())() : Promise.resolve().then(act));
+    const cur = job
       .catch(failed)
       .finally(() => {
         under--;
+        if (busy === cur) busy = null;
         if (left && safe()) finish();
-      }));
+      });
+    busy = cur;
+    return cur;
   };
-  function save() {
+  function save(opts) {
     clearTimeout(timer);
     pace.since = 0;
-    return inTurn(write);
+    return inTurn(() => write(opts), { sync: Boolean(opts?.keepalive) });
   }
   /* Its folder, or the note itself, took another name while it was open: from now on it is saved there. */
   P.shift = () => inTurn(shift);
@@ -325,29 +332,32 @@ export async function note(P, at) {
     if (nowOpen() === P) P.leaf.setAttribute('aria-label', placeName(state.route));
   }
   /** The page stays as it is under your hands, and goes by the name its file has now. */
-  function placed() {
+  function placed(reload = true) {
     if (P.beside) P.beside.named(P.path);
     else if (nowOpen() === P) {
       replace(toNote(P.path));
       P.leaf.setAttribute('aria-label', placeName(state.route));
     }
-    nowOpen()?.redrawColumn?.(true);
+    nowOpen()?.redrawColumn?.(reload);
   }
   /* Saves what is on the page. If the file changed somewhere else meanwhile, both versions are kept, and the page is yours. */
-  async function write() {
+  async function write(opts = {}) {
     if (moves.any()) await shift();
     pace.since = 0;
     const text = body.text();
-    if (!P.path) return make(text);
+    if (!P.path) return make(text, opts);
     if (text === saved) return;
     try {
       sent = text;
-      const s = await api('PUT', '/api/notes/file', {
+      const payload = {
         path: P.path,
         content: text,
         expectedMtimeMs: mtime,
         ...(rev ? { expectedRev: rev } : {}),
-      }).finally(() => (sent = null));
+      };
+      const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
+      if (ka) keepaliveSent = putSig(P.path, '', text);
+      const s = await api('PUT', '/api/notes/file', payload, ka ? { keepalive: true } : undefined).finally(() => (sent = null));
       late = false;
       mtime = s.note.mtimeMs;
       rev = s.note.rev || null;
@@ -493,13 +503,21 @@ export async function note(P, at) {
   async function beside(text) {
     return api('POST', '/api/notes/beside', { path: P.path, content: text, closed });
   }
+  const draftKey = 'n-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+  let renamingTo = null;
   /** The first words of a new note make its file. */
-  async function make(text) {
+  async function make(text, opts = {}) {
     let asked = title.value,
       named = true;
     const name = fileName(asked);
     if (blank(text) && !name) return;
-    const post = title => ((sent = text), api('POST', '/api/notes/file', { folder: P.folder, title, content: text, ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }) }));
+    const post = title => {
+      const payload = { folder: P.folder, title, content: text, clientKey: draftKey, ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }) };
+      const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
+      if (ka) keepaliveSent = 'POST:' + P.folder + ':' + title + ':' + text;
+      sent = text;
+      return api('POST', '/api/notes/file', payload, ka ? { keepalive: true } : undefined);
+    };
     let made;
     try {
       made = await post(name)
@@ -560,9 +578,13 @@ export async function note(P, at) {
   }
   /** The name it has; nothing while that is only what the file had to be called. */
   const called = () => (P.path && !untitled ? stem(P.path) : '');
+  let renameToastGen = 0;
+  let pendingRenameTo = null;
+  let dropPendingAlias = null;
   /** Gives the file its new name while you go on writing: the page is not drawn again. */
   async function rename(writing, { keepOnFail = false } = {}) {
     const before = P.path;
+    const wasUntitled = untitled;
     await write();
     if (writing && !before && untitled) return fit(); // the name was taken, or not given: the words you are at are not one yet
     const to = P.path && newPath(),
@@ -571,31 +593,132 @@ export async function note(P, at) {
       sayName();
       return fit();
     }
+    const fromPath = P.path;
+    const optimistic = !away;
+    // Show the new name in the sidebar immediately (< 100 ms) when renaming the open note, rolling back if the server refuses.
+    // When renaming in the background after leaving an untitled note, wait until the move and keeping-map update complete.
+    let revertCol = optimistic ? renameInLevels(fromPath, to) : () => {};
+    if (optimistic) {
+      pendingRenameTo = to;
+      nowOpen()?.redrawColumn?.(false);
+    }
     let refused = false;
+    let steppedBack = false;
+    let done = null;
+    const myToast = ++renameToastGen;
+
+    const onStepBack = () => {
+      if (steppedBack) return;
+      steppedBack = true;
+      revertCol();
+      if (P.page.isConnected && document.activeElement !== title) {
+        title.value = stem(fromPath);
+        nameIn();
+        fit();
+      }
+      nowOpen()?.redrawColumn?.(false);
+      const undo = async () => {
+        if (refused || P.path !== to) return;
+        if (P.page.isConnected) await write();
+        const back = await api('POST', '/api/notes/move', {
+          from: to,
+          to: fromPath,
+          updateLinks: true,
+          ...(done?.undoId ? { undoId: done.undoId } : {}),
+        });
+        wasIn(fromPath, to);
+        lastWroteMoved(to, fromPath);
+        renamed(place => newName(place, { from: to, to: fromPath }));
+        P.path = fromPath;
+        P.work?.find();
+        if (back.followed) refresh().catch(e => console.error(e));
+        const revNow = back.note || (await ask('/api/notes/file', { path: fromPath })).note;
+        const revSame = revNow.content === saved;
+        const wasAt = body.at;
+        const delta = revNow.content.length - saved.length;
+        if (revSame || body.text() === saved) {
+          mtime = revNow.mtimeMs;
+          rev = revNow.rev || null;
+          if (!revSame) body.set(revNow.content);
+          saved = revNow.content;
+        }
+        sameName(body.el, P);
+        if (!revSame && wasAt != null) body.back(Math.max(0, wasAt + delta));
+        if (P.page.isConnected) {
+          title.value = called();
+          nameIn();
+          fit();
+          placed(false);
+          emit('notes:changed');
+          rule?.refresh()?.catch(() => {});
+          ask('/api/notes/file', { path: fromPath }).then(({ note: full }) => {
+            if (P.path === fromPath && P.page.isConnected) aside.say(full);
+          }).catch(() => {});
+        } else {
+          nowOpen()?.redrawColumn?.(true);
+        }
+        toast('Put back.');
+      };
+      (P.page.isConnected ? inTurn(undo) : undo()).catch(failed);
+    };
+
+    if (optimistic && !wasUntitled) {
+      toast('Renamed.', 12000, { label: 'Step back', run: onStepBack });
+    }
+
     try {
-      const done = await api('POST', '/api/notes/move', { from: P.path, to, updateLinks: true });
-      wasIn(to, P.path);
-      lastWroteMoved(P.path, to);
-      renamed(place => newName(place, { from: P.path, to }));
+      done = await api('POST', '/api/notes/move', { from: fromPath, to, updateLinks: true });
+      pendingRenameTo = null;
+      dropPendingAlias = null;
+      wasIn(to, fromPath);
+      lastWroteMoved(fromPath, to);
+      renamed(place => newName(place, { from: fromPath, to }));
+      if (!optimistic) revertCol = renameInLevels(fromPath, to);
       P.path = to;
       P.work?.find();
       untitled = false;
       sayName(asked);
-      forget();
-      linksFollowed(done);
-      const { note: now } = await ask('/api/notes/file', { path: to });
+      const now = done.note || (await ask('/api/notes/file', { path: to })).note;
       const same = now.content === saved;
-      // What the file says now is taken over (a link to itself is renamed too), unless you have written more since.
-      // Then the next save must not take that text for one you have seen: it finds it, and puts yours beside it.
+      // What the file says now is taken over (a link to itself or its matching leading heading is renamed too),
+      // unless you have written more since. Then the next save finds it and puts yours beside it.
       if (same || body.text() === saved) {
+        const wasAt = body.at;
+        const delta = now.content.length - saved.length;
         mtime = now.mtimeMs;
         rev = now.rev || null;
         if (!same) body.set(now.content);
         saved = now.content;
+        sameName(body.el, P);
+        if (!same && wasAt != null) body.back(Math.max(0, wasAt + delta));
+      } else {
+        sameName(body.el, P);
       }
-      await rule?.refresh();
-      aside.say(now);
+      if (!steppedBack) {
+        placed(false);
+        emit('notes:changed');
+        if (wasUntitled) {
+          linksFollowed(done);
+        } else {
+          if (done.followed) refresh().catch(e => console.error(e));
+          const more = (done.updatedBeyond || []).length,
+            n = (done.updatedFiles || []).length + more;
+          if (n && myToast === renameToastGen) {
+            toast(n === 1 ? 'One link follows it.' : `${n} ${more ? 'pages' : 'notes'} link to it. Their links follow.`, 12000, { label: 'Step back', run: onStepBack });
+          }
+        }
+        // Refresh margin/backlinks and project rules without delaying the visible rename.
+        rule?.refresh()?.catch(() => {});
+        ask('/api/notes/file', { path: to }).then(({ note: full }) => {
+          if (P.path === to && P.page.isConnected) aside.say(full);
+        }).catch(() => {});
+      }
     } catch (e) {
+      refused = true;
+      pendingRenameTo = null;
+      dropPendingAlias?.();
+      dropPendingAlias = null;
+      revertCol();
       if (!keepOnFail && title.value === asked) {
         title.value = called();
         nameIn();
@@ -603,18 +726,18 @@ export async function note(P, at) {
       }
       fit();
       failed(e);
-      refused = true;
+      placed(false);
     }
-    placed();
     return !refused;
   }
   /** The name it had, before you wrote another. */
   function unnamed() {
+    keepaliveSent = null;
     title.value = called();
     nameIn();
     fit();
   }
-  title.addEventListener('input', () => (fit(), nameIn()));
+  title.addEventListener('input', () => { keepaliveSent = null; fit(); nameIn(); });
   title.addEventListener('keydown', e => {
     if (e.key === 'Enter' || (e.key === 'ArrowDown' && title.selectionStart === title.value.length)) {
       e.preventDefault();
@@ -631,7 +754,7 @@ export async function note(P, at) {
     if (!P.path) { await lies(null, folder); return; }
     const from = P.path, to = folder + '/' + from.split('/').at(-1);
     try {
-      const done = await api('POST', '/api/notes/move', { from, to, ...(automatic ? {} : { filing: hints() }) });
+      const done = await api('POST', '/api/notes/move', { from, to, clientKey: draftKey, ...(automatic ? {} : { filing: hints() }) });
       forget(); linksFollowed(done);
       await calledNow(done.moved.to);
       locationWord.draw(automatic);
@@ -818,7 +941,21 @@ export async function note(P, at) {
     };
     away = true;
     kept = last();
-    if (P.path) back = leaves(P.path, page);
+    if (P.path) {
+      const b1 = leaves(P.path, page);
+      if (pendingRenameTo && pendingRenameTo !== P.path) {
+        const aliasPath = pendingRenameTo;
+        const b2 = leaves(aliasPath, page);
+        dropPendingAlias = () => {
+          // Drop only the optimistic target alias if the in-flight rename failed, keeping P.path registered.
+          b2();
+          back = leaves(P.path, page);
+        };
+        back = () => { b1(); b2(); };
+      } else {
+        back = b1;
+      }
+    }
     return kept;
   });
   let kept = null; // settled when its last words were sent, once you have left
@@ -848,11 +985,13 @@ export async function note(P, at) {
       return safe();
     }),
   );
-  /* The window closes: the last words go with it, or it waits for them. */
-  const leaving = e => {
+  /* The window closes or hides: the last words go with it, or it waits for them. */
+  const flushLeaving = (e, { allowPrompt = false } = {}) => {
     const text = body.text();
-    if (safe() && (sent === null || sent === text)) {
-      if (isEmptyDraft()) {
+    const renamedTo = P.path && !renamingTo && newPath();
+    if (safe() && (sent === null || sent === text) && !renamedTo) {
+      if (isEmptyDraft() && P.path && keepaliveSent !== 'DELETE:' + P.path) {
+        keepaliveSent = 'DELETE:' + P.path;
         const qs = new URLSearchParams({ path: P.path });
         if (rev) qs.set('expectedRev', rev);
         else if (mtime != null) qs.set('expectedMtimeMs', String(mtime));
@@ -861,25 +1000,97 @@ export async function note(P, at) {
       return; // words you took back while they were on their way would be there again
     }
     const older = under; // what is on its way holds fewer words than this, so these cannot follow it blindly
-    save();
-    if (older || late || text.length > 15000 || !P.path) return e.preventDefault();
-    const last = JSON.stringify({
-      path: P.path,
-      content: text,
-      expectedMtimeMs: mtime,
-      ...(rev ? { expectedRev: rev } : {}),
-      closed,
-      beside: true, // when it changed somewhere else, nobody is here any more to keep yours
-    });
-    fetch('/api/notes/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: last, keepalive: true }).catch(
-      () => {},
-    );
+    clearTimeout(timer);
+    if (!P.path) {
+      const name = fileName(title.value);
+      if (blank(text) && !name) return;
+      const payload = { folder: P.folder, title: name, content: text, clientKey: draftKey, ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }) };
+      const bodyStr = JSON.stringify(payload);
+      const sig = 'POST:' + P.folder + ':' + name + ':' + text;
+      if (!late && bodyStr.length < 60000) {
+        if (keepaliveSent !== sig) {
+          keepaliveSent = sig;
+          fetch('/api/notes/file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: bodyStr, keepalive: true }).catch(() => {});
+        }
+      } else {
+        save();
+      }
+      if (allowPrompt && e) e.preventDefault();
+      return;
+    }
+    const targetPath = P.path;
+    const needBody = !safe() || (sent !== null && sent !== text);
+    if (needBody) {
+      if (older && allowPrompt) {
+        save();
+        if (e) e.preventDefault();
+        return;
+      }
+      const last = JSON.stringify({
+        path: targetPath,
+        content: text,
+        expectedMtimeMs: mtime,
+        ...(rev ? { expectedRev: rev } : {}),
+        ...(sent !== null && sent !== saved ? { priorContent: sent } : {}),
+        closed,
+        beside: true, // when it changed somewhere else, nobody is here any more to keep yours
+        clientKey: draftKey,
+        ...(renamedTo ? { moveTo: renamedTo, updateLinks: true } : {}),
+      });
+      const canKeepalive = !late && text.length <= 15000 && last.length < 60000;
+      if (canKeepalive) {
+        const sig = putSig(targetPath, renamedTo, text);
+        if (keepaliveSent !== sig) {
+          keepaliveSent = sig;
+          fetch('/api/notes/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: last, keepalive: true }).catch(
+            () => {},
+          );
+        }
+      } else {
+        save();
+        if (allowPrompt && e) e.preventDefault();
+      }
+      return;
+    }
+    if (renamedTo) {
+      const moveSig = 'MOVE:' + P.path + ':' + renamedTo;
+      if (keepaliveSent !== moveSig) {
+        keepaliveSent = moveSig;
+        fetch('/api/notes/move', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ from: P.path, to: renamedTo, updateLinks: true, clientKey: draftKey }),
+          keepalive: true,
+        }).catch(() => {});
+      }
+    }
   };
-  addEventListener('beforeunload', leaving);
+  const onBeforeUnload = e => flushLeaving(e, { allowPrompt: true });
+  const onPageHide = e => flushLeaving(e, { allowPrompt: false });
+  const onVis = () => {
+    if (document.visibilityState !== 'hidden') return;
+    const renamedTo = P.path && !renamingTo && newPath();
+    if (!safe() || renamedTo) {
+      clearTimeout(timer);
+      const text = body.text();
+      const targetPath = P.path;
+      const sig = P.path
+        ? (safe() && renamedTo ? 'MOVE:' + P.path + ':' + renamedTo : putSig(targetPath, renamedTo, text))
+        : 'POST:' + P.folder + ':' + fileName(title.value) + ':' + text;
+      if (keepaliveSent === sig) return;
+      if (renamedTo) inTurn(() => rename(false, { keepOnFail: true }));
+      else save({ keepalive: true });
+    }
+  };
+  addEventListener('beforeunload', onBeforeUnload);
+  addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVis);
   function finish() {
     done();
     back?.();
-    removeEventListener('beforeunload', leaving);
+    removeEventListener('beforeunload', onBeforeUnload);
+    removeEventListener('pagehide', onPageHide);
+    document.removeEventListener('visibilitychange', onVis);
   }
 }
 /** A drawing takes the whole table. False when it cannot be read: then it is a note like any other. */

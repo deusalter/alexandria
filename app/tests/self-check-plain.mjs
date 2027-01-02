@@ -318,21 +318,34 @@ await check('a disk that is full after the first small file leaves everything as
   const items = await run(dir);
   const all = async () => Object.fromEntries(await Promise.all((await fs.readdir(dir, { recursive: true, withFileTypes: true })).filter((e) => e.isFile()).map((e) => path.relative(dir, path.join(e.parentPath, e.name))).filter((f) => !/^\.alexandria/.test(f)).sort().map(async (f) => [f.replaceAll('\\', '/'), await read(dir, f)])));
   const before = await all();
-  for (const { id } of items) {
-    let writes = 0;
-    setAtomicFsHooks({ writeAll: async (handle, bytes) => { writes += 1; if (writes === 2) noRoom(); await handle.writeFile(bytes); } });
+  for (const { id, file } of items) {
+    let writes = 0, blocked = false;
+    const target = Buffer.from(FILES[file]);
+    setAtomicFsHooks({
+      writeAll: async (handle, bytes) => {
+        writes += 1;
+        if (Buffer.from(bytes).equals(target)) { blocked = true; noRoom(); }
+        await handle.writeFile(bytes);
+      },
+    });
     try { await assert.rejects(resolveCheck(dir, { id }), { statusCode: 507 }); } finally { resetAtomicFsHooks(); }
-    assert.ok(writes >= 2);
+    assert.ok(blocked && writes >= 2);
     assert.deepEqual(Object.keys(await all()), Object.keys(before));
     assert.equal((await all())[one], '');
+    assert.equal(JSON.parse(await read(dir, 'archive.json')).settings.count, JSON.parse(before['archive.json']).settings.count);
     assert.ok(evaluateAgentAccess(await readPrivacyDoc(dir), 'harbour.md').allowed, 'no rule stays for a note that did not come');
   }
   await lose(dir, '.alexandria/check.json');
   assert.deepEqual((await run(dir)).map((i) => i.file).sort(), [one, harbour], 'still listed when everything is read anew');
   await put(dir, 'state.json', '{"theme":');
   const three = await run(dir);
-  let writes = 0;
-  setAtomicFsHooks({ writeAll: async (handle, bytes) => { writes += 1; if (writes > 3) noRoom(); await handle.writeFile(bytes); } });
+  const last = Buffer.from(FILES[three.at(-1).file]);
+  setAtomicFsHooks({
+    writeAll: async (handle, bytes) => {
+      if (Buffer.from(bytes).equals(last)) noRoom();
+      await handle.writeFile(bytes);
+    },
+  });
   let done;
   try { done = await resolveCheck(dir, { ids: three.map((i) => i.id) }); } finally { resetAtomicFsHooks(); }
   assert.match(done.done, / The disk is full\.$/, 'some of them were written');

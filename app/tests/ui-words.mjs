@@ -11,7 +11,7 @@ const kept = () => fs.existsSync(FILE) ? fs.readFileSync(FILE, 'utf8').trim().sp
 const page = (at = '/words', o = {}) => t.page('#human-memory' + at, { ready: '.mind', ...o });
 const shown = (p) => p.locator('.wd-word').allTextContents();
 const lookUp = async (p, word) => {
-  await select(p, ONE + ':2', word); await p.click('.selbar .sel-more'); await p.click('.selbar button:text-is("Look up")'); await p.waitForSelector(`${panel} .lw-entry`);
+  await select(p, ONE + ':2', word); await p.click('.selbar button:text-is("Look up")'); await p.waitForSelector(`${panel} .lw-entry`);
 };
 const saved = (p, press) => Promise.all([p.waitForResponse((r) => r.url().includes('/api/words') && r.request().method() !== 'GET'), press()]);
 
@@ -60,7 +60,7 @@ try {
     const p = await t.page('#reader/' + READ, { h: 1000 }); await p.waitForSelector(`.book[data-text="${BELOW}"] [data-block]`);
     const block = await p.evaluate((id) => [...document.querySelectorAll(`.book[data-text="${id}"] [data-block]`)].find((el) => el._text?.includes('biography')).dataset.block, BELOW), active = () => p.evaluate(() => window.AX.state.page.flow.active.id);
     await p.evaluate((id) => { const s = AX.state.page.flow.active.page.parentElement; s.scrollTop += document.querySelector(`.book[data-text="${id}"]`).getBoundingClientRect().top - s.getBoundingClientRect().top - s.clientHeight / 2; }, BELOW); await p.waitForFunction((id) => document.querySelector(`.book[data-text="${id}"]`).getBoundingClientRect().top < innerHeight * .6, BELOW);   // both stand in the window
-    await select(p, block, 'biography'); equal(await active(), READ); ok(await p.evaluate(() => { const r = getSelection().getRangeAt(0).getBoundingClientRect(); return r.top > 0 && r.bottom < innerHeight; }), 'it stands in the window'); await p.click('.selbar .sel-more'); await saved(p, () => p.click('.selbar button:text-is("Look up")')); equal(await active(), READ, 'you still read the one above');
+    await select(p, block, 'biography'); equal(await active(), READ); ok(await p.evaluate(() => { const r = getSelection().getRangeAt(0).getBoundingClientRect(); return r.top > 0 && r.bottom < innerHeight; }), 'it stands in the window'); await saved(p, () => p.click('.selbar button:text-is("Look up")')); equal(await active(), READ, 'you still read the one above');
     await p.waitForSelector(`${panel} .lw-entry`); const it = kept().at(-1); equal([it.met, it.textId, it.target], ['biography', BELOW, block]); fs.writeFileSync(FILE, was); ok(it.quote.includes('the biography famous'), it.quote);
   });
 
