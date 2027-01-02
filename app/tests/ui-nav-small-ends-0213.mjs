@@ -215,10 +215,10 @@ try {
       await page.waitForFunction(() => !document.documentElement.hasAttribute('data-rail-folded') && Boolean(document.querySelector('#rail-here .gfoot-find')));
       assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest?.('.gfoot-hits'))), true, 'unfold kept focus on Find hit button');
 
-      // Reload while folded (no .rh-graph-foot slot yet), focus stage Find, unfold with Ctrl+\ -> focus stays in Find
+      // Reload while folded (without ?fresh so folded state persists and no .rh-graph-foot slot exists yet), focus stage Find, unfold with Ctrl+\ -> focus stays in Find
       await page.keyboard.press('Control+\\');
       await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
-      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.goto(`${srv.baseUrl}/ui/index.html?nav=left&nohint&theme=mordant&light=day#graph`, { waitUntil: 'domcontentloaded' });
       await waitAtlasReady(page);
       await page.waitForSelector('.graph-stage .gfoot-find');
       await page.click('.graph-stage .gfoot-find');
