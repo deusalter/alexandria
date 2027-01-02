@@ -888,20 +888,23 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
             {
               type: 'button',
               role: 'option',
+              'aria-selected': String(i === on),
               class: i === on ? 'on' : null,
               onmousedown: e => {
                 e.preventDefault();
                 take(i);
               },
             },
-            f.label,
-            f.where ? h('i', null, f.where) : null,
+            h('span', { class: 'sl-name' }, f.label),
+            f.where ? h('i', { class: 'sl-where' }, f.where) : null,
           ),
         ),
       );
     document.body.append(list);
     const size = list.getBoundingClientRect();
-    if (size.bottom > innerHeight) list.style.top = Math.max(8, spot.y - size.height - 36) + 'px';
+    if (size.right > innerWidth - 8) list.style.left = Math.max(8, innerWidth - size.width - 8) + 'px';
+    if (size.bottom > innerHeight - 8) list.style.top = Math.max(8, spot.y - size.height - 36) + 'px';
+    if (list.children[on]) list.children[on].scrollIntoView({ block: 'nearest' });
     choosing = { el: list, found, i: on, box, from: at - m[1].length, words: m[1] };
     sayChosen();
   }
@@ -971,8 +974,10 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       e.preventDefault();
       const k = choosing.el.children;
       k[choosing.i].classList.remove('on');
+      k[choosing.i].setAttribute('aria-selected', 'false');
       choosing.i = (choosing.i + s + k.length) % k.length;
       k[choosing.i].classList.add('on');
+      k[choosing.i].setAttribute('aria-selected', 'true');
       k[choosing.i].scrollIntoView({ block: 'nearest' });
       sayChosen();
       return true;

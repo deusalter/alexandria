@@ -536,9 +536,11 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .md-fn-ref:hover, .md-fn-back:hover { color: inherit; }
 .md-fn-inline { display: inline; padding: 0 2px; border: 0; background: none; color: var(--ink-soft); cursor: pointer; font: inherit; }
 .md-fn-inline-body { margin-inline-start: var(--s-2); padding: 1px var(--s-2); border-inline-start: 1px solid var(--rule); font-size: var(--t-2); color: var(--ink-soft); }
-.sheet-links { min-width: calc(280 * var(--u)); max-width: 360px; }
-.sheet-links button { display: flex; justify-content: space-between; gap: var(--s-4); align-items: center; font-family: var(--f-you); }
-.sheet-links i { font: var(--t-1)/1 var(--f-label); color: var(--ink-soft); white-space: nowrap; }
+.sheet-links { min-width: calc(300 * var(--u)); max-width: min(calc(420 * var(--u)), calc(100vw - 16px)); max-height: min(calc(320 * var(--u)), calc(100vh - 24px)); overflow-y: auto; scroll-padding-block: var(--s-2); padding: var(--s-1) 0; scrollbar-width: thin; }
+.sheet-links button { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: calc(3 * var(--u)); min-height: var(--control-h); padding: calc(8 * var(--u)) var(--s-4); font-family: var(--f-you); font-size: var(--t-2); line-height: 1.32; white-space: normal; }
+.sheet-links button + button { border-top: 1px solid color-mix(in srgb, var(--rule) 50%, transparent); }
+.sheet-links .sl-name { display: block; width: 100%; font-family: var(--f-you); font-size: var(--t-2); line-height: 1.32; overflow-wrap: break-word; }
+.sheet-links i, .sheet-links .sl-where { display: block; width: 100%; font: var(--t-1)/1.25 var(--f-label); color: var(--ink-soft); opacity: .78; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Only in the free space beside the text. */
 .nearby-note { position: absolute; box-sizing: border-box; padding: 0; margin: 0; border: 0; background: none; pointer-events: auto; user-select: none; text-align: start; color: var(--ground-ink); font: var(--t-2)/1.5 var(--f-you); overflow-wrap: anywhere; }
 .nearby-note[hidden] { display: none; }

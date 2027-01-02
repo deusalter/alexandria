@@ -42,6 +42,7 @@ for (let i = 1; i <= 7; i++) {
 for (let i = 1; i <= 7; i++) {
   seedBook(`bk-fin-${i}`, {
     title: `Finished Monograph ${i}`,
+    year: 1920 + i * 10,
     status: 'read',
     progress: 1,
     lastOpened: `2026-05-${String(20 - i).padStart(2, '0')}T10:00:00Z`,
@@ -50,9 +51,39 @@ for (let i = 1; i <= 7; i++) {
 for (let i = 1; i <= 12; i++) {
   seedBook(`bk-wait-${i}`, {
     title: `Waiting Treatise Number ${i}`,
+    year: 1910 + i * 6,
     status: 'unread',
     progress: 0,
     acquired: `2026-04-${String(25 - i).padStart(2, '0')}`,
+  });
+}
+// Seed extra books spanning our three longest built-in group names ("Not opened yet", "Before our era", "Middle Ages")
+// plus modern volumes after them so every long group spans multiple rows and scrolls cleanly to the top at 1280x800 with bar open.
+for (let i = 1; i <= 32; i++) {
+  seedBook(`bk-bce-${i}`, {
+    title: `Classical Fragment ${i}`,
+    year: -480 + i * 10,
+    status: 'unread',
+    progress: 0,
+    acquired: `2026-03-${String(Math.max(1, 28 - (i % 27))).padStart(2, '0')}`,
+  });
+}
+for (let i = 1; i <= 18; i++) {
+  seedBook(`bk-med-${i}`, {
+    title: `Medieval Chronicle ${i}`,
+    year: 700 + i * 35,
+    status: 'unread',
+    progress: 0,
+    acquired: `2026-02-${String(28 - i).padStart(2, '0')}`,
+  });
+}
+for (let i = 1; i <= 18; i++) {
+  seedBook(`bk-mod-${i}`, {
+    title: `Twentieth Century Study ${i}`,
+    year: 1910 + i * 4,
+    status: 'unread',
+    progress: 0,
+    acquired: `2026-01-${String(28 - i).padStart(2, '0')}`,
   });
 }
 
@@ -136,6 +167,86 @@ try {
           equal(res.scrolledState.pinText, res.scrolledState.wantGroup, `${cfg.theme}: pinned group text matches`);
           ok(res.scrolledState.inShelf, `${cfg.theme}: pinned group is readable inside shelf viewport`);
         }
+      } finally {
+        await ctx.close();
+      }
+    }
+  });
+
+  await runner.check('Three longest shelf names stay whole (never cut short) at 1280x800 with left bar open when nothing stands in their way', async () => {
+    // Check all three longest built-in group names across sort orders:
+    //   "Middle Ages" (by shelf / room), "Before our era" (by year), "Not opened yet" (last opened first / opened)
+    // in Mordant day, Legenda day (foot-labeled shelves), and Proof night (top-labeled grid) at 1280x800 with left bar open.
+    const setups = [
+      { theme: 'mordant', light: 'day', sort: 'room', target: 'Middle Ages', rowSel: '.m-row', nameSel: '.m-name', footNames: true },
+      { theme: 'legenda', light: 'day', sort: 'room', target: 'Middle Ages', rowSel: '.st-row', nameSel: '.st-group', footNames: true },
+      { theme: 'legenda', light: 'day', sort: 'year', target: 'Before our era', rowSel: '.st-row', nameSel: '.st-group', footNames: true },
+      { theme: 'mordant', light: 'day', sort: 'opened', target: 'Not opened yet', rowSel: '.m-row', nameSel: '.m-name', footNames: true },
+      { theme: 'proof', light: 'night', sort: 'opened', target: 'Not opened yet', rowSel: '.st-row', nameSel: '.st-group', footNames: false },
+    ];
+    for (const s of setups) {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+      await authenticateContext(ctx, srv);
+      const p = await ctx.newPage();
+      p.setDefaultTimeout(20000);
+      p.on('pageerror', (e) => errors.push(e.message));
+      try {
+        await p.goto(`${srv.baseUrl}/ui/index.html?theme=${s.theme}&light=${s.light}&nav=left&nohint#library`, { timeout: 45000 });
+        await p.waitForSelector('.page.library .shelf [id^="book-"]');
+        await p.evaluate(async (sort) => {
+          window.AX.store.set('nav', 'left', { immediate: true });
+          window.AX.store.set('nav.folded', false, { immediate: true });
+          if (sort === 'opened') window.AX.store.set('place.bk-read-1', { textId: 'bk-read-1-01' }, { immediate: true });
+          window.AX.store.set('libSort', sort, { immediate: true });
+          window.AX.store.set('libShow', 'all', { immediate: true });
+          await window.AX.store.settled();
+        }, s.sort);
+        await p.reload({ waitUntil: 'load' });
+        await p.waitForSelector('.page.library .shelf [id^="book-"]');
+        await p.waitForFunction((sel) => document.querySelectorAll(sel).length >= 3, s.rowSel);
+        await p.waitForFunction(() => document.documentElement.dataset.railFolded !== 'true', null, { timeout: 5000 });
+
+        const checkRes = await p.evaluate(async ({ target, nameSel, footNames }) => {
+          const shelf = document.querySelector('.page.library .shelf');
+          const info = shelf._rows?.();
+          const plan = info?.p;
+          const pin = shelf.querySelector('.shelf-pin');
+          const pinName = shelf.querySelector('.shelf-pin-name');
+          if (!plan?.scrolls) return { skipped: true };
+
+          // Inspect every continuation row (especially the target long group and any row sharing with a next group).
+          const tested = [];
+          const cuts = [];
+          const overlaps = [];
+          for (let idx = 1; idx < plan.rows.length; idx++) {
+            const r = plan.rows[idx];
+            if (!r.continued || !r.group) continue;
+            const y = Math.min(shelf.scrollHeight - shelf.clientHeight, (info.over || 0) + idx * info.rowH + 6);
+            shelf.scrollTop = y;
+            await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+            if (pin.hidden) continue;
+            const pr = pinName.getBoundingClientRect();
+            const truncated = pinName.scrollWidth > pinName.clientWidth + 1;
+            const hasTopRowHead = !footNames && r.names.some((n) => n.x > 4);
+            tested.push({ idx, group: r.group, shown: pinName.textContent.trim(), scrollW: pinName.scrollWidth, clientW: pinName.clientWidth, truncated, hasNextOnRow: r.names.some((n) => n.x > 4) });
+            if (truncated && !hasTopRowHead) {
+              cuts.push({ idx, group: r.group, scrollW: pinName.scrollWidth, clientW: pinName.clientWidth });
+            }
+            for (const el of shelf.querySelectorAll(nameSel)) {
+              const er = el.getBoundingClientRect();
+              if (er.width < 1 || er.height < 1) continue;
+              const ox = Math.min(pr.right, er.right) - Math.max(pr.left, er.left);
+              const oy = Math.min(pr.bottom, er.bottom) - Math.max(pr.top, er.top);
+              if (ox > 1 && oy > 1) overlaps.push({ idx, pin: pinName.textContent.trim(), hit: el.textContent.trim() });
+            }
+          }
+          return { skipped: false, sawTarget: tested.some((t) => t.shown === target), testedCount: tested.length, cuts, overlaps, sample: tested.slice(0, 6) };
+        }, { target: s.target, nameSel: s.nameSel, footNames: s.footNames });
+
+        ok(!checkRes.skipped, `${s.theme} (${s.sort}): expected scrollable case at 1280x800 with bar open`);
+        ok(checkRes.sawTarget, `${s.theme} (${s.sort}): expected pinned "${s.target}", got ${JSON.stringify(checkRes.sample)}`);
+        equal(checkRes.cuts, [], `${s.theme} (${s.sort}): pinned group name must not be truncated when nothing is in its way: ${JSON.stringify(checkRes.cuts)}`);
+        equal(checkRes.overlaps, [], `${s.theme} (${s.sort}): pinned group name overlapped a row heading: ${JSON.stringify(checkRes.overlaps)}`);
       } finally {
         await ctx.close();
       }
