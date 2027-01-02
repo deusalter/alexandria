@@ -1144,7 +1144,7 @@ export function column(P) {
       class: 'nc-dest',
       type: 'search',
       placeholder: 'Find folder',
-      'aria-label': 'Find folder to move to',
+      'aria-label': 'Find folder to move ' + moveLabel() + ' to',
       value: movingQuery,
       oninput: () => {
         destActive = 0;

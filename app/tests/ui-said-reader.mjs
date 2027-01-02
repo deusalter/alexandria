@@ -26,7 +26,7 @@ try {
     const one = await ear.press('Alt+j'), words = one[0]?.replace(/^¶ /, ''); ok(one.length === 1 && one[0].startsWith('¶ ') && words.length > 20, 'the sentence: ' + JSON.stringify(one));
     same(await ear.press('Alt+m'), ['¶ Marked.'], 'M'); await ear.press('Alt+j'); same(await ear.press('Alt+k'), [`¶ ${words} (marked)`], 'back on it'); await ear.press('Alt+j');
     const note = await ear.press('Alt+n'); ok(note.length === 1 && /^Your note, textbox, on “/.test(note[0]), 'N: ' + JSON.stringify(note)); await page.keyboard.type('Read twice'); await ear.said();
-    const home = await ear.press('Escape'); ok(home.length === 1 && home[0].endsWith(', paragraph') && home[0].replace(/\u00ad/g, '').includes(note[0].split('“')[1].split('…')[0].split('”')[0]), 'back on the passage: ' + JSON.stringify(home)); same(await ear.press('Alt+b'), ['¶ Bookmarked.'], 'B');
+    const home = await ear.press('Escape'); ok(home.length === 1 && home[0].endsWith(', mark') && home[0].replace(/\u00ad/g, '').includes(note[0].split('“')[1].split('…')[0].split('”')[0]), 'back on the passage: ' + JSON.stringify(home)); same(await ear.press('Alt+b'), ['¶ Bookmarked.'], 'B');
     const on = await ear.press('Alt+]'); ok(on.length === 1 && on[0].endsWith(', heading') && on[0] !== `${first}, heading`, 'the next chapter: ' + JSON.stringify(on)); same(await ear.press('Alt+['), [`${first}, heading`], 'and back');
     same(ear.kept, [], 'keys the screen reader keeps for itself');
   });

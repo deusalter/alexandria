@@ -28,7 +28,7 @@ The letters of the Reader are held with `Alt` here, because a screen reader keep
 | `Alt J` | The surveyors worked in calm weather, measuring twice across the grey channel before trusting a single figure. (marked) | The surveyors worked in calm weather, measuring twice across the grey channel before trusting a single figure. (marked) |
 | `Alt N` | document / Your note, edit, multi line, on “The surveyors worked in calm weather, measuring twice…”, blank | Your note, textbox, on “The surveyors worked in calm weather, measuring twice…” |
 | “Read twice” | (each letter) | (nothing) |
-| `Esc` | highlighted, The surveyors worked in calm weather, measuring twice across the grey channel before trusting a single figure. | The surveyors worked in calm weather, measuring twice across the grey channel before trusting a single figure., paragraph |
+| `Esc` | highlighted, The surveyors worked in calm weather, measuring twice across the grey channel before trusting a single figure. | The surveyors worked in calm weather, measuring twice across the grey channel before trusting a single figure., mark |
 | `Alt B` | Bookmarked. | Bookmarked. |
 | `Alt ]` | White Paper, heading, level 2 | White Paper, heading |
 | `Alt [` | On Benchmarks, heading, level 2 | On Benchmarks, heading |

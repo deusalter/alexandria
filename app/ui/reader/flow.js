@@ -84,7 +84,8 @@ export function makeFlow(scroller, o) {
   const onPtrUp = () => { pointerDown = false; };
   scroller.addEventListener('pointerdown', onPtrDown);
   for (const ev of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(ev, onPtrUp);
-  const hasSelection = (P) => { if (pointerDown) return true; const s = getSelection?.(); return Boolean(s && !s.isCollapsed && P?.col?.contains(s.anchorNode)); };
+  // Range.collapsed checks DOM endpoints without forcing Blink's VisibleSelection layout/style recalc.
+  const hasSelection = (P) => { if (pointerDown) return true; const s = getSelection?.(); return Boolean(s && s.rangeCount > 0 && !s.getRangeAt(0).collapsed && P?.col?.contains(s.anchorNode)); };
   const flushPendingFaces = () => {
     if (!pendingFaces || dead || suspended) return;
     if (leafBed.busy || hasSelection(active)) { clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return; }
@@ -956,7 +957,9 @@ export function makeFlow(scroller, o) {
   }
 
   // Composes a mounted off-screen neighbour chapter in idle slices so scrolled beside() never stalls opening or scrolling.
-  const userBusy = () => wheeling || carrying || leafBed.busy || hasSelection(active) || (performance.now() - lastUserAt < 280);
+  const userBusy = () => wheeling || carrying || leafBed.busy || hasSelection(active)
+    || Boolean(document.querySelector('.page-panel:not([hidden]), .type-line:not([hidden]), .selbar:not([hidden])'))
+    || (performance.now() - lastUserAt < 1200);
   async function composeBeside(P, activeId, aboveActive = false) {
     if (dead || suspended || type.turned || active?.id !== activeId || !P.page.isConnected || type.edge === 'ragged' || !lines.steps || rtl(P)) return;
     const g = geo, setting = g.letters + g.measure;

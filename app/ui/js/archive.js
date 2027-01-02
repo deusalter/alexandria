@@ -55,7 +55,7 @@ export async function api(method, url, body, opts = {}) {
   const m = String(method || 'GET').toUpperCase();
   const trackWait = (m === 'PUT' || m === 'POST' || m === 'PATCH' || m === 'DELETE')
     && !opts.quietWait
-    && !/^\/api\/(?:agents|import|backup|reading\/clock|book-pages|chunk-cuts|connections)\b/.test(String(url || ''));
+    && !/^\/api\/(?:agents|import|starters|backup|reading\/clock|book-pages|chunk-cuts|connections)\b/.test(String(url || ''));
   let waitShown = false;
   const waitTimer = trackWait && typeof setTimeout === 'function'
     ? setTimeout(() => {

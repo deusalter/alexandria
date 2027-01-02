@@ -296,34 +296,43 @@ await check('scrolled reading: pressing empty margin while finishing a note, dic
     return null;
   });
   ok(emptyMarginPt, 'found visible empty spot in scrolled right margin');
-  const countBefore = await p.locator('.book .note').count();
+  const chNotes = p.locator('.book[data-text="t-moby-dick-2"] .note');
+  const noEmptyNotes = async (label) => {
+    const empties = await p.evaluate(() => [...document.querySelectorAll('.book .note .nt')].filter((el) => !el.textContent.trim()).length);
+    equal(empties, 0, `${label}: no empty notes left behind`);
+  };
+  const countBefore = await chNotes.count();
   await p.mouse.click(emptyMarginPt.x, emptyMarginPt.y);
   await still(p);
   await p.waitForFunction(() => !document.activeElement?.matches?.('.nt'));
-  equal(await p.locator('.book .note').count(), countBefore, 'pressing empty right margin finishes the note without starting a second note');
+  equal(await chNotes.count(), countBefore, 'pressing empty right margin finishes the note without starting a second note');
+  await noEmptyNotes('after finishing note');
 
   // Next press in empty right margin starts a new note
   await p.mouse.click(emptyMarginPt.x, emptyMarginPt.y);
   await p.waitForSelector('.note .nt:focus');
   await p.keyboard.press('Escape');
   await still(p);
+  await noEmptyNotes('after Escape on empty margin note');
 
   // Dictionary open in scrolled reading -> clicking empty right margin only closes it
   await p.keyboard.press('w');
   await p.waitForSelector('.word-leaf:not([hidden])');
-  const countBeforeDict = await p.locator('.book .note').count();
+  const countBeforeDict = await chNotes.count();
   await p.mouse.click(emptyMarginPt.x, emptyMarginPt.y);
   await still(p);
   equal(await p.locator('.word-leaf:not([hidden])').count(), 0, 'dictionary closed in scrolled reading');
-  equal(await p.locator('.book .note').count(), countBeforeDict, 'closing dictionary by pressing empty margin does not create a note');
+  equal(await chNotes.count(), countBeforeDict, 'closing dictionary by pressing empty margin does not create a note');
+  await noEmptyNotes('after closing dictionary');
 
   // Selection open in scrolled reading -> clicking empty right margin only clears it
   await selectIn(p, 'any');
-  const countBeforeSel = await p.locator('.book .note').count();
+  const countBeforeSel = await chNotes.count();
   await p.mouse.click(emptyMarginPt.x, emptyMarginPt.y);
   await still(p);
   ok(await p.evaluate(() => getSelection().isCollapsed), 'selection cleared in scrolled reading');
-  equal(await p.locator('.book .note').count(), countBeforeSel, 'clearing selection by pressing empty margin does not create a note');
+  equal(await chNotes.count(), countBeforeSel, 'clearing selection by pressing empty margin does not create a note');
+  await noEmptyNotes('after clearing selection');
 
   await p.close();
 });
@@ -387,7 +396,12 @@ for (const [label, w, h, spread] of [['facing pages (1920x1080)', 1920, 1080, tr
       let pt = await middle(p, '.book mark.hl' + (spread ? ':not(.noted)' : ''));
       ok(pt, `${what}: a mark is in reach`);
       await p.mouse.click(pt.x, pt.y);
-      await p.waitForFunction(() => { const b = document.querySelector('.selbar'); return b && !b.hidden && b.textContent.includes('Remove'); });
+      try {
+        await p.waitForFunction(() => { const b = document.querySelector('.selbar'); return b && !b.hidden && b.textContent.includes('Remove'); }, null, { timeout: 10000 });
+      } catch (e) {
+        const dbg = await p.evaluate(() => ({ selbar: document.querySelector('.selbar')?.outerHTML?.slice(0, 180), leaf: Boolean(document.querySelector('.dl-leaf')), goto: Boolean(document.querySelector('.goto-line:not([hidden])')), active: document.activeElement?.className }));
+        throw new Error(`${what} step 1 (mark) timed out: ${JSON.stringify(dbg)}`);
+      }
       ok(await shut(p), `${what} closed by the press on a mark`);
       await p.keyboard.press('Escape');
       await still(p);
@@ -412,14 +426,24 @@ for (const [label, w, h, spread] of [['facing pages (1920x1080)', 1920, 1080, tr
       ok(line, `${what}: a line of text is in reach`);
       const bars = await barsAway(p);
       await p.mouse.click(line.a, line.y);
-      await p.waitForFunction(() => !document.querySelector('.goto-line:not([hidden]), .dl-leaf'));
+      try {
+        await p.waitForFunction(() => !document.querySelector('.goto-line:not([hidden]), .dl-leaf'), null, { timeout: 10000 });
+      } catch (e) {
+        const dbg = await p.evaluate(() => ({ leaf: document.querySelector('.dl-leaf')?.outerHTML?.slice(0, 180), goto: !document.querySelector('.goto-line')?.hidden }));
+        throw new Error(`${what} step 3a (text click close) timed out: ${JSON.stringify(dbg)}`);
+      }
       await p.waitForTimeout(260); // a tap on the text waits 180 ms for a second one
       equal(await barsAway(p), bars, `${what}: a press on the text that closes it leaves the bars as they are`);
       equal(await sheetOf(p), sheet, `${what}: and the page too`);
       await open();
       line = await plainLine(p);
       await p.mouse.move(line.a, line.y); await p.mouse.down(); await p.mouse.move(line.a + 80, line.y, { steps: 3 }); await p.mouse.move(line.z, line.y, { steps: 3 }); await p.mouse.up();
-      await p.waitForFunction(() => getSelection().toString().trim().length > 5 && !document.querySelector('.selbar').hidden);
+      try {
+        await p.waitForFunction(() => getSelection().toString().trim().length > 5 && !document.querySelector('.selbar').hidden, null, { timeout: 10000 });
+      } catch (e) {
+        const dbg = await p.evaluate(() => ({ sel: getSelection().toString(), selbarHidden: document.querySelector('.selbar')?.hidden, leaf: Boolean(document.querySelector('.dl-leaf')), active: document.activeElement?.className }));
+        throw new Error(`${what} step 3b (text drag) timed out: ${JSON.stringify(dbg)}`);
+      }
       ok(await shut(p), `${what} closed by the drag`);
       await p.keyboard.press('Escape');
       await p.evaluate(() => getSelection().removeAllRanges());
@@ -433,7 +457,12 @@ for (const [label, w, h, spread] of [['facing pages (1920x1080)', 1920, 1080, tr
       await p.waitForSelector('.note .nt:focus');
       const line = await plainLine(p);
       await p.mouse.move(line.a, line.y); await p.mouse.down(); await p.mouse.move(line.z, line.y, { steps: 5 }); await p.mouse.up();
-      await p.waitForFunction(() => getSelection().toString().trim().length > 5 && !document.activeElement?.matches?.('.nt'));
+      try {
+        await p.waitForFunction(() => getSelection().toString().trim().length > 5 && !document.activeElement?.matches?.('.nt'), null, { timeout: 10000 });
+      } catch (e) {
+        const dbg = await p.evaluate(() => ({ sel: getSelection().toString(), active: document.activeElement?.className }));
+        throw new Error(`step 4 (note drag) timed out: ${JSON.stringify(dbg)}`);
+      }
     }
     equal(await sheetOf(p), sheet, 'nothing of this turned the page');
     await p.close();
