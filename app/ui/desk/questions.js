@@ -73,11 +73,16 @@ export async function makeQuestions(o) {
       await o.api('POST', base, { id, title, description, manuscriptId }); for (const x of up) await o.api('POST', url(), whole(x)); return (await o.api('POST', url(), note)).note;
     }
   };
-  const add = (note) => { gone = null; return run(async () => { if (!project) { project = (await o.api('POST', base, o.ms ? { title: o.ms.title, manuscriptId: o.ms.id } : { title: 'Research' })).project; own(project); } const made = await post(note); notes.push(made); return made; }); };
-  const change = (n, patch) => { gone = null; return run(async () => {
-    let now; try { now = (await o.api('PATCH', url(n.id), patch)).note; }
+  const baseOf = new Map();
+  const syncBase = (list, keep = new Set()) => { for (const x of list) if (x?.id && !keep.has(x.id)) baseOf.set(x.id, { title: x.title || '', updated: x.updated || '' }); };
+  const add = (note) => { gone = null; return run(async () => { if (!project) { project = (await o.api('POST', base, o.ms ? { title: o.ms.title, manuscriptId: o.ms.id } : { title: 'Research' })).project; own(project); } const made = await post(note); notes.push(made); baseOf.set(made.id, { title: made.title || '', updated: made.updated || '' }); return made; }); };
+  const change = (n, patch, guard = false) => { gone = null; return run(async () => {
+    const base = guard ? baseOf.get(n.id) : null;
+    const body = base ? { ...patch, expectedTitle: base.title, ...(base.updated ? { expectedUpdated: base.updated } : {}) } : patch;
+    let now; try { now = (await o.api('PATCH', url(n.id), body)).note; }
     catch (e) { const x = notes.find((y) => y.id === n.id); if (e.status !== 404 || !x) throw e; /* taken away elsewhere while you wrote in it: it is there again, with your words */ now = await post({ ...whole(x), ...patch }); }
     notes = notes.map((x) => x.id === n.id ? now : x);
+    baseOf.set(now.id, { title: now.title || '', updated: now.updated || '' });
   }); };
   const whole = ({ id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds }) => ({ id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds });
   // Taking away a question takes what stands under it, and Undo brings all of it back; so it does a note you emptied.
@@ -90,7 +95,7 @@ export async function makeQuestions(o) {
   }
   async function undo(back) {
     if (back.busy || back.done) return; gone ||= back; /* leaving a line to press it may have taken away something else */ back.busy = true; let failed = '';
-    try { await run(async () => { if (back.note) { const there = notes.find((x) => x.id === back.note.id); if (there && !bare(there)) throw new Error('There is a new note in its place.'); const now = (await o.api('PATCH', url(back.note.id), { title: back.note.title })).note; notes = notes.map((x) => x.id === now.id ? now : x); } if (back.sent) { const { renumbered: anew } = await send(back.sent.to, back.sent.id, back.sent.from), went = back.sent.renumbered, now = (id) => { const at = went[id] || id; return anew[at] || at; }; back.was = { q: now(back.was.q), c: now(back.was.c) }; /* the steps before it follow the numbers */ const refs = (n) => ({ ...n, parentId: now(n.parentId), links: n.links?.map((l) => ({ ...l, ref: now(l.ref) })) }); for (let b = back.before; b; b = b.before) { b.was = { q: now(b.was.q), c: now(b.was.c) }; b.all = b.all?.map(refs); if (b.move) b.move = { ...refs(b.move), id: now(b.move.id) }; if (b.note) b.note = { ...b.note, id: now(b.note.id) }; if (b.sent) b.sent = { ...b.sent, id: now(b.sent.id), renumbered: Object.fromEntries(Object.entries(b.sent.renumbered).map(([x, y]) => [x, now(y)])) }; } [project, others, notes] = await found(); } if (back.move) { const { id, ...where } = back.move, now = (await o.api('PATCH', url(id), where)).note; notes = notes.map((x) => x.id === id ? now : x); } while (back.all?.length) { notes.push(await post(whole(back.all[0]))); back.all.shift(); } }); } catch (e) { failed = 'It could not be brought back. ' + e.message; }
+    try { await run(async () => { if (back.note) { const there = notes.find((x) => x.id === back.note.id); if (there && !bare(there)) throw new Error('There is a new note in its place.'); const now = (await o.api('PATCH', url(back.note.id), { title: back.note.title })).note; notes = notes.map((x) => x.id === now.id ? now : x); } if (back.sent) { const { renumbered: anew } = await send(back.sent.to, back.sent.id, back.sent.from), went = back.sent.renumbered, now = (id) => { const at = went[id] || id; return anew[at] || at; }; back.was = { q: now(back.was.q), c: now(back.was.c) }; /* the steps before it follow the numbers */ const refs = (n) => ({ ...n, parentId: now(n.parentId), links: n.links?.map((l) => ({ ...l, ref: now(l.ref) })) }); for (let b = back.before; b; b = b.before) { b.was = { q: now(b.was.q), c: now(b.was.c) }; b.all = b.all?.map(refs); if (b.move) b.move = { ...refs(b.move), id: now(b.move.id) }; if (b.note) b.note = { ...b.note, id: now(b.note.id) }; if (b.sent) b.sent = { ...b.sent, id: now(b.sent.id), renumbered: Object.fromEntries(Object.entries(b.sent.renumbered).map(([x, y]) => [x, now(y)])) }; } [project, others, notes] = await found(); } if (back.move) { const { id, ...where } = back.move, now = (await o.api('PATCH', url(id), where)).note; notes = notes.map((x) => x.id === id ? now : x); } while (back.all?.length) { notes.push(await post(whole(back.all[0]))); back.all.shift(); } syncBase(notes); }); } catch (e) { failed = 'It could not be brought back. ' + e.message; }
     back.busy = false; if (dead) return; if (failed) { gone = back; draw(); offer(failed); return; } back.done = true; if (gone === back) gone = behind(back); tell(); open = back.was; draw(); if (document.activeElement === document.body) (back.note ? root.querySelector(`[data-key="evidence:${CSS.escape(back.note.id)}"]`) : back.move ? root.querySelector(`[data-one="${CSS.escape(back.move.id)}"] .ask-move`) : list.querySelector('.on'))?.focus();
   }
 
@@ -117,7 +122,7 @@ export async function makeQuestions(o) {
     const was = { ...open }, before = gone; let sent; try {
       await run(async () => {
         await new Promise((r) => setTimeout(r)); /* what was kept just now says so on its line first */ if (unkept(q)) return; const at = (await o.api('GET', base)).projects.find((p) => to.ms ? p.manuscriptId === to.ms : p.id === to.id) || (await o.api('POST', base, { title: to.title, ...(to.ms ? { manuscriptId: to.ms } : {}) })).project;
-        sent = { ...await send(project.id, q.id, at.id), from: project.id, to: at.id }; memory.set(placeOf(at), { q: sent.id, c: null }); [project, others, notes] = await found();
+        sent = { ...await send(project.id, q.id, at.id), from: project.id, to: at.id }; memory.set(placeOf(at), { q: sent.id, c: null }); [project, others, notes] = await found(); syncBase(notes);
       });
     } catch { return; } if (down) await down; if (dead) return; if (!sent) { tell('It could not be kept.'); return; } gone = { sent, was, before }; draw(); offer('');
   }
@@ -151,7 +156,7 @@ export async function makeQuestions(o) {
       const v = t.value.replace(/\s*\n\s*/g, ' ').trim(), old = was(); if (v === old || !n.id) return; if (!v && !quote) { t.value = old; return; }
       const before = v ? null : gone, there = { ...open }, its = lost, key = mine(k), nth = (tries.get(key) || 0) + 1, last = () => tries.get(key) === nth; tries.set(key, nth); writing.set(n.id, v || quote); refused.delete(key); its.delete(k); going.add(t); after?.(v);
       // What comes back for words you have changed again since says nothing any more.
-      change(n, { title: v || quote }).finally(() => going.delete(t)).then(() => {
+      change(n, { title: v || quote }, true).finally(() => going.delete(t)).then(() => {
         if (its.get(k) === v) its.delete(k); if (!last()) return; settle(); after?.(v); if (v) return;
         noting[line() === document.activeElement ? 'add' : 'delete'](n.id); /* you may be in it again, writing another */ gone = { note: { id: n.id, title: old }, was: there, before: gone || before }; const nowhere = document.activeElement === document.body; again('', () => false).then(() => { if (dead) return; tell(); if (nowhere) say.querySelector('button')?.focus(); });
       }, (e) => { if (!last()) return; settle(); if (v) { refused.add(key); if (dead || !line()) its.set(k, v); } if (dead) return; after?.(was()); if (v) return; if (its.get(k) === '') its.delete(k); if (before && !gone) { gone = before; tell('It could not be kept. ' + e.message); } const l = line(); if (!l) return; /* a note that could not go is there as it was */ if (!l.value.trim()) l.value = was(); if (document.activeElement === document.body) { l.focus(); l.setSelectionRange(l.value.length, l.value.length); } });
@@ -216,7 +221,9 @@ export async function makeQuestions(o) {
         project = p; // A recovery after a 404 also needs the latest description.
         return;
       }
-      if (other) { open = {}; gone = null; tell(); } project = p; others = more; notes = now; own(p);
+      if (other) { open = {}; gone = null; tell(); }
+      const dirty = new Set([...root.querySelectorAll('textarea[data-key]')].filter((t) => !t.readOnly && t.value !== t.defaultValue).map((t) => t.dataset.key.slice(t.dataset.key.indexOf(':') + 1)));
+      project = p; others = more; notes = now; syncBase(notes, dirty); own(p);
       const at = document.activeElement, name = (x) => side.contains(x) + (x.dataset.id ?? x.className + x.textContent), was = root.contains(at) && at.matches('button, a') && name(at), at_ = [main, '[data-one], [data-id]', (x) => x.dataset.one || x.dataset.id], top = inSight(...at_); draw(); putBack(main, top, ...at_.slice(1));
       if (was) ([...root.querySelectorAll('button, a')].find((x) => name(x) === was) || side.querySelector('.on'))?.focus({ preventScroll: true });
     }).catch(() => {}); // with the next news
@@ -234,7 +241,7 @@ export async function makeQuestions(o) {
   }
   async function back(q) {
     if (turning || !table) return; turning = true; const t = table;
-    try { await t.settled(); [project, others, notes] = await found(); own(project); await named(); } catch (e) { turning = false; if (!dead) o.toast('The questions could not be read. ' + e.message); return; }
+    try { await t.settled(); [project, others, notes] = await found(); syncBase(notes); own(project); await named(); } catch (e) { turning = false; if (!dead) o.toast('The questions could not be read. ' + e.message); return; }
     turning = false; if (dead) return; table = null; t.destroy(); o.store.set('table.' + scopeId, false); o.host.append(root); if (q) choose({ q, c: null }); draw(); (q ? side.querySelector('.on') : side.querySelector('.ask-ways button'))?.focus();
   }
   // Whatever you are in the middle of writing is still there, with the caret where it was, when the page is drawn again.
@@ -275,7 +282,7 @@ export async function makeQuestions(o) {
   try {
     await queues.get(scopeId); let now = await found();
     if (now[0] && placeOf(now[0]) !== scopeId) { own(now[0]); await queues.get(scopeId); open = memory.get(scopeId) || open; now = await found(); }
-    [project, others, notes] = now; own(project); await named();
+    [project, others, notes] = now; syncBase(notes); own(project); await named();
     const by = (id) => notes.find((n) => n.id === id), asked = by(o.at), at = asked?.kind === 'evidence' ? by(asked.parentId) || asked : asked;
     if (at) choose(at.kind === 'question' ? { q: at.id, c: null } : { q: by(at.parentId)?.id || '', c: at.kind === 'claim' ? at.id : '' });
     if (!dead) draw(); if (!dead && !at && o.store?.get('table.' + scopeId, false) && notes.some((n) => n.kind === 'question')) await over();
@@ -294,10 +301,17 @@ export async function makeQuestions(o) {
       if (kind === 'question' || kind === 'claim' || kind === 'evidence') {
         const n = notes.find((x) => x.id === rest);
         if (!n || v === (called(n) || '').trim()) continue;
-        const bodyStr = JSON.stringify({ title: v });
-        if (bodyStr.length < 60000) {
+        const base = baseOf.get(n.id) || { title: n.title || '', updated: n.updated || '' };
+        const patch = {
+          title: v,
+          expectedTitle: base.title,
+          ...(base.updated ? { expectedUpdated: base.updated } : {}),
+        };
+        if (JSON.stringify(patch).length < 60000) {
           t.defaultValue = v;
-          o.api('PATCH', url(n.id), { title: v }, { keepalive: true }).catch(() => {});
+          o.api('PATCH', url(n.id), patch, { keepalive: true })
+            .then((res) => { if (res?.note) { Object.assign(n, res.note); baseOf.set(n.id, { title: res.note.title || '', updated: res.note.updated || '' }); } })
+            .catch(() => {});
         }
       } else {
         let payload = null;

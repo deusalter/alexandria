@@ -49,7 +49,7 @@ jobs:
       - run: npm run prepare:vectors --if-present
       - run: npm run check
       - name: Verify macOS Apple Vision optical recognition
-        run: node tests/run.mjs import-ocr
+        run: node tests/run.mjs import-ocr agents-shell-path
       - name: Build Apple silicon and Intel unsigned DMGs
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

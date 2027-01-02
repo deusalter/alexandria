@@ -10,8 +10,7 @@ await askedFor(async at => {
   await atMurmuration(at);
 
   await runner.check('asked in words, an agent paints the graph while you look, and the graph wears it, signed', async () => {
-    await page.click('.gfoot-which'); // the menu takes the focus out of the graph
-    await page.keyboard.press('Escape');
+    await page.evaluate(() => document.querySelector('.graph-stage')?.focus());
     await page.waitForTimeout(760);
     await page.keyboard.press('@');
     await page.fill('.dl-line', 'like the end of a fire');
