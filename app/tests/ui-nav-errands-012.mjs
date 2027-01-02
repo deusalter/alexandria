@@ -35,14 +35,14 @@ try {
   await runner.check('Studio dashboard: Alt+O / Alt+J / Alt+V / Alt+S open People, Days, Versions, and Sources by keyboard', async () => {
     const openHome = async () => {
       await page.goto(`${srv.baseUrl}/ui/index.html?nav=left&theme=proof&light=night&nopharos=1&nohint#studio/${MS}/home`, { waitUntil: 'load' });
-      await page.waitForSelector('.page.studio-table .tb-write-btn');
-      await page.evaluate(() => document.querySelector('.page.studio-table')?.focus?.());
+      await page.waitForSelector('.page.studio-front .sf-write');
+      await page.evaluate(() => document.querySelector('.page.studio-front')?.focus?.());
     };
 
     for (const [key, sel, label] of [
       ['Alt+o', '.people-page:not([hidden])', 'People'],
-      ['Alt+j', '.desk-days:not([hidden])', 'Days'],
-      ['Alt+v', '.desk-panel[aria-label="Versions"]:not([hidden])', 'Versions'],
+      ['Alt+j', '.desk-panel[aria-label="History"]:not([hidden])', 'History by its other key'],
+      ['Alt+v', '.desk-panel[aria-label="History"]:not([hidden])', 'History'],
       ['Alt+s', '.src-panel:not([hidden])', 'Sources'],
     ]) {
       await openHome();
@@ -51,13 +51,15 @@ try {
       assert.ok(await page.locator(sel).isVisible(), `${key} must open ${label} from Studio dashboard`);
     }
 
-    // With the keyboard in the left bar after going to another project, Alt+O must open People on that project.
+    // Clicking another project in the left bar keeps focus in the bar; Alt+O must still open People on that project.
     await openHome();
-    const otherId = (await page.evaluate(async () => (await import('/ui/js/archive.js')).A.manuscripts.map((m) => m.id))).find((id) => id !== MS);
-    await page.evaluate((id) => AX.go(`#studio/${id}/home`), otherId);
+    const otherProj = page.locator('#rail-here .rh-proj-list a').first();
+    await otherProj.waitFor({ state: 'visible' });
+    const otherHref = await otherProj.getAttribute('href');
+    const otherId = otherHref.split('/')[1];
+    await otherProj.click();
     await page.waitForFunction((id) => location.hash.startsWith(`#studio/${id}/home`), otherId);
-    await page.waitForSelector('.page.studio-table .tb-write-btn');
-    await page.locator('#rail-here .rh-title').focus();
+    await page.waitForSelector('.page.studio-front .sf-write');
     await page.keyboard.press('Alt+o');
     await page.waitForSelector('.people-page:not([hidden])');
     assert.ok((await page.evaluate(() => location.hash)).startsWith(`#studio/${otherId}/`), 'Alt+O after clicking another project in bar opens People on that project');
@@ -65,11 +67,12 @@ try {
     // Focus on each kind of control in the left bar (#head): Alt+O / Alt+J / Alt+V / Alt+S still work.
     const barControls = [
       ['#rail-fold', 'Alt+o', '.people-page:not([hidden])', 'fold button'],
-      ['#places a[href="#studio"]', 'Alt+j', '.desk-days:not([hidden])', 'place link'],
-      ['#rail-here .rh-tools-grid button', 'Alt+v', '.desk-panel[aria-label="Versions"]:not([hidden])', 'rail tool button'],
+      ['#places a[href="#studio"]', 'Alt+j', '.desk-panel[aria-label="History"]:not([hidden])', 'place link'],
+      ['#rail-here .rh-tools-grid button', 'Alt+v', '.desk-panel[aria-label="History"]:not([hidden])', 'rail tool button'],
+      ['#rail-here .rh-proj-list a', 'Alt+s', '.src-panel:not([hidden])', 'project link'],
       ['#rail-here .rh-title', 'Alt+s', '.src-panel:not([hidden])', 'book title'],
       ['#to-search', 'Alt+o', '.people-page:not([hidden])', 'Search button'],
-      ['#to-settings', 'Alt+v', '.desk-panel[aria-label="Versions"]:not([hidden])', 'Settings link'],
+      ['#to-settings', 'Alt+v', '.desk-panel[aria-label="History"]:not([hidden])', 'Settings link'],
     ];
     for (const [ctrlSel, key, panelSel, desc] of barControls) {
       await openHome();
@@ -96,11 +99,10 @@ try {
   await runner.check('Studio dashboard: Ctrl+K opens People, Days, and Versions by keyboard, and choosing People while already open keeps it open', async () => {
     for (const [word, sel] of [
       ['People', '.people-page:not([hidden])'],
-      ['Versions', '.desk-panel[aria-label="Versions"]:not([hidden])'],
-      ['Days', '.desk-days:not([hidden])'],
+      ['History', '.desk-panel[aria-label="History"]:not([hidden])'],
     ]) {
       await page.evaluate((id) => AX.go(`#studio/${id}/home`), MS);
-      await page.waitForSelector('.page.studio-table .tb-write-btn');
+      await page.waitForSelector('.page.studio-front .sf-write');
       await page.keyboard.press('Control+k');
       await page.waitForSelector('#finder:not([hidden]) input');
       await page.keyboard.type(word);
@@ -113,7 +115,7 @@ try {
 
     // Choosing People in Ctrl+K while People is already open must keep People open (never toggle it closed).
     await page.evaluate((id) => AX.go(`#studio/${id}/home`), MS);
-    await page.waitForSelector('.page.studio-table .tb-write-btn');
+    await page.waitForSelector('.page.studio-front .sf-write');
     await page.keyboard.press('Alt+o');
     await page.waitForSelector('.people-page:not([hidden])');
     await page.keyboard.press('Control+k');
@@ -131,9 +133,9 @@ try {
     for (const [width, height] of [[1280, 800], [1920, 1080]]) {
       await page.setViewportSize({ width, height });
       await page.goto(`${srv.baseUrl}/ui/index.html?nav=left&theme=proof&light=night&nopharos=1&nohint#studio/${MS}/home`, { waitUntil: 'load' });
-      await page.waitForSelector('.page.studio-table .tb-write-btn');
+      await page.waitForSelector('.page.studio-front .sf-write');
       await page.waitForSelector('#rail-here.is-studio .rh-pinned .rh-item');
-      const short = await page.evaluate(() => [...document.querySelectorAll('#rail-here.is-studio .rh-pinned .rh-item:not([hidden])')]
+      const short = await page.evaluate(() => [...document.querySelectorAll('#rail-here.is-studio .rh-pinned .rh-item')]
         .map((el) => ({ label: el.textContent.trim(), h: Math.round(el.getBoundingClientRect().height * 10) / 10 }))
         .filter((x) => x.h < 23.5));
       assert.deepEqual(short, [], `${width}x${height}: Studio rail buttons must be >= 24px tall`);
@@ -208,7 +210,7 @@ try {
 
     // 3. Versions (Alt+V): focus version Name input, type a name, press Alt+V -> closes and keeps typed text as Escape does.
     await page.keyboard.press('Alt+v');
-    const verPanel = page.locator('.desk-panel[aria-label="Versions"]:not([hidden])');
+    const verPanel = page.locator('.desk-panel[aria-label="History"]:not([hidden])');
     await verPanel.waitFor({ state: 'visible' });
     const verInput = verPanel.locator('input.pp-find');
     await verInput.waitFor({ state: 'visible' });
@@ -216,18 +218,18 @@ try {
     await page.keyboard.type('Draft before winter');
     assert.equal(await verInput.inputValue(), 'Draft before winter');
     await page.keyboard.press('Alt+v');
-    await page.waitForSelector('.desk-panel[aria-label="Versions"]', { state: 'hidden' });
+    await page.waitForSelector('.desk-panel[aria-label="History"]', { state: 'hidden' });
     await page.keyboard.press('Alt+v');
     await verPanel.waitFor({ state: 'visible' });
     assert.equal(await verInput.inputValue(), 'Draft before winter');
     await page.keyboard.press('Alt+v');
-    await page.waitForSelector('.desk-panel[aria-label="Versions"]', { state: 'hidden' });
+    await page.waitForSelector('.desk-panel[aria-label="History"]', { state: 'hidden' });
 
     // 4. Days (Alt+J): closes cleanly when pressed inside Days.
     await page.keyboard.press('Alt+j');
-    await page.waitForSelector('.desk-days:not([hidden])');
+    await page.waitForSelector('.desk-panel[aria-label="History"]:not([hidden])');
     await page.keyboard.press('Alt+j');
-    await page.waitForSelector('.desk-days', { state: 'hidden' });
+    await page.waitForSelector('.desk-panel[aria-label="History"]', { state: 'hidden' });
 
     // 5. Outside the panels (Find input): Alt+O, Alt+J, Alt+V, Alt+S do not steal keys from the field.
     await page.locator('.writing-page .cm-content').click();
@@ -239,8 +241,8 @@ try {
       await page.keyboard.press(key);
     }
     assert.equal(await page.locator('.people-page:not([hidden])').count(), 0, 'Alt+O in Find input must not open People');
-    assert.equal(await page.locator('.desk-days:not([hidden])').count(), 0, 'Alt+J in Find input must not open Days');
-    assert.equal(await page.locator('.desk-panel[aria-label="Versions"]:not([hidden])').count(), 0, 'Alt+V in Find input must not open Versions');
+    assert.equal(await page.locator('.desk-panel[aria-label="History"]:not([hidden])').count(), 0, 'Alt+J in Find input must not open Days');
+    assert.equal(await page.locator('.desk-panel[aria-label="History"]:not([hidden])').count(), 0, 'Alt+V in Find input must not open Versions');
     assert.equal(await page.locator('.src-panel:not([hidden])').count(), 0, 'Alt+S in Find input must not open Sources');
     await page.keyboard.press('Escape');
   });

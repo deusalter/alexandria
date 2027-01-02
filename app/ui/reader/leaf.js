@@ -752,6 +752,18 @@ export function makeLeaf(scroller, o) {
     return fold;
   }
 
+  // The opening turned to may be half another chapter's: its page lies in the leaf's copies too.
+  function layMates(st, P, toSheet, box, side) {
+    for (const el of st.querySelectorAll('.leaf-mate')) el.remove();
+    const m = box.spread && o.mate?.(P, toSheet); if (!m) return;
+    const backLeft = side === 'right' ? box.colX : box.colX - box.leafW;
+    for (const [into, before, left] of [[st._under, st._underFolioL, box.colX], [st._backLeaf, st._backFolio, backLeft]]) {
+      const copy = cloneColumn(m.col); copy.classList.add('leaf-mate'); copy.dataset.half = m.half;
+      Object.assign(copy.style, { position: 'absolute', margin: '0', left: `${left}px`, top: `${box.colY}px`, height: `${box.colH}px` });
+      into.insertBefore(copy, before); copy.scrollLeft = m.left;
+    }
+  }
+
   function prepareTurn(P, fromSheet, toSheet, d, { cornerY, mode = 'anim', crossChapter = false } = {}) {
     cancelWarm();
     const box = boxOf(P);
@@ -776,6 +788,8 @@ export function makeLeaf(scroller, o) {
       st._underCol.style.visibility = crossChapter ? 'hidden' : '';
       if (!crossChapter) st._underCol.scrollLeft = destScroll;
     }
+
+    layMates(st, P, toSheet, box, side);
 
     const [ul, ur] = crossChapter ? ['', ''] : folioPair(P, toSheet, box.spread, rtl);
     if (st._underFolioL.textContent !== ul) st._underFolioL.textContent = ul;
@@ -830,6 +844,7 @@ export function makeLeaf(scroller, o) {
       if (stage._underCol) stage._underCol.style.visibility = '';
       if (stage._backCol) stage._backCol.style.visibility = '';
       if (stage._frontCol) stage._frontCol.style.visibility = '';
+      for (const el of stage.querySelectorAll('.leaf-mate')) el.remove();
       stage._under.style.clipPath = '';
       stage._front.style.clipPath = '';
       stage._back.style.clipPath = '';
@@ -933,7 +948,7 @@ export function makeLeaf(scroller, o) {
   }
 
   /** Programmatic turn (arrow keys, Space, PageDown/Up, edge click). Never blocks rapid repeats. */
-  function animate(P, fromSheet, toSheet, d) {
+  function animate(P, fromSheet, toSheet, d, { build = false } = {}) {
     if (activeTurn) arrive();
     const now = performance.now();
     if (now - lastTurnAt < 420) rapidCount = Math.min(rapidCount + 1, 6);
@@ -944,7 +959,7 @@ export function makeLeaf(scroller, o) {
     o.setSheet(toSheet);
     const ready = mirrorReady && !mirrorDirty && mirrorFor === P.id && mirrorSpread === o.geo()?.spread && Boolean(stage?._underCol);
     // Reduced motion, rapid burst (4+ consecutive presses within 420ms), or a press before idle warm finishes: switch at once without cloning on the press.
-    if (o.calm() || rapidCount >= 3 || !ready) {
+    if (o.calm() || rapidCount >= 3 || (!ready && !build)) {   // built on the press where the other chapter of the opening has just taken over
       stats.lastDuration = 0;
       stats.lastWatchdog = 0;
       stats.poseCount = 0;
@@ -1016,7 +1031,7 @@ export function makeLeaf(scroller, o) {
 
   const onPointerDown = (e) => {
     if (dead || !o.turned() || o.calm() || e.button !== 0 || e.target.closest?.(SKIP_TARGET)) return;
-    const P = o.active();
+    let P = o.active();
     const box = boxOf(P);
     if (!box) return;
     const hr = host().getBoundingClientRect();
@@ -1025,6 +1040,7 @@ export function makeLeaf(scroller, o) {
     const rtl = o.rtl();
     const zone = edgeZone(box, sx, sy, rtl);
     if (!zone) return;
+    if (o.cross?.(zone.d)) P = o.active();   // dragged on into the other chapter of this opening
     const fromSheet = o.sheet();
     const toSheet = fromSheet + zone.d;
     const crossChapter = toSheet < 0 || toSheet >= (P.sheets || 1);

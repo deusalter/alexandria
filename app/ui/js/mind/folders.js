@@ -48,6 +48,7 @@ let openPage = null;
 export const nowOpen = () => openPage;
 export const setOpen = P => {
   openPage = P;
+  if (!P) { clearReadingRetry(); readingRetries = 0; sawPartial = false; }
   if (P && heard) { clearTimeout(heard); heard = null; forget(); }
   return P;
 };
@@ -357,6 +358,7 @@ async function afresh(ready = false) {
   drawing = true;
   while (more) {
     more = false;
+    partialInDraw = false;
     const target = openPage;
     // The change is told of before the list of notes has it: asked this way, the list is brought up to date first.
     if (!ready) await ask('/api/notes/tree', { sync: 1 }).catch(() => {});
@@ -367,10 +369,76 @@ async function afresh(ready = false) {
     }
   }
   drawing = false;
+  if (partialInDraw) {
+    if (readingActive === false) scheduleReadingRetry();
+    else sawPartial = true;
+  } else {
+    sawPartial = false;
+    readingRetries = 0;
+    clearReadingRetry();
+  }
 }
 /** A change of a note, or of another file among them (a canvas); without a name when some news was missed. */
 export const ofNotes = c => c.kind === 'note-doc' || c.kind === 'note-file';
-on('reading:done', () => { firstFolder = null; if (openPage) { clearTimeout(heard); void afresh(true); } });
+const READING_WAITS = [400, 1000, 2500, 5000];
+let readingActive = null, sawPartial = false, readingRetries = 0, readingTimer = 0, partialInDraw = false;
+const clearReadingRetry = () => { clearTimeout(readingTimer); readingTimer = 0; };
+function scheduleReadingRetry() {
+  if (readingTimer || !openPage || readingActive !== false) return;
+  const delay = READING_WAITS[Math.min(Math.max(0, readingRetries - 1), READING_WAITS.length - 1)];
+  readingTimer = setTimeout(() => {
+    readingTimer = 0;
+    if (!openPage || readingActive === true) return;
+    readingRetries++;
+    firstFolder = null;
+    clearTimeout(heard);
+    void afresh(true);
+  }, delay);
+}
+function noteReading(res) {
+  if (!res?.reading) return;
+  if (drawing) {
+    partialInDraw = true;
+    if (readingActive !== false) sawPartial = true;
+    return;
+  }
+  if (readingActive === false) {
+    if (readingRetries === 0 && !readingTimer) {
+      readingRetries = 1;
+      firstFolder = null;
+      clearTimeout(heard);
+      void afresh(true);
+    } else {
+      scheduleReadingRetry();
+    }
+  } else {
+    sawPartial = true;
+  }
+}
+on('search:reading', ({ active }) => {
+  readingActive = Boolean(active);
+  if (readingActive) { clearReadingRetry(); readingRetries = 0; }
+});
+on('reading:idle', () => {
+  readingActive = false;
+  if (!sawPartial) return;
+  sawPartial = false;
+  if (readingRetries === 0 && !readingTimer) {
+    readingRetries = 1;
+    firstFolder = null;
+    if (openPage) { clearTimeout(heard); void afresh(true); }
+  } else {
+    scheduleReadingRetry();
+  }
+});
+on('reading:done', () => {
+  readingActive = false;
+  sawPartial = false;
+  readingRetries = 0;
+  clearReadingRetry();
+  firstFolder = null;
+  if (openPage) { clearTimeout(heard); void afresh(true); }
+});
 on('elsewhere', ({ changes, own }) => {
   const notes = changes && changes.filter(ofNotes);
   if (notes && !notes.length) return;
@@ -442,8 +510,10 @@ async function level(folder, again) {
   const current = early && early === firstFolder;
   if (current) firstFolder = null;
   const tree = (current && reply) || await ask('/api/notes/tree', { folder });
+  noteReading(tree);
   const it = {
     exists: tree.exists !== false,
+    reading: Boolean(tree.reading),
     movedTo: tree.movedTo || '',
     trail: tree.trail || [],
     folders: [...(tree.folders || [])].filter(f => !pendingRemoved.has(f.path)).sort((a, b) => onlyPictures(a) - onlyPictures(b)), // those after the ones with something to read
@@ -3389,6 +3459,7 @@ export async function contents(P) {
   if (back && P.leaf.children.length === 1) putBack(P.leaf.firstElementChild, opened.get(P.folder)) || toSight(P.leaf.firstElementChild, back);
   else recall(P.leaf.lastElementChild);
   back = 0;
+  if (at.reading || parts.some(p => p?.reading)) noteReading({ reading: true });
 }
 
 /** Opening Notes without an explicit destination: resume the last note at its place, or show the all-notes catalogue. */
@@ -3411,8 +3482,8 @@ export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
   const got = await ask('/api/notes/catalogue', { sort: getSort(), looseLimit }).catch(() => null);
   if (!P.page.isConnected) return;
   const any = (got?.total || 0) > 0 || (got?.folders?.length || 0) > 0;
-  hasAnyNotes = any;
-  if (!any && !moving && hasDaybookEntries()) return fallbackDaybook();
+  if (!got?.reading) hasAnyNotes = any;
+  if (!any && !got?.reading && !moving && hasDaybookEntries()) return fallbackDaybook();
   if (!transientError && !state.route?.arg && !state.route?.state?.front) replace(HOME, { state: { front: true }, picked: false });
   return newestNotes(P, got);
 }
@@ -3465,6 +3536,7 @@ export async function newestNotes(P, first = null) {
       h('div', { class: 'mind-empty' }, h('h1', null, 'Notes'), b('New note', () => newNote(P), 'main big')),
     );
     P.leaf.append(empty);
+    if (cat?.reading) noteReading(cat);
     return;
   }
 
@@ -3605,6 +3677,7 @@ export async function newestNotes(P, first = null) {
   P.leaf.append(sheet);
   if (sheet.scrollHeight > sheet.clientHeight + 2) sheet.classList.add('is-long');
   recall(sheet);
+  if (cat?.reading) noteReading(cat);
 }
 
 // ---------- the trash ----------

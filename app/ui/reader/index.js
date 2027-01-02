@@ -247,6 +247,7 @@ export function mount(host, route, ctx) {
       }
       return bookPages.bedFolios(P, sheetIdx, spread, rtl, { printMode: usingPrintPages(), chapterName: chName });
     },
+    onMeasured(id, n) { bookPages?.measured(id, n); }, counted: (id) => bookPages?.countedPages(id),
     onCount(P) { if (P === flow.active) bookPages?.sync(P, pageTarget?.textId === P.id ? 'goto' : 'settle'); },
     onReflow(P) { if (P) { bookPages?.sync(P, 'reflow'); flow.syncFolios(); } },
     onChapter(P) { notes.leaf.close(); if (flow.type.turned) ctx.closeExplain?.({ silent: true }); P.flow = flow; P.bookPages = bookPages; bookPages?.sync(P, pageTarget?.textId === P.id ? 'goto' : 'settle'); syncPrintPages({ settle: true }); setTimeout(() => { if (!dead) original?.leaves(P.col); }); setTimeout(notes.left); returns.then((r) => r?.opened(P)); quoting.then((q) => q?.opened(P)); for (const b of file ? P.chapter.blocks : []) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel); ctx.opened?.(P); if (visit.on || asked?.holdLast || (panel?.open && panel.from)) late = true; else opened(P.id); if (trail.length && trail.at(-1).to !== P.id) { if (visit.on) trail.at(-1).to = P.id; else trail = []; } paint(); },
@@ -1173,7 +1174,7 @@ export function mount(host, route, ctx) {
     const active = Boolean(on);
     buttons.full.setAttribute('aria-pressed', String(active));
     buttons.full.textContent = active ? 'Leave full' : 'Full';
-    buttons.full.title = active ? 'Leave whole screen (Esc)' : (isMac ? 'Whole screen (⇧ F / ⌃⌘ F)' : 'Whole screen (Shift+F / F11)');
+    buttons.full.title = active ? 'Leave whole screen (Esc)' : `Whole screen (${keyLabel(isMac ? 'Shift F / ⌃⌘ F' : 'Shift F / F11')})`;
     fitFootNow();
   };
   let leaveFullReader = ctx.quote ? null : fullscreen.enterReader(syncFull);

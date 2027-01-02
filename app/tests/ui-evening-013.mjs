@@ -296,33 +296,19 @@ try {
     assert.ok(activeTabText.includes('chapter'), `Expected Back to restore Chapters tab, got "${activeTabText}"`);
   });
 
-  await runner.check('Studio dashboard cleans Open marks/plan Markdown and restores Part II after Back from a chapter', async () => {
+  await runner.check('Studio front page opens Write and returns cleanly on Back', async () => {
     await page.evaluate(() => { location.hash = '#studio/ms-harbour/home'; });
-    await page.waitForSelector('.page.studio-table .tb-write-btn', { timeout: 15000 });
+    await page.waitForSelector('.page.studio-front .sf-write', { timeout: 15000 });
 
-    const openTexts = await page.locator('.tb-open-marks .tb-row-text').allInnerTexts();
-    for (const t of openTexts) {
-      assert.ok(!RAW_RE.test(t), `Studio dashboard Open row leaked raw Markdown: ${t}`);
-    }
+    const sheetText = await page.locator('.sf-spread').innerText();
+    assert.ok(!RAW_RE.test(sheetText), `Studio front sheet leaked raw Markdown: ${sheetText}`);
 
-    // Click Part II if part tabs exist, then click Write and press Back
-    const part2Btn = page.locator('.tb-part-tab').filter({ hasText: /Part II/i }).first();
-    const hadPart2 = (await part2Btn.count()) > 0;
-    if (hadPart2) {
-      await mouseClick(page, part2Btn);
-      await page.waitForSelector('.tb-part-tab.is-on', { timeout: 5000 });
-    }
-    await mouseClick(page, page.locator('.tb-write-btn').first());
+    await mouseClick(page, page.locator('.sf-write').first());
     await page.waitForFunction(() => /^#studio\/ms-harbour\/\d+/.test(location.hash), null, { timeout: 15000 });
     await nav.show(page);
     await mouseClick(page, page.locator('#back'));
     await page.waitForFunction(() => location.hash === '#studio/ms-harbour/home', null, { timeout: 10000 });
-    await page.waitForSelector('.page.studio-table .tb-write-btn', { timeout: 10000 });
-    if (hadPart2) {
-      await page.waitForSelector('.tb-part-tab.is-on', { timeout: 10000 });
-      const part2StillOn = await page.locator('.tb-part-tab.is-on').filter({ hasText: /Part II/i }).count();
-      assert.ok(part2StillOn > 0, 'Expected Back to Studio dashboard to restore Part II');
-    }
+    await page.waitForSelector('.page.studio-front .sf-write', { timeout: 10000 });
   });
 
   await runner.check('Your reading has zero undefined hrefs, opens the book at saved place, and restores month on Back', async () => {

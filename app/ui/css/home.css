@@ -202,7 +202,7 @@ html[data-light=night] .page.studio-home {
 .sh-works-item:hover {
   background: var(--wash-1);
 }
-.sh-works-new {
+.sh-works-menu .sh-works-new {
   border-top: 1px solid var(--rule);
   margin-top: 4px;
   padding-top: 9px;

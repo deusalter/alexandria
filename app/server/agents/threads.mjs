@@ -80,6 +80,7 @@ import {
   normalizeExplainInput,
   saveBookStory,
 } from './knows.mjs';
+import { afterStands } from '../readers/material.mjs';
 
 const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources', 'morning']);
 const ARCHIVE_REF_VERBS = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set', 'morning.compose', 'draft.aim']);
@@ -899,6 +900,22 @@ function compactTurnAnchor(anchor) {
   return Object.keys(out).length > 0 ? out : null;
 }
 
+/** Answers that were told what you say a work is after and would not be told all of that today: Map(place in the list -> what holds it back). */
+async function aimsNoLongerTold(archiveDir, list, records) {
+  const sent = new Map(records.map((r) => [r.id, r])), known = new Map(), out = new Map();
+  for (const [idx, pt] of list.entries()) {
+    const unknown = Boolean(pt?.knows?.items?.some((i) => i?.kind === 'after' && i.unknown));
+    const rec = !unknown && pt?.outboundId && sent.get(pt.outboundId), told = ((rec || pt?.knows)?.items || []).filter((i) => i?.kind === 'after' && i.ref);
+    for (const { ref, text } of told) {
+      const key = `${ref}\n${rec ? text : ''}`;
+      // Without the record of what went out nobody knows what it was told.
+      if (!known.has(key)) known.set(key, Boolean(rec) && await afterStands(archiveDir, ref.replace(/:after$/, ''), text).catch(() => false));
+      if (!known.get(key)) out.set(idx, { ref, hit: { ref, label: 'What it is after', reason: 'It was told what you no longer say this is after.' } });
+    }
+  }
+  return out;
+}
+
 /**
  * Reusable per-request gate context for `filterPriorTurnsForPrivacy` / `mayTurnGoAlong`.
  */
@@ -958,6 +975,17 @@ export async function filterPriorTurnsForPrivacy(
   }
 
   const currentThreadId = typeof thread?.id === 'string' ? thread.id.trim().toLowerCase() : '';
+  // An answer that was told what a work is after goes along only while it may be told all of that today, closed or left out or not.
+  const ofManuscript = Boolean(
+    (thread?.anchor?.workId && String(thread.anchor.workId).startsWith('ms-'))
+    || (thread?.anchor?.ref && String(thread.anchor.ref).startsWith('ms-'))
+    || list.some((pt) => pt?.anchor?.ref && String(pt.anchor.ref).startsWith('ms-'))
+  ) && list.some((pt) => pt?.outboundId || pt?.knows);
+  const outRes = ofManuscript ? await ctx.getOutbound().catch(() => null) : null;
+  const outboundRecords = ofManuscript
+    ? (Array.isArray(outRes?.records) ? outRes.records : await listOutbound(archiveDir, { limit: 1000 }).catch(() => []))
+    : null;
+  const toldOtherwise = ofManuscript ? await aimsNoLongerTold(archiveDir, list, outboundRecords) : new Map();
   const matchesByIdx = new Map();
   const sourcesByTurnId = new Map();
   const unknownSinceByTurnId = new Map();
@@ -981,6 +1009,8 @@ export async function filterPriorTurnsForPrivacy(
           ...(verdict.leftOut ? { leftOut: verdict.leftOut } : {}),
         },
       });
+    } else if (toldOtherwise.has(idx)) {
+      matchesByIdx.set(idx, toldOtherwise.get(idx));
     } else {
       if (pt.id) {
         sourcesByTurnId.set(pt.id, verdict.sources || []);
@@ -1824,6 +1854,7 @@ export async function runConversationTurn(
           blocks: knowsCtx.blocks.filter((b) => allowedRefs.has(b.ref)),
           earlierThreads: knowsCtx.earlierThreads.filter((pt) => allowedRefs.has(pt.ref)),
           otherQuestions: knowsCtx.otherQuestions.filter((q) => allowedRefs.has(q.ref)),
+          after: knowsCtx.after && allowedRefs.has(knowsCtx.after.ref) ? knowsCtx.after : null,
           chapterPlan: knowsCtx.chapterPlan && allowedRefs.has(knowsCtx.chapterPlan.ref) ? knowsCtx.chapterPlan : null,
           mentionedChapters: (knowsCtx.mentionedChapters || []).filter((ch) => allowedRefs.has(ch.ref)),
           namedNotes: knowsCtx.namedNotes.filter((n) => allowedRefs.has(n.ref)),
@@ -2822,6 +2853,9 @@ export async function keepQuickAnswer(archiveDir, rawBody = {}) {
   const resolvedArchiveDir = path.resolve(archiveDir);
   const nowIso = new Date().toISOString();
   const paras = splitParagraphs(response);
+  // What it was told is found again by what went out for it, so that it is held back with that. Where nobody knows, it stays here.
+  const sent = typeof rawBody?.outboundId === 'string' && (await listOutbound(resolvedArchiveDir, { agent, limit: 1000 })).find((r) => r.id === rawBody.outboundId);
+  const ms = /^ms-[^/:]+/.exec(resolvedAnchor.ref || '')?.[0], after = sent ? sent.items.find((i) => i?.kind === 'after' && i.ref)?.ref : ms && `${ms}:after`;
 
   // Locate and verify the original quick transmission (whether or not the client passed outboundId)
   // so the kept answer carries its verified outboundId and full flat sources list.
@@ -2907,9 +2941,10 @@ export async function keepQuickAnswer(archiveDir, rawBody = {}) {
           by: agent,
           text: response,
           ...(model ? { model } : {}),
-          ...(matchedOutboundId ? { outboundId: matchedOutboundId } : {}),
+          ...((matchedOutboundId || sent?.id) ? { outboundId: matchedOutboundId || sent.id } : {}),
           ...(Array.isArray(answerSources) ? { sources: answerSources } : {}),
           ...(matched?.unknownSince ? { unknownSince: matched.unknownSince } : {}),
+          ...(after ? { knows: { items: [{ kind: 'after', ref: after, ...(sent ? {} : { unknown: true }) }] } } : {}),
           at: nowIso,
           status: 'done',
         },

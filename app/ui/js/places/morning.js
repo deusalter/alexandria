@@ -7,6 +7,7 @@ import { inlineMarkdownHtml } from '../plain-markdown.js';
 import { hand } from '../hand.js';
 import { keepSettled } from '../mind/join.js';
 import { dayOf, goOn, head, keepMark, lengthOf, madeFor, near, runs, today } from '../morning.js';
+import { getCachedSourcesIndex, loadSourcesIndex, replaceCitationsInText } from '../cite-plain.js';
 import { toast } from '../pieces.js';
 import { tellAll } from '../read.js';
 import { hrefFor, leftOff, redraw } from '../router.js';
@@ -17,7 +18,7 @@ const of = (name, part) => h('span', { class: 'mn-of' }, h('b', null, name), par
 const caret = () => h('i', { class: 'mn-caret', 'aria-hidden': 'true' });
 
 /** Your words, *italics* as italics, with the caret in them where there is one. */
-const set = (words, at) => runs(words, at).map(r => (r.caret ? caret() : r.em ? h('em', null, r.text) : r.text));
+const set = (words, at) => runs(words, at).map(r => (r.caret ? caret() : r.em ? h('em', null, replaceCitationsInText(r.text)) : replaceCitationsInText(r.text)));
 /** What you wrote today, in the evening: paragraphs, in two columns when there is much of it. What was there before is soft. */
 function leaf(t, most) {
   const pars = t.leaf(most), long = pars.reduce((n, p) => p.runs.reduce((n, r) => n + lengthOf(r.words), n), 0) > 100;
@@ -26,7 +27,7 @@ function leaf(t, most) {
 /** Each thing as it is drawn. big: it leads the page, and more of it is shown. most: so many words of it. */
 const DRAW = {
   writing: (t, big, most = big ? 70 : 34, w = near(t.words, t.at, most)) => (big && t.leaf ? leaf(t, most * 3) : [
-    t.before && w.whole && most > (big ? 60 : 20) && t.before.length < 170 ? h('span', { class: 'mn-before', html: md(t.before) }) : null,
+    t.before && w.whole && most > (big ? 60 : 20) && t.before.length < 170 ? h('span', { class: 'mn-before', html: md(replaceCitationsInText(t.before)) }) : null,
     h('span', { class: 'mn-words' + (big ? ' mn-fit' : '') }, set(w.words, w.at)),
     of(t.name, t.part),
   ]),
@@ -141,6 +142,9 @@ export function mount(main, route, ctx) {
       const own = t.kind === 'marked', lead = i ? '' : ' mn-lead', it = h('a', { class: `mn-it mn-${formOf(t)}${own ? '' : lead}`, href: t.href, dir: 'auto', 'data-id': 'morning:' + (own ? t.id : t.kind), 'data-agent': t.agent || null }, DRAW[t.kind](t, !i));
       return own ? h('div', { class: 'mn-leaf' + lead, role: 'group', 'aria-label': t.name }, it, beside(t, !i, () => { if (sheet.isConnected) placed(); })) : it;
     });
+    if (!getCachedSourcesIndex()?.size && made.things.some((t) => t.kind === 'writing' && (String(t.before || '').includes('@') || String(t.words || '').includes('@')))) {
+      loadSourcesIndex(api).then((idx) => { if (idx?.size && !gone && state.route.surface === 'morning') again(); });
+    }
     const [lead, ...rest] = things, first = made.things[0], under = rest.length ? h('div', { class: 'mn-rest', 'data-count': rest.length }, rest) : '';
     Object.assign(page.dataset, { lead: formOf(first), side: made.side, rest: rest.length });
     const drawing = month(page, sheet, now, made.side);

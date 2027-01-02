@@ -36,7 +36,7 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
   }),
   () => check('a theme that lays a sheet under the text lays a whole one, when you come from the Library, with little on it, and with the hand open', async () => {
     const a = await t.archive({ title: 'Salt', kind: 'novel', chapters: [{ n: 1, title: 'The Quay', text: 'Nobody spoke.' }] }), p = await open(a, '/' + t.MS + '/01'), whole = (theme) => p.waitForFunction(() => { const s = document.querySelector('.desk-host .furniture > :is(.luc-well, .hb-leaf)')?.getBoundingClientRect(), f = document.querySelector('.desk-host .read-foot')?.getBoundingClientRect(); return s && f && s.top < 120 && s.bottom >= f.top - 2; }, null, { timeout: 6000 }).catch(() => { throw new Error('a strip, in ' + theme); });
-    for (const theme of ['lucubration', 'habitus']) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x, theme); for (const hand of [false, true]) { await p.evaluate(() => { location.hash = '#library'; }); await p.waitForFunction(() => AX.state.route.surface === 'library' && !document.querySelector('.desk-host .luc-well, .desk-host .hb-leaf')); if (hand) { await p.evaluate(() => document.activeElement?.blur?.()); await p.keyboard.press('h'); } await p.click('nav >> text=Studio'); await p.click('.tb-write-btn'); await p.waitForFunction(() => AX.state.page?.view); await whole(theme); if (hand) { await p.evaluate(() => { location.hash = '#library'; }); await p.waitForFunction(() => AX.state.route.surface === 'library'); await p.evaluate(() => document.activeElement?.blur?.()); await p.keyboard.press('h'); } } }
+    for (const theme of ['lucubration', 'habitus']) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x, theme); for (const hand of [false, true]) { await p.evaluate(() => { location.hash = '#library'; }); await p.waitForFunction(() => AX.state.route.surface === 'library' && !document.querySelector('.desk-host .luc-well, .desk-host .hb-leaf')); if (hand) { await p.evaluate(() => document.activeElement?.blur?.()); await p.keyboard.press('h'); } await p.click('nav >> text=Studio'); await p.click('.sf-write'); await p.waitForFunction(() => AX.state.page?.view); await whole(theme); if (hand) { await p.evaluate(() => { location.hash = '#library'; }); await p.waitForFunction(() => AX.state.route.surface === 'library'); await p.evaluate(() => document.activeElement?.blur?.()); await p.keyboard.press('h'); } } }
   }),
   () => check('contents: the headings of the chapter you are in lead there, and a section is moved by them, with the keys or the mouse', async () => {
     const TEXT = 'Begin.\n\n## The *mole*\n\nBuilt twice.\n\n### Stone\n\nFrom the hill.\n\n## The bar\n\nIt moves.\n', a = await t.archive({ title: 'Harbours', chapters: [{ n: 1, title: 'One', text: TEXT }, { n: 2, title: 'Two', text: 'Nothing *at all*.\n\n***\n\n## The buoy\n\nGreen.\n\n### Its bell\n\nCracked.\n' }] }), p = await open(a, `/${t.MS}/01`); await here(p); await put(p, 'Begin.');
@@ -67,7 +67,7 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
   }),
   () => check('in a panel Tab goes round, forwards and backwards, and Esc leads back to your words', async () => {
     const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p);
-    for (const [name, keys] of [['Contents', 'Alt+c'], ['Find', 'Control+f'], ['Versions', 'Alt+v'], ['Sources', 'Alt+s']]) {
+    for (const [name, keys] of [['Contents', 'Alt+c'], ['Find', 'Control+f'], ['History', 'Alt+v'], ['Sources', 'Alt+s']]) {
       const panel = `.desk-panel[aria-label="${name}"]`; await p.keyboard.press(keys); await p.waitForFunction((s) => document.querySelector(s + ':not([hidden])')?.contains(document.activeElement), panel); await settle(p);
       const at = () => p.evaluate((s) => { const x = document.activeElement; if (!document.querySelector(s).contains(x)) return 'outside, on ' + (x.id || x.className || x.tagName); return { on: [x.tagName, x.getAttribute('aria-label') || x.textContent.trim().slice(0, 30), x.type || ''].join(' ') }; }, panel);
       for (const press of ['Tab', 'Shift+Tab']) { const been = []; let round = false; for (let i = 0; i < 40 && !round; i++) { await p.keyboard.press(press); const x = await at(); equal(typeof x, 'object', `${press} in ${name} stays there, but is ${x}`); round = been.length > 1 && x.on === been[0]; been.push(x.on); } ok(round, `${press} in ${name} comes round: ${been.join(', ')}`); }
@@ -90,7 +90,7 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     const p = await open(a, `/${t.MS}/01`), panel = (s) => `.desk-panel[aria-label="${s}"]`, at = (s) => p.waitForFunction((s) => !!document.activeElement.closest(s), s), offered = () => p.waitForFunction(() => document.querySelector('.read-foot.saying .read-status button')?.textContent === 'Undo').catch(async () => { throw new Error('the foot offers no Undo: ' + await p.textContent('.read-foot')); }), chapters = (n) => p.waitForFunction((n) => AX.state.page.view.state.doc.toString().split(/\uE000[^\uE001]*\uE001/).length === n + 1, n); await here(p);
     await p.evaluate(() => { const was = window.setTimeout; window.setTimeout = (fn, ms, ...o) => was.call(window, fn, ms === 9000 ? 120000 : ms, ...o); });   // how long the offer stands is not asked here, and a slow machine needs longer
     const undo = async () => { await offered(); await p.focus('.read-foot .read-status button'); await p.keyboard.press('Enter'); }, remove = async () => { await p.keyboard.press('Alt+c'); await p.waitForSelector(panel('Contents') + ' .pp-list:focus'); await p.keyboard.press('Delete'); await chapters(2); await offered(); };
-    for (const [key, where] of [['Alt+v', panel('Versions')], ['Control+f', panel('Find')], ['Alt+s', panel('Sources')], ['Alt+g', '.sug-line']]) { await remove(); await p.keyboard.press(key); await at(where); if (key === 'Alt+s') await p.waitForSelector(where + ' .src'); if (key === 'Alt+v') { await p.waitForFunction(() => document.querySelector('.desk-then')?.checkVisibility()); await undo(); await chapters(3); await p.waitForSelector(where, { state: 'hidden' }); await at('.cm-content'); continue; } /* an older version covers the page, and what Undo changes is shown */ await undo(); await chapters(3); await at(where); await p.keyboard.press(key === 'Control+f' ? 'Escape' : key); await p.waitForSelector(where, { state: 'hidden' }); await at('.cm-content'); }
+    for (const [key, where] of [['Alt+v', panel('History')], ['Control+f', panel('Find')], ['Alt+s', panel('Sources')], ['Alt+g', '.sug-line']]) { await remove(); await p.keyboard.press(key); await at(where); if (key === 'Alt+s') await p.waitForSelector(where + ' .src'); if (key === 'Alt+v') { await p.waitForFunction(() => document.querySelector('.desk-then')?.checkVisibility()); await undo(); await chapters(3); await p.waitForSelector(where, { state: 'hidden' }); await at('.cm-content'); continue; } /* an older version covers the page, and what Undo changes is shown */ await undo(); await chapters(3); await at(where); await p.keyboard.press(key === 'Control+f' ? 'Escape' : key); await p.waitForSelector(where, { state: 'hidden' }); await at('.cm-content'); }
     let go = null; const list = (u) => u.pathname === '/api/scholar/sources'; await p.route(list, async (r) => { if (r.request().method() === 'GET') await new Promise((f) => { go = f; }); await r.continue(); });
     await p.keyboard.press('Alt+s'); await p.waitForSelector(panel('Sources') + ' .src'); await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); await within(() => go, 'the list asked for'); const answered = p.waitForResponse((r) => list(new URL(r.url()))); go(); await answered; await p.unroute(list); await settle(p);   // the list comes late: what you opened meanwhile stays open
     await p.locator(panel('Sources') + ' button', { hasText: 'Remove' }).focus(); await p.keyboard.press('Enter'); await within(() => fs.readdirSync(dir).filter((f) => f.endsWith('.json')).length === 1, 'the source taken away'); await undo(); await within(() => fs.readdirSync(dir).filter((f) => f.endsWith('.json')).length === 2, 'the source back'); await at(panel('Sources')); await p.keyboard.press('Alt+s'); await at('.cm-content');
@@ -314,13 +314,20 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     const c = await t.context({ viewport: { width: 1920, height: 1080 } });
     const p = t.watch(await c.newPage());
     await p.goto(`${a.base}/ui/index.html?theme=proof&light=night&nohint&nav=left#studio/${t.MS}/table`, { timeout: 45000 });
-    await p.waitForSelector('.page.studio-table .tb-open-sheet');
-    // 1. Opening a chapter from Dashboard shows that chapter's title (no spurious Back to Part I)
-    await p.locator('.tb-part-tab').nth(1).click();
-    await p.waitForSelector('.tb-sheet[data-n="13"] .tb-sheet-open');
-    await p.click('.tb-sheet[data-n="13"] .tb-sheet-open');
+    await p.waitForSelector('.page.studio-front .sf-sheet');
+    // 1. Opening chapter 13 from the left bar shows that chapter's title (no spurious Back to Part I)
+    await p.waitForSelector('#rail-here a[data-ch="13"]');
+    await p.click('#rail-here a[data-ch="13"]');
     await here(p);
     await p.waitForFunction(() => document.querySelector('.desk-host .read-name')?.textContent?.includes('Chapter 13'));
+    equal(
+      await p.evaluate(() => ({
+        folded: document.documentElement.dataset.railFolded === 'true',
+        peek: Boolean(document.documentElement.dataset.railPeek),
+      })),
+      { folded: true, peek: false },
+      'opening a chapter from the Studio front page left bar folds the bar away instead of leaving it peeking over the page'
+    );
     equal(await p.locator('.desk-host .way-back').count(), 0, 'opening a chapter from Dashboard shows no spurious Back to Part I');
 
     // Type a line in Chapter 13 so we have an active writing place

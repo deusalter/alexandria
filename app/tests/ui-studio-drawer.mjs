@@ -227,9 +227,9 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
 
     await p.keyboard.press('Alt+c');
     await p.waitForSelector('.pp-drawer-foot:not([hidden])');
-    await p.waitForFunction(() => [...document.querySelectorAll('.pp-drawer-foot button:not([hidden])')].map((b) => b.textContent).includes('Versions'));
+    await p.waitForFunction(() => [...document.querySelectorAll('.pp-drawer-foot button:not([hidden])')].map((b) => b.textContent).includes('History'));
     const shownTools = await p.$$eval('.pp-drawer-foot :is(button, a):not([hidden])', (l) => l.map((b) => b.textContent));
-    ok(shownTools.includes('Sources') && shownTools.includes('Questions') && shownTools.includes('Export') && shownTools.includes('Versions') && shownTools.includes('Days'), 'populated tools shown: ' + JSON.stringify(shownTools));
+    ok(shownTools.includes('Sources') && shownTools.includes('Questions') && shownTools.includes('Export') && shownTools.includes('History') && shownTools.includes('Days'), 'populated tools shown: ' + JSON.stringify(shownTools));
 
     // Edit button after live redraw still opens the clicked chapter, not row 0
     await p.evaluate(() => {

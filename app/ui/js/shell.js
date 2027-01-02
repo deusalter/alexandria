@@ -426,7 +426,7 @@ function wireHead() {
   new MutationObserver(fitHead).observe(id('stamp'), { childList: true }); // an agent's name came, or went
   new MutationObserver(fitHead).observe(id('unsent'), { attributeFilter: ['hidden'], childList: true });
   new MutationObserver(fitHead).observe(id('heard'), { attributeFilter: ['hidden'], childList: true });
-  new MutationObserver(fitHead).observe(id('reading-files'), { attributeFilter: ['hidden', 'aria-valuemax'] });
+  new MutationObserver(fitHead).observe(id('reading-files'), { attributeFilter: ['hidden', 'aria-valuemax', 'data-done'] });
 }
 
 /** Left open over night, the app opens the day when you come back to it, as a start does. What you are in the middle of is not taken from you:

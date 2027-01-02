@@ -1061,17 +1061,7 @@ html[data-theme=legenda] .page.studio-table .tb-open-title {
   font-weight: 400;
 }
 
-/* Multi-project desk (Legenda): unboxed codex leaves with diagonal pen-hatched spine bands, fathom glyph, wavy pen rules, and bookmark ribbon. */
-html[data-theme=legenda] .page.studio-projects {
-  --sp-draft-paper: transparent;
-  --sp-draft-edge: transparent;
-  --sp-draft-pile: transparent;
-  --sp-draft-shadow: transparent;
-  --sp-meter-ink: var(--p-you);
-}
-html[data-theme=legenda][data-light=night] .page.studio-projects {
-  --sp-meter-ink: var(--lg-yolk);
-}
+/* All projects (Legenda): a wavy pen rule under the bar and over what rests. */
 html[data-theme=legenda] .page.studio-projects .sp-bar {
   position: relative;
   border-bottom: 0;
@@ -1098,49 +1088,7 @@ html[data-theme=legenda] .page.studio-projects .sp-quiet {
 }
 html[data-theme=legenda] .page.studio-projects .sp-quiet::before {
   margin-bottom: 8px;
-}
-html[data-theme=legenda] .page.studio-projects .sp-folio-title {
-  font-family: var(--f-display);
-  font-style: italic;
-}
-html[data-theme=legenda] .page.studio-projects .sp-continue-btn {
-  background-color: var(--act);
-  color: var(--on-act);
-  border: 0;
-  padding: 0 calc(24 * var(--u, 1px)) 0 calc(15 * var(--u, 1px));
-  font-family: var(--f-display);
-  font-style: italic;
-  font-weight: 500;
-  clip-path: polygon(0 0, 100% 0, calc(100% - 9 * var(--u, 1px)) 50%, 100% 100%, 0 100%);
-}
-html[data-theme=legenda] .page.studio-projects .sp-leaf-stack { padding: 0; }
-html[data-theme=legenda] .page.studio-projects .sp-leaf-front {
-  --ink: var(--ground-ink);
-  --ink-soft: var(--ground-soft);
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  background-image: repeating-linear-gradient(-48deg, color-mix(in srgb, var(--ink) 40%, transparent) 0 1.2px, transparent 1.2px 4.5px);
-  background-size: calc(10 * var(--u, 1px)) 100%;
-  background-repeat: no-repeat;
-  background-position: left top;
-  padding: 12px 10px 14px 32px;
-}
-html[data-theme=legenda] .page.studio-projects .sp-folio.is-last .sp-leaf-front::before {
-  content: "";
-  position: absolute;
-  left: 15px;
-  top: 12px;
-  width: 11px;
-  height: 16px;
-  background: var(--lg-fnum-head) center / contain no-repeat;
-  pointer-events: none;
-}
-html[data-theme=legenda] .page.studio-projects .sp-folio-visual:hover .sp-leaf-front {
-  transform: none;
-  background-image: repeating-linear-gradient(-48deg, color-mix(in srgb, var(--sp-meter-ink) 78%, transparent) 0 1.2px, transparent 1.2px 4.5px);
-}
-/* Chapter plates: unboxed codex slips with a diagonal pen-hatched top genus band; active chapter adds cross-hatching & hanging swallowtail ribbon. */
+}/* Chapter plates: unboxed codex slips with a diagonal pen-hatched top genus band; active chapter adds cross-hatching & hanging swallowtail ribbon. */
 html[data-theme=legenda] .page.studio-table .tb-parts-bar {
   position: relative;
   border-bottom: 0;
