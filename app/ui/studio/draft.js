@@ -14,6 +14,15 @@ const WHOLE = [['input.paste', 'pasted'], ['input.drop', 'pasted'], ['input.quot
 const PAUSE = 800, LONGEST = 5000, KEEP = 300, UNDO = 20000, AGAIN = [2000, 5000, 15000, 30000];
 // Words as they are written here. The empty lines a file ends with are not shown, and go back as they were.
 const plain = (t) => t.replace(/\r\n?/g, '\n').replace(/\n+$/, ''), tailOf = (t) => /\n*$/.exec(t.replace(/\r\n?/g, '\n'))[0];
+const tailsOf = (state) => {
+  const out = {};
+  for (const s of sections(state)) {
+    if (s.kind !== 'chapter') continue;
+    const t = tailOf(bodyOf(state, s));
+    if (t) out[nn(s.n)] = t;
+  }
+  return Object.keys(out).length ? out : null;
+};
 // Tells whether two texts are the same without keeping either.
 const print = (doc) => { const s = doc.toString(); let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36) + '.' + s.length; };
 
@@ -57,7 +66,39 @@ async function load(id, o, KEY, free, both) {
     for (const e of first) if (e.kind === 'chapter') nextN = Math.max(nextN, e.n + 1);
   }
   let came = Array.isArray(kept?.came) ? kept.came : [];
-  const doc = join(first, texts), mine = print(doc), undo = [found?.undo, got.undo?.state].find((u) => u && u.print === mine) || null;
+  let doc = join(first, texts), mine = print(doc), undo = [found?.undo, got.undo?.state].find((u) => u && u.print === mine) || null;
+  if (!undo) {
+    for (const u of [found?.undo, got.undo?.state]) {
+      if (!u?.print || !u.tails || typeof u.tails !== 'object') continue;
+      const nextTexts = { ...texts };
+      let changedAny = false;
+      for (const [k, extra] of Object.entries(u.tails)) {
+        if (typeof extra !== 'string' || !/^\n+$/.test(extra) || !(k in nextTexts)) continue;
+        const h = had.get(k);
+        if (kept && k in kept.texts) continue;
+        if (h && h.tail.length >= extra.length) {
+          nextTexts[k] = nextTexts[k] + extra;
+          changedAny = true;
+        }
+      }
+      if (!changedAny) continue;
+      const nextDoc = join(first, nextTexts);
+      if (print(nextDoc) === u.print) {
+        for (const [k, extra] of Object.entries(u.tails)) {
+          if (typeof extra !== 'string' || !/^\n+$/.test(extra) || !(k in texts)) continue;
+          const h = had.get(k);
+          if (!(kept && k in kept.texts) && h && h.tail.length >= extra.length) {
+            texts[k] = nextTexts[k];
+            had.set(k, { ...h, body: nextTexts[k], tail: h.tail.slice(extra.length) });
+          }
+        }
+        doc = nextDoc;
+        mine = u.print;
+        undo = u;
+        break;
+      }
+    }
+  }
 
   // ---- what is not in the archive yet ----
   function dirty(state) {
@@ -75,7 +116,8 @@ async function load(id, o, KEY, free, both) {
     const it = { at: new Date(wrote || Date.now()).toISOString(), base: revs(), ...(!clean && { was: JSON.parse(order) }), order: now, texts: Object.fromEntries(words.map(([k, b]) => [k, b])), ...(came.length && !clean && { came }), ...(clean && { clean }) };
     const keep = (x) => { try { const s = JSON.stringify(x); o.local.setItem(KEY, s); copy = s; o.onKept?.(); return true; } catch { return false; } };   // no room
     // The words first: a long undo history takes a moment to pack, and a window that closes may not have it.
-    const safe = !clean && keep(it), u = withUndo && packUndo(st); if ((u && keep({ ...it, undo: { print: print(st.doc), ...u } })) || safe || (clean && keep(it))) return;
+    const safe = !clean && keep(it), u = withUndo && packUndo(st), tails = u && tailsOf(st);
+    if ((u && keep({ ...it, undo: { print: print(st.doc), ...(tails && { tails }), ...u } })) || safe || (clean && keep(it))) return;
     nowhere = !clean;
   }
 
@@ -137,8 +179,8 @@ async function load(id, o, KEY, free, both) {
     }
   }
   async function keepUndo() {
-    clearTimeout(undoing); undoing = 0; if (!st || !settled(st)) return; const mark = print(st.doc); if (mark === undone) return; const u = packUndo(st);
-    if (u) try { await o.api('PUT', url + '/undo', { revs: revs(), state: { print: mark, ...u } }); undone = mark; } catch { /* only the undo history is lost */ }
+    clearTimeout(undoing); undoing = 0; if (!st || !settled(st)) return; const mark = print(st.doc); if (mark === undone) return; const u = packUndo(st), tails = u && tailsOf(st);
+    if (u) try { await o.api('PUT', url + '/undo', { revs: revs(), state: { print: mark, ...(tails && { tails }), ...u } }); undone = mark; } catch { /* only the undo history is lost */ }
   }
 
   // ---- what changed elsewhere ----

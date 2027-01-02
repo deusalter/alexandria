@@ -9,6 +9,8 @@ await picturesSuite(async ({ check, page, open, asked, says, middle, kept }) => 
   await check('the first sheet is blank, with the agents that are on this computer', async () => {
     await page.keyboard.press('Home');
     await page.waitForFunction(() => document.querySelectorAll('.sh-who button').length === 2);
+    // Your graph is the living one, which nobody paints: the sheet begins with one of those that can be painted.
+    must((await page.locator('.sh-blank .choice [aria-pressed=true], .sh-blank .choice [aria-checked=true]').count()) === 1, 'none of the graphs under the blank sheet is chosen');
     await page.locator('.sh-blank .choice >> text=Cloisonné').click();
     await page.waitForFunction(() => document.querySelector('.sh-under').naturalWidth > 0);
   });
