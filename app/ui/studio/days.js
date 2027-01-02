@@ -3,6 +3,8 @@
 import { calm, closeButton, registerOverlay } from '../js/overlay.js';
 import { h } from '../reader/set.js';
 import { around, bind, dayAt, held, leafAt } from './book.js';
+import { api } from '../js/archive.js';
+import { formatCitationText, getCachedSourcesIndex, loadSourcesIndex } from '../js/cite-plain.js';
 import { pieces } from './inline.js';
 
 const SVG = 'http://www.w3.org/2000/svg', s = (tag, attrs) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
@@ -54,6 +56,7 @@ function renderDressed(text, open = true) {
     if (p.from < i) continue;
     if (p.kind === 'esc') { out.push(text.slice(i, p.from), text.slice(p.from + 1, p.to)); i = p.to; continue; }
     if (p.kind === 'note' || p.kind === 'ref') { out.push(text.slice(i, p.from)); i = p.to; continue; }
+    if (p.kind === 'cite') { out.push(text.slice(i, p.from), formatCitationText(p.text)); i = p.to; continue; }
     if (!p.a && !p.b) continue;
     out.push(text.slice(i, p.from));
     const inner = renderDressed(text.slice(p.from + p.a, p.to - p.b), false);
@@ -165,7 +168,7 @@ export function makeDays(o) {
 
   function shut() { if (!open) return; open = false; asked++; cancelAnimationFrame(going); el.hidden = true; o.foot(); o.onClose(from); }
   const reg = registerOverlay({ el, group: 'panel', dismissOutside: false, handleFocus: false, isOpen: () => open, onClose: () => shut() });
-  function show(by, day) { from = by || null; open = true; moved = !!day; el.hidden = false; reg.open({ from }); o.foot('', ''); if (data) { fill(day); spread = 1; draw(); } list.focus({ preventScroll: true }); load(day); }
+  function show(by, day) { from = by || null; open = true; moved = !!day; el.hidden = false; reg.open({ from }); o.foot('', ''); if (data) { fill(day); spread = 1; draw(); } list.focus({ preventScroll: true }); load(day); if (!getCachedSourcesIndex()?.size) loadSourcesIndex(api).then((idx) => { if (idx?.size && open && data) { fill(data.days[on]?.day); choose(on); } }); }
   function close() { if (!open) return; if (!reg.close({ reason: 'program' })) shut(); }
   return { el, show, close, draw, again: () => { if (open) load(); }, get open() { return open; }, destroy() { reg.destroy(); open = false; cancelAnimationFrame(going); el.remove(); } };
 }

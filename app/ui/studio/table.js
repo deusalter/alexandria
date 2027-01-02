@@ -6,6 +6,7 @@
 //   6. Other projects: scaled piles with name & last line, plus New and Bring in.
 import { planningIndex, noteLabel } from './table-notes.js';
 import { enc } from '../js/address.js';
+import { getCachedSourcesIndex, loadSourcesIndex } from '../js/cite-plain.js';
 import { altKey } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { registerOverlay } from '../js/overlay.js';
@@ -1123,6 +1124,9 @@ export function mountTable(host, route, ctx) {
         if (plansRes) applyPlansRead(plansRes);
         if (!chapterByN(stoppedN)) stoppedN = resolveStoppedChapter();
         renderHeader();
+        if (!getCachedSourcesIndex()?.size && (Object.values(draft?.texts || {}).some((t) => String(t?.text || '').includes('@')) || [...plansByN.values()].some((p) => JSON.stringify(p || '').includes('@')))) {
+          loadSourcesIndex(ctx.api).then((idx) => { if (idx?.size && !dead && draft) { renderManuscript(); renderLedger(); } });
+        }
         renderProjectsFooter();
         renderLedger();
         if (!document.activeElement?.classList?.contains?.('tb-slip-editor')) renderManuscript();
@@ -1164,6 +1168,9 @@ export function mountTable(host, route, ctx) {
     renderProjectsFooter();
     renderLedger();
     renderManuscript();
+    if (!getCachedSourcesIndex()?.size && (Object.values(draft?.texts || {}).some((t) => String(t?.text || '').includes('@')) || [...plansByN.values()].some((p) => JSON.stringify(p || '').includes('@')))) {
+      loadSourcesIndex(ctx.api).then((idx) => { if (idx?.size && !dead && draft) { renderManuscript(); renderLedger(); } });
+    }
     if (pendingScrollTop != null) {
       const y = pendingScrollTop;
       pendingScrollTop = null;
@@ -1218,6 +1225,9 @@ export function mountTable(host, route, ctx) {
       renderManuscript();
     }
     renderLedger();
+    if (!getCachedSourcesIndex()?.size && (Object.values(draft?.texts || {}).some((t) => String(t?.text || '').includes('@')) || [...plansByN.values()].some((p) => JSON.stringify(p || '').includes('@')))) {
+      loadSourcesIndex(ctx.api).then((idx) => { if (idx?.size && !dead && draft) { renderManuscript(); renderLedger(); } });
+    }
   }
 
   async function reloadPlans() {

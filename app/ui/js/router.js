@@ -5,7 +5,7 @@ import { chapterNameAt, displayHeadingTitle, estimatePageAt, headingAt, headingW
    ({ ax: n }), so the app's Back is the browser's Back. */
 import { dec, enc } from './address.js';
 import { A, canOpen, chapterOf, date, defaultChapter, defaultText, isChapter, known, openChapter } from './archive.js';
-import { stoppedChapterOf } from '../studio/basics.js';
+import { stoppedChapterOf } from './stopped.js';
 import { emit, on } from './bus.js';
 import { isMac } from './commands.js';
 import { pageRoots } from './dom.js';
