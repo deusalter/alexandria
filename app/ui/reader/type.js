@@ -58,7 +58,7 @@ export function makeTypeLine(o) {
   const el = calm(h('div', { class: 'type-line even', role: 'group', 'aria-label': 'Type', hidden: true }), { from: o.sheet ? 'right' : 'bottom' }); o.host.append(el);
   const closeBtn = closeButton(() => close({ reason: 'close-button', restoreFocus: true }), { label: 'Close', compact: !o.sheet });
   const dials = h('div', { class: 'type-dials' }), choices = h('div', { class: 'type-choices' });
-  if (o.sheet) { el.classList.add('type-sheet'); el.append(h('div', { class: 'type-top' }, dials, closeBtn), choices); }
+  if (o.sheet) { el.classList.add('type-sheet'); el.append(h('div', { class: 'type-top' }, dials), choices); }
   const warmTimer = o.sheet ? setTimeout(() => { looks('faces').catch(() => {}); warmFaces(); }, 120) : 0;
   const change = (patch) => { o.set(fit({ ...o.get(), ...patch }), patch); draw(); };
   const dial = (name, key, show) => makeDial({ name, key, show, get: o.get, change });
@@ -137,7 +137,7 @@ export function makeTypeLine(o) {
     open = true; el.hidden = false;
     reg.open({ from, trigger: o.trigger || by || null });
     if (opts) {
-      list = faceList({ ...opts, host: el, before: choices,
+      list = faceList({ ...opts, host: el, before: choices, close: closeBtn,
         picked() { opts.done(true); draw(); },
         done() { list = null; sheetOpts = null; opts.done(false); reg.close({ reason: 'escape', restoreFocus: true }); },   // read the current place before the book widens
       });

@@ -115,7 +115,7 @@ try {
           const el = document.querySelector(s), c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
           const px = (v) => { c.clearRect(0, 0, 1, 1); c.fillStyle = v; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data]; };
           const lum = (v) => { const [r, g, b] = px(v).map((x) => ((x /= 255) <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4)); return .2126 * r + .7152 * g + .0722 * b; };
-          const shadow = [el, el.parentElement].map((e) => getComputedStyle(e).boxShadow).find((x) => x !== 'none');
+          const shadow = [el, el.parentElement, el.parentElement?.parentElement].filter(Boolean).map((e) => getComputedStyle(e).boxShadow).find((x) => x !== 'none');
           if (!shadow) return 0;
           let on = el; while (on.parentElement && px(getComputedStyle(on).backgroundColor)[3] < 255) on = on.parentElement;
           const bg = px(getComputedStyle(on).backgroundColor)[3] ? getComputedStyle(on).backgroundColor : getComputedStyle(document.documentElement).getPropertyValue('--ground');

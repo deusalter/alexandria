@@ -225,7 +225,7 @@ async function begin() {
   let tops = sortTops(lands);
   const membersOf = k => { const all = [], go = x => { for (const i of lands[x].own) all.push(i); lands[x].kids.forEach(go); }; go(k); return all; };
 
-  let hover = -1, hoverLand = -1, chosen = -1, chosenLink = -1, litSet = null, dimNow = 0, dimGoal = 0, drag = null, app = null, arranged = null;
+  let hover = -1, hoverLand = -1, hoverStrait = null, chosen = -1, chosenLink = -1, chosenStrait = null, chosenStraitMembers = null, litSet = null, dimNow = 0, dimGoal = 0, drag = null, app = null, arranged = null;
   let shutEasing = false, onlyEasing = false, colourT = 1, growing = false, fading = [];
   let stalePending = Boolean(graphRes?.stale);
   let staleRetryTimer = 0, staleRetryAttempts = 0, staleFetchInFlight = Boolean(graphRes?.stale && preload.freshP), staleHidden = false, staleDisposed = false, staleReaskAfterLive = false, deferredFresh = null;
@@ -288,7 +288,7 @@ async function begin() {
     return [(l + r) / 2 + (W / 2 - free.x - free.w / 2) / k, (t + b) / 2 + (H / 2 - free.y - free.h / 2) / k, k];
   }
   /** The part of the window that nothing of the app covers now. Its card is there only while something is chosen. */
-  const room = () => { const f = app?.free() || { x: 0, y: 0, w: W, h: H - 64 }; return chosen < 0 && chosenLink < 0 ? { ...f, x: 0, w: W } : f; };
+  const room = () => { const f = app?.free() || { x: 0, y: 0, w: W, h: H - 64 }; return chosen < 0 && chosenLink < 0 && !chosenStrait ? { ...f, x: 0, w: W } : f; };
   /** Where a land lies now, with its name as it is at this zoom: [left, top, right, bottom]. */
   function boxOf(k, zoom, laid = names.lay(at, zoom, N, posGen)) {
     const s = laid[k];
@@ -618,11 +618,16 @@ async function begin() {
     for (const e of edges) many.set(pairOf(e), (many.get(pairOf(e)) || 0) + 1);
     const real = edges.filter(e => e.source !== e.target), E = real.length, ends = new Int32Array(E * 4), way = new Float32Array(E * 4), from = new Float32Array(E * 3), into = new Float32Array(E * 3);
     real.forEach((e, k) => {
-      const a = e.source, b = e.target, far = topOf(landOf[a]) !== topOf(landOf[b]), guessed = e.kind === 'mentions' || e.kind === 'echoes' || e.kind === 'inferred' || e.kind === 'bridges';
+      const a = e.source, b = e.target, ta = topOf(landOf[a]), tb = topOf(landOf[b]), far = ta !== tb, guessed = e.kind === 'mentions' || e.kind === 'echoes' || e.kind === 'inferred' || e.kind === 'bridges';
+      // Dashed lines from an unnamed ring (e.g. loose notes with no folder) rest until you point at it.
+      const unnamedEnd = ta < 0 || tb < 0 || !lands[ta]?.name || !lands[tb]?.name;
+      const baseSoft = guessed && far && unnamedEnd
+        ? 0
+        : (1 / Math.sqrt(1 + Math.max(deg[a], deg[b]) / 45)) * Math.min(1, ((far ? 40 : 320) / many.get(pairOf(e))) ** 0.45);
       // a way from one land to another goes by the strait between the two, together with all the others
-      ends.set(far ? [a, b, N + topOf(landOf[a]), N + topOf(landOf[b])] : [a, b, -1, -1], 4 * k);
+      ends.set(far && ta >= 0 && tb >= 0 ? [a, b, N + ta, N + tb] : [a, b, -1, -1], 4 * k);
       // all ways between two lands bend to the same side
-      way.set([far ? 0.10 * (topOf(landOf[a]) < topOf(landOf[b]) ? 1 : -1) : 0.035 * (k % 2 ? 1 : -1), far ? 1.25 : 0.95, guessed ? 2 : far ? 1 : 0, (1 / Math.sqrt(1 + Math.max(deg[a], deg[b]) / 45)) * Math.min(1, ((far ? 40 : 320) / many.get(pairOf(e))) ** 0.45)], 4 * k);
+      way.set([far ? 0.10 * (ta < tb ? 1 : -1) : 0.035 * (k % 2 ? 1 : -1), far ? 1.25 : 0.95, guessed ? 2 : far ? 1 : 0, baseSoft], 4 * k);
       from.set(mix(colour(a), look.ink, 0.2), 3 * k); into.set(mix(colour(b), look.ink, 0.2), 3 * k);
     });
     return { how, col, top, ends, way, from, into };
@@ -804,11 +809,27 @@ async function begin() {
       if (!tied[f].length && landOf[f] >= 0) for (const i of lands[landOf[f]].own) litGoal[i] = 1;
       dimGoal = tied[f].length ? 1 : 0.6;
     } else if (chosenLink >= 0) (litGoal[edges[chosenLink].source] = litGoal[edges[chosenLink].target] = 1), (dimGoal = 1);
-    else if (hoverLand >= 0 && lands.length > 1) { for (const i of membersOf(hoverLand)) litGoal[i] = 1; for (let k = 0; k < lands.length; k++) for (let a = k; a >= 0; a = lands[a].parent) if (a === hoverLand) lands[k].lit = true; dimGoal = 0.72; }
-    else if (litSet) { for (const i of litSet) litGoal[i] = 1; dimGoal = 1; }
+    else if (chosenStrait) {
+      for (const i of chosenStrait.nodeSet) litGoal[i] = 1;
+      lands[chosenStrait.a].lit = true;
+      lands[chosenStrait.b].lit = true;
+      dimGoal = 1;
+    } else if (hoverLand >= 0 && lands.length > 1) { for (const i of membersOf(hoverLand)) litGoal[i] = 1; for (let k = 0; k < lands.length; k++) for (let a = k; a >= 0; a = lands[a].parent) if (a === hoverLand) lands[k].lit = true; dimGoal = 0.72; }
+    else if (hoverStrait) {
+      for (const i of hoverStrait.nodeSet) litGoal[i] = 1;
+      lands[hoverStrait.a].lit = true;
+      lands[hoverStrait.b].lit = true;
+      dimGoal = 0.72;
+    } else if (litSet) { for (const i of litSet) litGoal[i] = 1; dimGoal = 1; }
     else if (arranged?.litSet()) { for (const i of arranged.litSet()) litGoal[i] = 1; dimGoal = 1; }
     else (dimGoal = 0), litGoal.fill(1);
-    waysLit = f >= 0 && tied[f].length ? tied[f].length : edges.reduce((sum, e) => sum + (litGoal[e.source] && litGoal[e.target] ? 1 : 0), 0);
+    waysLit = f >= 0 && tied[f].length
+      ? tied[f].length
+      : chosenStrait && f < 0
+        ? chosenStrait.edges.length
+        : hoverStrait && f < 0 && hoverLand < 0
+          ? hoverStrait.edges.length
+          : edges.reduce((sum, e) => sum + (litGoal[e.source] && litGoal[e.target] ? 1 : 0), 0);
     litDirty = true;
     marksDirty = true;
     sched.wake();
@@ -817,10 +838,201 @@ async function begin() {
   // ---------- the hand ----------
   let pointer = [-1, -1];
   const X = i => (at[2 * i] - cam.x) * cam.k + W / 2, Y = i => (at[2 * i + 1] - cam.y) * cam.k + H / 2;
+  const SX = i => ((anyShut ? drawAt : at)[2 * i] - cam.x) * cam.k + W / 2;
+  const SY = i => ((anyShut ? drawAt : at)[2 * i + 1] - cam.y) * cam.k + H / 2;
   const inWorld = (x, y) => [(x - W / 2) / cam.k + cam.x, (y - H / 2) / cam.k + cam.y];
+  // Precompute cross-land straits so hovering or pressing the bundle between two lands can ask what ties them.
+  function buildStraits() {
+    const map = new Map();
+    for (let k = 0; k < edges.length; k++) {
+      const e = edges[k];
+      if (e.source === e.target) continue;
+      const ta = topOf(landOf[e.source]), tb = topOf(landOf[e.target]);
+      if (ta < 0 || tb < 0 || ta === tb) continue;
+      if (!lands[ta]?.name || !lands[tb]?.name) continue;
+      const a = Math.min(ta, tb), b = Math.max(ta, tb);
+      const key = `${a} ${b}`;
+      let st = map.get(key);
+      if (!st) {
+        st = {
+          id: `${lands[a].id}::${lands[b].id}`,
+          landIdA: lands[a].id,
+          landIdB: lands[b].id,
+          key,
+          a,
+          b,
+          edges: [],
+          nodeSet: new Set(),
+          crossCount: new Map(),
+        };
+        map.set(key, st);
+      }
+      st.edges.push(k);
+      st.nodeSet.add(e.source);
+      st.nodeSet.add(e.target);
+      st.crossCount.set(e.source, (st.crossCount.get(e.source) || 0) + 1);
+      st.crossCount.set(e.target, (st.crossCount.get(e.target) || 0) + 1);
+    }
+    for (const st of map.values()) {
+      st.topNodes = [...st.nodeSet].sort((u, v) => (st.crossCount.get(v) || 0) - (st.crossCount.get(u) || 0) || (rank[v] || 0) - (rank[u] || 0) || u - v);
+    }
+    return [...map.values()];
+  }
+  let straits = buildStraits();
+  function edgeBezierScreen(e, idx = 0) {
+    const ax = SX(e.source), ay = SY(e.source), bx = SX(e.target), by = SY(e.target);
+    const dx = bx - ax, dy = by - ay, len = Math.max(Math.hypot(dx, dy), 0.001);
+    const ta = topOf(landOf[e.source]), tb = topOf(landOf[e.target]);
+    const far = ta >= 0 && tb >= 0 && ta !== tb;
+    const howX = far ? 0.10 * (ta < tb ? 1 : -1) : 0.035 * (idx % 2 ? 1 : -1);
+    const bend = howX * Math.min(len, 900);
+    let mx = (ax + bx) * 0.5 + (-dy / len) * bend * 2;
+    let my = (ay + by) * 0.5 + (dx / len) * bend * 2;
+    if (far) {
+      const laX = SX(N + ta), laY = SY(N + ta), lbX = SX(N + tb), lbY = SY(N + tb);
+      const gx = lbX - laX, gy = lbY - laY, gl = Math.max(Math.hypot(gx, gy), 0.001);
+      const smx = (laX + lbX) * 0.5 + (-gy / gl) * howX * Math.min(gl, 900) * 1.6;
+      const smy = (laY + lbY) * 0.5 + (gx / gl) * howX * Math.min(gl, 900) * 1.6;
+      mx = mx * 0.2 + smx * 0.8;
+      my = my * 0.2 + smy * 0.8;
+    }
+    return [ax, ay, mx, my, bx, by];
+  }
+  function distToQuadBezier(x, y, ax, ay, mx, my, bx, by, t0 = 0.08, t1 = 0.92, steps = 6) {
+    let best = Infinity;
+    let u = 1 - t0;
+    let px = u * u * ax + 2 * u * t0 * mx + t0 * t0 * bx;
+    let py = u * u * ay + 2 * u * t0 * my + t0 * t0 * by;
+    for (let s = 1; s <= steps; s++) {
+      const t = t0 + ((t1 - t0) * s) / steps;
+      u = 1 - t;
+      const qx = u * u * ax + 2 * u * t * mx + t * t * bx;
+      const qy = u * u * ay + 2 * u * t * my + t * t * by;
+      const sx = qx - px, sy = qy - py, l2 = sx * sx + sy * sy;
+      const h = l2 > 1e-6 ? clamp(((x - px) * sx + (y - py) * sy) / l2, 0, 1) : 0;
+      const d = Math.hypot(px + sx * h - x, py + sy * h - y);
+      if (d < best) best = d;
+      px = qx; py = qy;
+    }
+    return best;
+  }
+  function straitMidpoint(st) {
+    if (!st || !st.edges.length) return null;
+    const stride = Math.max(1, Math.floor(st.edges.length / 24));
+    const sampleT = [0.5, 0.42, 0.58, 0.34, 0.66];
+    let fallback = null;
+    for (const t of sampleT) {
+      const u = 1 - t;
+      for (let idx = 0; idx < st.edges.length; idx += stride) {
+        const e = edges[st.edges[idx]];
+        if (!e || seen[e.source] < 0.4 || seen[e.target] < 0.4) continue;
+        const [ax, ay, mx, my, bx, by] = edgeBezierScreen(e, st.edges[idx]);
+        const px = u * u * ax + 2 * u * t * mx + t * t * bx;
+        const py = u * u * ay + 2 * u * t * my + t * t * by;
+        if (!fallback) fallback = [px, py];
+        if (px > 12 && px < W - 12 && py > 12 && py < H - 12 && noteAt(px, py) < 0 && landAt(px, py) < 0 && straitAt(px, py) === st) {
+          return [px, py];
+        }
+      }
+    }
+    return fallback;
+  }
+  function straitAt(x, y) {
+    if (!straits.length) return null;
+    let best = null, least = 12;
+    for (let si = 0; si < straits.length; si++) {
+      const st = straits[si];
+      const laX = SX(N + st.a), laY = SY(N + st.a), lbX = SX(N + st.b), lbY = SY(N + st.b);
+      const gx = lbX - laX, gy = lbY - laY, gl = Math.hypot(gx, gy);
+      if (gl < 18) continue;
+      const howX = 0.10;
+      const smx = (laX + lbX) * 0.5 + (-gy / gl) * howX * Math.min(gl, 900) * 1.6;
+      const smy = (laY + lbY) * 0.5 + (gx / gl) * howX * Math.min(gl, 900) * 1.6;
+      const pad = Math.max(lands[st.a].r, lands[st.b].r) * cam.k + 28;
+      if (x < Math.min(laX, lbX, smx) - pad || x > Math.max(laX, lbX, smx) + pad
+          || y < Math.min(laY, lbY, smy) - pad || y > Math.max(laY, lbY, smy) + pad) continue;
+      let anyVisible = false;
+      const stride = Math.max(1, Math.floor(st.edges.length / 32));
+      for (let idx = 0; idx < st.edges.length; idx += stride) {
+        const k = st.edges[idx], e = edges[k];
+        if (!e || seen[e.source] < 0.4 || seen[e.target] < 0.4) continue;
+        anyVisible = true;
+        const [ax, ay, mx, my, bx, by] = edgeBezierScreen(e, k);
+        if (Math.hypot(bx - ax, by - ay) < 16) continue;
+        const d = distToQuadBezier(x, y, ax, ay, mx, my, bx, by, 0.12, 0.88, 6);
+        if (d < least) { least = d; best = st; }
+      }
+      if (anyVisible && st.edges.length >= 2) {
+        const ds = distToQuadBezier(x, y, laX, laY, smx, smy, lbX, lbY, 0.22, 0.78, 6);
+        if (ds < least) { least = ds; best = st; }
+      }
+    }
+    return best;
+  }
+  function setChosenStrait(st, freeBox = null) {
+    chosenStrait = st || null;
+    chosenStraitMembers = st ? new Set([...membersOf(st.a), ...membersOf(st.b)]) : null;
+    cachedOnlyBase = undefined;
+    cachedOnlyStrait = undefined;
+    cachedOnlyCombined = null;
+    if (st) {
+      hover = -1;
+      hoverLand = -1;
+      hoverStrait = null;
+      const f = freeBox || room();
+      mine();
+      const v = holdingLands([st.a, st.b], { x: f.x + 24, y: f.y + 24, w: f.w - 48, h: f.h - 48 }, 3.2, 1.08);
+      goTo(v);
+    }
+    outstanding();
+    sched.wake();
+  }
+  function straitPayload(st, { about, aboutLink }) {
+    const landA = lands[st.a], landB = lands[st.b];
+    const nodeRows = st.topNodes.slice(0, 200).map(i => {
+      const top = topOf(landOf[i]);
+      const ln = top >= 0 && lands[top]?.name ? lands[top].name : '';
+      return { ...about(i), cross: st.crossCount.get(i) || 1, landId: top >= 0 ? lands[top].id : '', landName: ln };
+    });
+    const sortedEdges = st.edges.slice().sort((ka, kb) => {
+      const ea = edges[ka], eb = edges[kb];
+      const ga = ea.kind === 'mentions' ? 1 : 0, gb = eb.kind === 'mentions' ? 1 : 0;
+      return ga - gb || (eb.weight || 0) - (ea.weight || 0) || ka - kb;
+    });
+    const tieRows = sortedEdges.slice(0, 200).map(k => ({
+      ...aboutLink(k),
+      source: about(edges[k].source),
+      target: about(edges[k].target),
+    }));
+    return {
+      id: st.id,
+      a: { id: landA.id, name: landA.name },
+      b: { id: landB.id, name: landB.name },
+      edgeCount: st.edges.length,
+      nodeCount: st.nodeSet.size,
+      nodes: nodeRows,
+      ties: tieRows,
+    };
+  }
   // Unified shut/only helpers sourced directly from the chronological timeline in `arranged`.
   const isLandDirectlyShut = k => Boolean(k >= 0 && arranged?.isLandShut(k));
-  const activeOnlySet = () => arranged?.onlySet() || null;
+  let cachedOnlyBase = undefined, cachedOnlyStrait = undefined, cachedOnlyCombined = null;
+  const activeOnlySet = () => {
+    const base = arranged?.onlySet() || null;
+    if (base === cachedOnlyBase && chosenStraitMembers === cachedOnlyStrait) return cachedOnlyCombined;
+    cachedOnlyBase = base;
+    cachedOnlyStrait = chosenStraitMembers;
+    if (!chosenStraitMembers) {
+      cachedOnlyCombined = base;
+    } else if (!base) {
+      cachedOnlyCombined = chosenStraitMembers;
+    } else {
+      const both = new Set();
+      for (const i of chosenStraitMembers) if (base.has(i)) both.add(i);
+      cachedOnlyCombined = both;
+    }
+    return cachedOnlyCombined;
+  };
 
   function applyLandPositionsToSim(posByLandId) {
     if (!posByLandId || typeof posByLandId !== 'object') return;
@@ -925,11 +1137,12 @@ async function begin() {
   }
   const landAt = (x, y) => { for (const [k, l, t, r, b] of names.boxes) if (x > l && x < r && y > t && y < b) return k; return -1; };
   function linkAt(x, y) {
-    let best = -1, least = 6;
+    let best = -1, least = 7;
     edges.forEach((e, k) => {
-      const ax = X(e.source), ay = Y(e.source), bx = X(e.target), by = Y(e.target), dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
-      if (l2 < 100) return;
-      const t = clamp(((x - ax) * dx + (y - ay) * dy) / l2, 0.05, 0.95), d = Math.hypot(ax + dx * t - x, ay + dy * t - y);
+      if (seen[e.source] < 0.4 || seen[e.target] < 0.4) return;
+      const [ax, ay, mx, my, bx, by] = edgeBezierScreen(e, k);
+      if ((bx - ax) * (bx - ax) + (by - ay) * (by - ay) < 100) return;
+      const d = distToQuadBezier(x, y, ax, ay, mx, my, bx, by, 0.05, 0.95, 6);
       if (d < least) (least = d), (best = k);
     });
     return best;
@@ -946,8 +1159,9 @@ async function begin() {
   function under(x, y) {
     const sticky = stickyPicked(x, y);
     const i = sticky >= 0 ? sticky : noteAt(x, y), k = i >= 0 ? -1 : landAt(x, y);
-    if (i !== hover || k !== hoverLand) { hover = i; hoverLand = k; outstanding(); }
-    canvas.style.cursor = drag ? 'grabbing' : i >= 0 || k >= 0 ? 'pointer' : 'default';
+    const st = i < 0 && k < 0 ? straitAt(x, y) : null;
+    if (i !== hover || k !== hoverLand || st !== hoverStrait) { hover = i; hoverLand = k; hoverStrait = st; outstanding(); }
+    canvas.style.cursor = drag ? 'grabbing' : i >= 0 || k >= 0 || st ? 'pointer' : 'default';
   }
   canvas.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
@@ -1041,8 +1255,17 @@ async function begin() {
           lastPicked = null;
           justOpened = { i: d.i, x: e.clientX, y: e.clientY, at: performance.now() };
           app.opened(d.i, e.clientX, e.clientY);
+        } else if (d.i < 0) {
+          const st = straitAt(e.clientX, e.clientY);
+          if (st) {
+            lastPicked = null;
+            app.chooseStrait(st);
+          } else {
+            lastPicked = null;
+            app.choose(-1, e.clientX, e.clientY);
+          }
         } else {
-          lastPicked = d.i >= 0 ? { i: d.i, x: e.clientX, y: e.clientY } : null;
+          lastPicked = { i: d.i, x: e.clientX, y: e.clientY };
           app.choose(d.i, e.clientX, e.clientY);
         }
       }
@@ -1052,7 +1275,7 @@ async function begin() {
   };
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
-  canvas.addEventListener('pointerleave', () => { lastPicked = null; if (!drag && (hover >= 0 || hoverLand >= 0)) { hover = hoverLand = -1; outstanding(); } });
+  canvas.addEventListener('pointerleave', () => { lastPicked = null; if (!drag && (hover >= 0 || hoverLand >= 0 || hoverStrait)) { hover = hoverLand = -1; hoverStrait = null; outstanding(); } });
   canvas.addEventListener('contextmenu', e => {
     e.preventDefault();
     lastPicked = null;
@@ -1200,7 +1423,10 @@ async function begin() {
     if (!travels) enteredTravel = false;
     let k = -1;
     const onlyLand = arranged ? arranged.userOnlyLand() : -1;
-    if (onlyLand >= 0 && lands[onlyLand]?.name) {
+    if (chosenStrait) {
+      k = -1;
+      enteredLand = -1;
+    } else if (onlyLand >= 0 && lands[onlyLand]?.name) {
       k = descendFrom(onlyLand);
       if (k === onlyLand && enteredLand >= 0 && lands[enteredLand]?.name && inLandTree(enteredLand, onlyLand)) {
         const dEntered = Math.hypot(X(N + enteredLand) - mx, Y(N + enteredLand) - my);
@@ -1283,13 +1509,28 @@ async function begin() {
   const placeWay = () => {
     const f = app?.free();
     if (!f) return;
-    let left = f.x + 28;
+    const cardOnLeft = (chosen >= 0 || chosenLink >= 0 || Boolean(chosenStrait)) && f.x > 0;
     const top = f.y + 26;
-    for (const b of app?.keep?.() || []) {
-      if (b[0] < 220 && b[1] < 90 && b[3] > top - 6 && b[2] + 12 > left) left = b[2] + 12;
+    const wBox = wayBack.offsetWidth || 0;
+    let left;
+    if (cardOnLeft) {
+      // Card stands on the left: place the way at the top-right corner so the card's side stays free and nothing collides with the folder's name.
+      let rightEdge = W - 28;
+      for (const b of app?.keep?.() || []) {
+        if (b[2] > W - 260 && b[1] < 90 && b[3] > top - 6 && b[0] - 12 < rightEdge) rightEdge = b[0] - 12;
+      }
+      left = Math.max(f.x + 16, rightEdge - wBox);
+    } else {
+      left = 28;
+      for (const b of app?.keep?.() || []) {
+        if (b[0] < 220 && b[1] < 90 && b[3] > top - 6 && b[2] + 12 > left) left = b[2] + 12;
+      }
     }
     if (left !== lastWayLeft) { wayBack.style.left = left + 'px'; lastWayLeft = left; }
     if (top !== lastWayTop) { wayBack.style.top = top + 'px'; lastWayTop = top; }
+    wayBox = wayBack.classList.contains('on') && wBox > 0
+      ? [left - 4, top - 4, left + wBox + 4, top + (wayBack.offsetHeight || 28) + 4]
+      : null;
   };
 
   // Keyboard shortcut to open the land menu when a land is hovered or reached (`ContextMenu` / `Shift+F10`),
@@ -1449,7 +1690,24 @@ async function begin() {
     const checkThere = back || Boolean(onlySet) || onlyEasing || growing;
     for (let k = 0; k < lands.length; k++) {
       const l = lands[k];
-      let baseThere = checkThere ? (l.own.length ? Math.max(...l.own.slice(0, 40).map(i => seen[i])) : Math.max(0, ...l.kids.map(c => lands[c].there))) : 1;
+      let baseThere = 1;
+      if (checkThere) {
+        baseThere = 0;
+        if (l.own.length) {
+          for (let oi = 0; oi < l.own.length; oi++) {
+            const v = seen[l.own[oi]];
+            if (v > baseThere) {
+              baseThere = v;
+              if (baseThere >= 1) break;
+            }
+          }
+        } else {
+          for (let ci = 0; ci < l.kids.length; ci++) {
+            const v = lands[l.kids[ci]].there;
+            if (v > baseThere) baseThere = v;
+          }
+        }
+      }
       if (anyShut) {
         let anc = -1;
         for (let a = k; a >= 0; a = lands[a].parent) if (shutGoal[a] > 0 || shutProg[a] > 0) anc = a;
@@ -1470,16 +1728,25 @@ async function begin() {
       frameNotes = frameNotes.filter(x => x.kind !== 'island' || membersOf(x.land).some(i => onlySet.has(i)));
     }
     const gatheredClose = f < 0 && frameNotes.length ? frameNotes.filter(x => x.kind === 'name' && Array.isArray(x.nodes)).flatMap(x => x.nodes) : [];
-    const closeNotes = f >= 0 && tied[f].length <= 14 ? tied[f].map(k => (edges[k].source === f ? edges[k].target : edges[k].source)) : gatheredClose.length <= 14 ? gatheredClose : [];
+    const straitClose = f < 0 && (chosenStrait || hoverStrait) ? (chosenStrait || hoverStrait).topNodes.slice(0, 14) : [];
+    const closeNotes = f >= 0 && tied[f].length <= 14
+      ? tied[f].map(k => (edges[k].source === f ? edges[k].target : edges[k].source))
+      : straitClose.length
+        ? straitClose
+        : gatheredClose.length <= 14
+          ? gatheredClose
+          : [];
     const uploadAt = gpuAtGen !== posGen;
     draw.frame({ at: activeAt, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, many: waysLit * (look.night ? 1 : 2.5), thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25), atDirty: uploadAt, marksDirty: uploadMarks });
     gpuAtGen = posGen;
     crumbs();
-    const hostKeep = app?.keep?.() || [];
-    const keepBoxes = wayBox ? [wayBox, ...hostKeep] : hostKeep;
-    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: keepBoxes, right: chosen >= 0 || chosenLink >= 0 ? room().x + room().w : W, close: closeNotes, notes: frameNotes, fading, reduced: still.matches, posGen, zooming: Boolean(travels || drag), hereLand: wayNow >= 0 ? wayNow : -1, wholeK: lastWholeK });
-    app?.frame?.();
     placeWay();
+    const hostKeep = app?.keep?.() || [];
+    const fNow = room();
+    const cardKeep = (chosen >= 0 || chosenLink >= 0 || Boolean(chosenStrait)) && fNow.x > 0 ? [[0, 0, fNow.x, H]] : [];
+    const keepBoxes = [...(wayBox ? [wayBox] : []), ...cardKeep, ...hostKeep];
+    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: keepBoxes, right: chosen >= 0 || chosenLink >= 0 || chosenStrait ? fNow.x + fNow.w : W, close: closeNotes, notes: frameNotes, fading, reduced: still.matches, posGen, zooming: Boolean(travels || drag), hereLand: wayNow >= 0 ? wayNow : -1, wholeK: lastWholeK });
+    app?.frame?.();
   }
   sched.loop(renderFrame);
   jump(whole_());
@@ -1570,6 +1837,18 @@ async function begin() {
     graph, sched,
     choose: i => { if (lastPicked && i !== lastPicked.i) lastPicked = null; chosen = i; hover = -1; outstanding(); aside(); },
     chooseLink: k => { lastPicked = null; chosenLink = k; hover = -1; outstanding(); aside(); },
+    chooseStrait: (st, freeBox) => setChosenStrait(st, freeBox),
+    straitPayload,
+    remapStrait: oldSt => {
+      if (!oldSt) return null;
+      const found = straits.find(s => (s.landIdA === oldSt.landIdA && s.landIdB === oldSt.landIdB) || (s.landIdA === oldSt.landIdB && s.landIdB === oldSt.landIdA)) || null;
+      chosenStrait = found;
+      chosenStraitMembers = found ? new Set([...membersOf(found.a), ...membersOf(found.b)]) : null;
+      cachedOnlyBase = undefined;
+      cachedOnlyStrait = undefined;
+      cachedOnlyCombined = null;
+      return found;
+    },
     light: set => { litSet = set && set.size ? set : set ? new Set() : null; outstanding(); },
     bring: (list, free) => {
       mine();
@@ -1583,8 +1862,8 @@ async function begin() {
     at: i => { const x = X(i), y = Y(i); return x < 0 || y < 0 || x > W || y > H ? null : [x, y]; },
     freed: () => { placeWay(); sched.wake(); },
     view,
-    giveBack: v => v && (mine(), enteredLand = -1, goTo([v.x, v.y, v.k])),
-    restore: v => v && (mine(), enteredLand = -1, jump([v.x, v.y, v.k])),
+    giveBack: (v, o) => { if (!v) return; if (o?.away === false) { lastPicked = null; follows = true; slow = 0; } else mine(); enteredLand = -1; goTo([v.x, v.y, v.k]); },
+    restore: (v, o) => { if (!v) return; if (o?.away === false) { lastPicked = null; follows = true; slow = 0; } else mine(); enteredLand = -1; jump([v.x, v.y, v.k]); },
     move: (dx, dy) => { mine(); anchor = null; to.x += (dx * W) / to.k; to.y += (dy * H) / to.k; travels = true; },
     zoom: times => { const f = room(); zoomAt(times, f.x + f.w / 2, f.y + f.h / 2); },
     zoomAt,
@@ -1609,6 +1888,7 @@ async function begin() {
   app = {
     free: h.free, keep: h.keep, went: h.went, frame: h.frame,
     choose: (i, x, y) => h.inspect(i, x, y),
+    chooseStrait: st => h.chooseStrait(st),
     inspect: h.inspect,
     opened: (i, x, y) => h.opened(i, x, y),
   };
@@ -1710,6 +1990,7 @@ async function begin() {
       const oldChosenId = chosen >= 0 ? nodes[chosen]?.id || null : null;
       const oldHoverId = hover >= 0 ? nodes[hover]?.id || null : null;
       const oldHoverLandId = hoverLand >= 0 ? lands[hoverLand]?.id || null : null;
+      const oldHoverStraitIds = hoverStrait ? [hoverStrait.landIdA, hoverStrait.landIdB] : null;
       const oldFollowLandId = followLand >= 0 ? lands[followLand]?.id || null : null;
       const oldEnteredLandId = enteredLand >= 0 ? lands[enteredLand]?.id || null : null;
       const oldLitIds = litSet ? new Set([...litSet].map(i => nodes[i]?.id).filter(Boolean)) : null;
@@ -1949,6 +2230,7 @@ async function begin() {
       lands = nextLands;
       landOf = nextLandOf;
       tops = sortTops(lands);
+      straits = buildStraits();
 
       rows = nextRows;
       at = nextAt;
@@ -1989,6 +2271,9 @@ async function begin() {
       chosen = mapNodeId(oldChosenId);
       hover = mapNodeId(oldHoverId);
       hoverLand = oldHoverLandId && newLandById.has(oldHoverLandId) ? newLandById.get(oldHoverLandId) : -1;
+      hoverStrait = oldHoverStraitIds
+        ? straits.find(s => (s.landIdA === oldHoverStraitIds[0] && s.landIdB === oldHoverStraitIds[1]) || (s.landIdA === oldHoverStraitIds[1] && s.landIdB === oldHoverStraitIds[0])) || null
+        : null;
       followLand = oldFollowLandId && newLandById.has(oldFollowLandId) ? newLandById.get(oldFollowLandId) : -1;
       enteredLand = oldEnteredLandId && newLandById.has(oldEnteredLandId) ? newLandById.get(oldEnteredLandId) : -1;
       if (enteredLand < 0) enteredZoom = 0;
@@ -2107,9 +2392,10 @@ async function begin() {
       cam, to, names, arranged, landMenu,
       openLandMenu: (k, x, y) => openLandMenuAt(k, x, y, canvas),
       userAtlas: () => ({ ...arranged.exportUserState(), onlyLand: arranged.userOnlyLand() }),
-      get at() { return at; }, get chosen() { return chosen; }, get moving() { return moving || goal != null || isSkeleton; }, get travels() { return travels; },
+      get at() { return at; }, get chosen() { return chosen; }, get chosenStrait() { return chosenStrait; }, get straits() { return straits; }, get moving() { return moving || goal != null || isSkeleton; }, get travels() { return travels; },
       get resizeCount() { return resizeCount; }, get bufferResizeCount() { return bufferResizeCount; },
-      X, Y, near, noteAt, landAt,
+      edgeWay: () => dressState?.way || null,
+      X, Y, near, noteAt, landAt, straitAt, straitMidpoint,
       look: () => look && { theme: look.theme, night: look.night, ground: look.ground, ink: look.ink, hues: look.hues.slice(), families: look.families?.slice() },
       landColors: () => tops.filter(k => lands[k].name).map(k => ({
         id: lands[k].id, name: lands[k].name, x: lands[k].x, y: lands[k].y, r: lands[k].r,

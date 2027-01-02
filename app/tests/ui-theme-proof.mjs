@@ -702,7 +702,7 @@ try {
       const openBg = getComputedStyle(sheet).backgroundColor;
       const openTop = getComputedStyle(sheet).top;
       const openFaces = sheet.querySelectorAll('.face-option').length;
-      sheet.querySelector('.type-top .ov-close').click();
+      sheet.querySelector('.faces-head .ov-close').click();
       const closingHidden = sheet.hidden;
       const closingBg = getComputedStyle(sheet).backgroundColor;
       const closingTop = getComputedStyle(sheet).top;

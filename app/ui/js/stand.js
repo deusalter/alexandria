@@ -19,7 +19,7 @@ import { onWhileThere } from './bus.js';
 import { h, picture } from './dom.js';
 import { scale, textZoom } from './scale.js';
 import { runs } from './script.js';
-import { layGrid, linesOf, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt, verticalWalker } from './shelf-plan.js';
+import { layGrid, linesOf, longest, plan, restOnRows, safeTitleWords, seenAt, spineTitle, standAgain, standAt, verticalWalker } from './shelf-plan.js';
 
 const pen = document.createElement('canvas').getContext('2d');
 const units = () => scale * textZoom();
@@ -109,6 +109,55 @@ export function boundCover(w, b, u = 1, { onerror, spine } = {}) {
     h('i', { class: 'st-bound-spine', 'aria-hidden': 'true' }),
     h('div', { class: 'st-bound-board' }, img),
     h('i', { class: 'st-bound-pages', 'aria-hidden': 'true' }));
+}
+
+/** Measures where a standing spine's lettering reaches (in px from the top of the book) so themes
+    with bands, rules, or stitches draw ONLY in the free vertical space below it, or draw none when
+    no room is free. */
+export function spineFreeBand(book, b, { u = 1, measure } = {}, { padY = 0, bottomReserve = 10 * u, gap = 10 * u } = {}) {
+  const spine = book.querySelector('.st-spine');
+  const span = spine?.querySelector(':scope > span');
+  const text = span?.textContent?.trim() || '';
+  if (!spine || !span || !text || !b.h) {
+    return { textTop: 0, textBot: b.h || 0, freeTop: b.h || 0, freeBot: b.h || 0, freeH: 0, bands: () => [] };
+  }
+  const px = parseFloat(spine.style.fontSize) || b.px || 14 * u;
+  const insetTop = b.label ? b.h * .205 : Math.max(11 * u, b.h * .046);
+  const insetBot = b.label ? b.h * .275 : Math.max(11 * u, b.h * .046);
+  const avail = Math.max(12, b.h - insetTop - insetBot);
+  let reach = 0;
+  const explicitH = parseFloat(span.style.height);
+  if (explicitH > 0) {
+    reach = explicitH;
+  } else if (spine.style.whiteSpace === 'nowrap' || b.lines === 1) {
+    const raw = measure ? measure(text, px) : text.length * px * .56;
+    reach = Math.min(avail, raw * 1.09 + 4 + 2 * padY);
+  } else {
+    const words = text.split(/\s+/).filter(Boolean);
+    const space = measure ? measure(' ', px) : px * .26;
+    let cur = 0, maxLine = 0;
+    for (const wd of words) {
+      const w = measure ? measure(wd, px) : wd.length * px * .56;
+      if (w > avail) { maxLine = avail; cur = 0; continue; }
+      if (cur && cur + space + w > avail * .95) { maxLine = Math.max(maxLine, cur); cur = w; }
+      else cur = cur ? cur + space + w : w;
+    }
+    maxLine = Math.max(maxLine, cur);
+    reach = Math.min(avail, maxLine * 1.14 + 6 + 2 * padY);
+  }
+  const textTop = b.label ? insetTop + Math.max(0, (avail - reach) / 2) : insetTop;
+  const textBot = Math.min(b.h - insetBot, textTop + reach);
+  const freeTop = textBot + gap;
+  const freeBot = b.h - bottomReserve;
+  const freeH = Math.max(0, freeBot - freeTop);
+  const bands = (maxCount = 3, minStep = 16 * u) => {
+    if (freeH < minStep) return [];
+    const count = Math.min(maxCount, Math.max(1, Math.floor(freeH / minStep)));
+    if (count === 1) return [Math.round((freeTop + freeBot) / 2)];
+    const step = freeH / (count + 1);
+    return Array.from({ length: count }, (_, i) => Math.round(freeTop + step * (i + 1)));
+  };
+  return { textTop, textBot, freeTop, freeBot, freeH, bands };
 }
 
 /** Sizes for a title in a cell this many units wide: near one another, so that a page of them is even. */
@@ -202,10 +251,12 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
         it.classList.add('st-has-pic');
         it.append(boundCover(w, b, cu, { onerror: () => { w.coverLost = true; paintCover(); } }));
       } else {
-        const room = Math.max(40, b.w - 32 * cu), high = Math.max(48, b.h - 74 * cu), px = fitTitle(titleOf(w), room, high, cu, onCover);
+        const room = Math.max(36, W - 26 * u), high = Math.max(44, H - 54 * u);
+        const px = fitTitle(titleOf(w), room, high, u, onCover, [20, 18, 16, 14, 12.5, 11, 10, 9]);
         const rawAuthor = !w.id.startsWith('ms-') && w.author && !/^unknown$/i.test(String(w.author).trim()) ? w.author : '';
+        const shownTitle = safeTitleWords(onBoard(titleOf(w), room, high, u, px, onCover), room, px, onCover);
         it.append(h('span', { class: 'st-title', ...runs(titleOf(w), w.lang), style: { fontSize: px + 'px' } },
-          onBoard(titleOf(w), room, high, cu, px, onCover).replace(/-/g, '\u2011')));
+          shownTitle.replace(/-/g, '\u2011')));
         if (rawAuthor) it.append(h('span', { class: 'st-author', ...runs(rawAuthor, w.lang) }, rawAuthor));
       }
       dress(it, w, b, look);
@@ -234,7 +285,11 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     return;
   }
   el.classList.add('stand', 'even'); el.classList.toggle('cells', !!inside);
-  const stage = h('div', { class: 'st-stage' }); if (bend) el.append(h('i', { class: 'st-frame', 'aria-hidden': 'true' })); el.append(stage);
+  const stage = h('div', { class: 'st-stage' });
+  const pinName = h('span', { class: 'shelf-pin-name' });
+  const pin = h('div', { class: 'shelf-pin', 'aria-hidden': 'true', hidden: true }, pinName);
+  if (bend) el.append(h('i', { class: 'st-frame', 'aria-hidden': 'true' }));
+  el.append(pin, stage);
   const onSpine = ruler(spine, el), onCover = ruler(cover || spine, el), inSmall = ruler({ font: '400 ' + getComputedStyle(document.documentElement).getPropertyValue('--f-label').trim() }, el);
   const name = h('span', { class: 'st-group', 'aria-hidden': 'true', style: { visibility: 'hidden', top: '0' } });
   let groupFont = '';
@@ -280,11 +335,56 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   let now = { ...ctx }, p = null, look = null, size = '', lastU = 0, rows = [], rowByEl = new WeakMap(), rowByBook = new Map(), watch = null, shown = new Map(); // id → { el, w, b, key }
   const walk = verticalWalker(() => p);
   const night = () => document.documentElement.dataset.light === 'night';
-  const roomNow = () => (now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight });
+  const roomNow = () => {
+    const base = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight };
+    if (now.flapLock?.width > 0 && now.flapLock.height > 0) {
+      return { row: now.flapLock.rowHeight || base.row, case: now.flapLock.height };
+    }
+    return base;
+  };
   const width = () => { const css = getComputedStyle(el); return el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight); };
+  const lockedWidth = () => {
+    const w = width();
+    return now.flapLock?.width > w + 1 ? now.flapLock.width : w;
+  };
   let stood = 0; // where you left it. In a larger window the browser pulls it up before it is laid out again
-  el.addEventListener('scroll', () => { if (sizeNow() === size) stood = el.scrollTop; }, { passive: true });
-  const sizeNow = () => [width(), roomNow().row, roomNow().case, units(), night()].join();
+  const syncPin = () => {
+    if (!p || p.mode !== 'case' || !p.scrolls || !now.groups || now.groups.length < 2 || !p.rows.length) {
+      pin.hidden = true;
+      return;
+    }
+    const over = p.over || 0;
+    const topIdx = Math.max(0, Math.min(p.rows.length - 1, Math.floor((el.scrollTop - over + p.rowH * 0.15) / p.rowH)));
+    const r = p.rows[topIdx];
+    if (!r?.group) { pin.hidden = true; return; }
+    const gRow = r.groupRow ?? topIdx;
+    const headOutY = p.nameY != null
+      ? over + gRow * p.rowH + Math.min(p.growth || 24, 24 * look.u)
+      : over + gRow * p.rowH + (p.rowH - p.base) + 14 * look.u;
+    if (el.scrollTop < headOutY) { pin.hidden = true; return; }
+    if (pinName.textContent !== r.group) {
+      const rr = runs(r.group);
+      if (rr.lang) pinName.lang = rr.lang; else pinName.removeAttribute('lang');
+      if (rr.dir) pinName.dir = rr.dir; else pinName.removeAttribute('dir');
+      pinName.textContent = r.group;
+    }
+    const pinTop = (bend ? look.sag : 0) + 4 * look.u;
+    pinName.style.top = pinTop + 'px';
+    let cap = '';
+    if (p.nameY != null) {
+      const nextHead = r.names.find(n => n.x > 4);
+      if (nextHead) {
+        const pinY = el.scrollTop + pinTop;
+        const headTop = over + topIdx * p.rowH + p.nameY + (nextHead.y || 0);
+        const headBot = over + topIdx * p.rowH + (p.growth || 24 * look.u);
+        if (pinY < headBot && pinY + 26 * look.u > headTop) cap = Math.max(72, nextHead.x - 14 * look.u) + 'px';
+      }
+    }
+    pinName.style.maxWidth = cap;
+    pin.hidden = false;
+  };
+  el.addEventListener('scroll', () => { if (sizeNow() === size) stood = el.scrollTop; syncPin(); }, { passive: true });
+  const sizeNow = () => [lockedWidth(), width(), roomNow().row, roomNow().case, units(), night()].join();
 
   // On a bent shelf x is measured along the arc.
   const bent = x => { const W = look.width, r = bend * W, a = (x - W / 2) / r; return { x: W / 2 + r * Math.sin(a), y: r * (1 - Math.cos(a)), deg: a * 180 / Math.PI }; };
@@ -302,7 +402,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   };
 
   function layout() {
-    const u = units(), W = width(), room = roomNow(), sag = bend ? bend * W * (1 - Math.cos(.5 / bend)) : 0;
+    const u = units(), visW = width(), W = lockedWidth(), room = roomNow(), sag = bend ? bend * W * (1 - Math.cos(.5 / bend)) : 0;
     lastU = u;
     const books = now.all.map(w => {
       let leastVal = inside || hasPicture(w) ? 0 : -1;
@@ -317,7 +417,8 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
         },
       };
     });
-    const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, room: now.roomOrder, journal: !!now.bind, preview: now.preview, chosen: now.selected, still: now.still, air, apart, measure: onSpine, nameWide, partsOf, preferRow: now.flapLock?.mode === 'row', preferCols: now.flapLock?.cols || 0, preferRowH: now.flapLock?.rowH || 0, preferCellW: now.flapLock?.cellW || 0, preferCellH: now.flapLock?.cellH || 0 });
+    const widthLocked = Boolean(now.flapLock?.width > 0);
+    const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, room: now.roomOrder, journal: !!now.bind, preview: now.preview, chosen: now.selected, still: now.still, air, apart, measure: onSpine, nameWide, partsOf, preferRow: now.flapLock?.mode === 'row', preferCols: widthLocked ? 0 : (now.flapLock?.cols || 0), preferRowH: widthLocked ? 0 : (now.flapLock?.rowH || 0), preferCellW: widthLocked ? 0 : (now.flapLock?.cellW || 0), preferCellH: widthLocked ? 0 : (now.flapLock?.cellH || 0) });
     const paired = inside && now.preview && W >= 880 * u && room.row >= 350 * u;
     let across = paired ? W * .49 : W; p = at(across);
     if (paired && p.scrolls) { across = W; p = at(W); }
@@ -327,7 +428,10 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     look = { u, night: night(), small: p.mode === 'case', paired: p.paired, width: across, measure: onSpine, sag, bent };
     if (ready && books.length) ready(p, look, now.all);
     el.classList.toggle('lib-paired', !!p.paired);
-    size = sizeNow(); el.dataset.mode = p.mode; el.dataset.scrolls = !!p.scrolls; el.style.setProperty('--floor', p.base + 'px'); for (const k of ['--pane', '--pane-framed']) el.style.removeProperty(k); if (bend && p.scrolls) pane();
+    const panning = W > visW + 1 && Math.max(p.width, ...(p.rows || []).map(r => r.end || 0)) > visW + 1;
+    el.dataset.pan = String(panning);
+    stage.style.width = panning ? Math.ceil(Math.max(p.width, ...(p.rows || []).map(r => r.end || 0))) + 'px' : '';
+    size = sizeNow(); el.dataset.mode = p.mode; el.dataset.scrolls = !!p.scrolls; el.style.setProperty('--floor', p.base + 'px'); for (const k of ['--pane', '--pane-framed']) el.style.removeProperty(k); if (bend && p.scrolls && !panning) pane();
   }
   let workList = null, workById = new Map();
   const workOf = id => {
@@ -351,7 +455,11 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
       const room = b.w - 52 * u, high = b.h - 110 * u, px = fitTitle(titleOf(w), room, high, u, onCover);
       it.append(h('span', { class: 'st-title', ...runs(titleOf(w), w.lang), style: { fontSize: px + 'px' } }, onBoard(titleOf(w), room, high, u, px, onCover).replace(/-/g, '\u2011')), h('span', { class: 'st-author', ...runs(w.author || '', w.lang) }, w.author || ''));
     }
-    else it.append(h('span', { class: 'st-spine', style: { fontSize: b.px + 'px', whiteSpace: b.lines === 1 ? 'nowrap' : '' } }, h('span', {}, spineTitle(titleOf(w)))));
+    else {
+      const avail = b.label ? b.h * .44 : b.h - Math.max(26 * u, b.h * .092);
+      const text = safeTitleWords(spineTitle(titleOf(w)), avail, b.px, onSpine);
+      it.append(h('span', { class: 'st-spine', style: { fontSize: b.px + 'px', whiteSpace: b.lines === 1 ? 'nowrap' : '' } }, h('span', {}, text)));
+    }
     dress(it, w, b, look);
     if (!inside) now.bind?.(it, w, b);
     return it;
@@ -395,10 +503,11 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
       return row;
     });
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map(r => r.el), h('div', { style: { height: look.sag + 'px' } }));
-    let top = standAgain(p, was, s);
+    const sameGrid = was && p.rows.length === was.rows.length && Math.abs(p.rowH - was.rowH) < 1 && p.rows[0]?.books?.length === was.rows[0]?.books?.length;
+    let top = sameGrid ? s : standAgain(p, was, s);
     if (p.scrolls && typeof now.restoreScrollTop === 'number') {
       top = now.restoreScrollTop;
-    } else if (p.scrolls && typeof now.anchorY === 'number') {
+    } else if (p.scrolls && !sameGrid && typeof now.anchorY === 'number') {
       const anchorId = now.selected || now.cursor;
       const r = rowByBook.get(anchorId);
       if (r) {
@@ -423,6 +532,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     el.scrollTop = top; holdStill();
     watch = new IntersectionObserver(seen => { let some = false; for (const s of seen) { const r = rowByEl.get(s.target); if (s.isIntersecting && r && !r.done) { fill(r); some = true; } } if (some) mark(); }, { root: el, rootMargin: '240px 0px' });
     rows.forEach(r => watch.observe(r.el)); fillNear(top, viewH);
+    syncPin();
     return top;
   }
   const fillNear = (from = el.scrollTop, H = el.clientHeight) => {
@@ -433,7 +543,39 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     mark();
   };
   const holdStill = restOnRows(el, () => p);
+  function panToBook(id, smooth = false) {
+    if (!p || !id) return;
+    if (el.dataset.pan !== 'true' || el.scrollWidth <= el.clientWidth + 1) {
+      if (el.scrollLeft) el.scrollLeft = 0;
+      return;
+    }
+    let b = null;
+    for (const r of p.rows || []) {
+      b = r.books.find(x => x.id === id);
+      if (b) break;
+    }
+    if (!b) return;
+    const padL = parseFloat(getComputedStyle(el).paddingLeft) || 0;
+    const bLeft = padL + b.x;
+    const bRight = bLeft + b.w;
+    const sL = el.scrollLeft;
+    const cW = el.clientWidth;
+    const maxL = Math.max(0, el.scrollWidth - cW);
+    const gap = Math.min(20 * look.u, cW * 0.08);
+    if (bLeft >= sL + 2 && bRight <= sL + cW - 2) return;
+    let target = sL;
+    if (bRight > sL + cW - 2) {
+      target = Math.min(maxL, Math.ceil(bRight + gap - cW));
+      if (b.w + 8 <= cW && bLeft < target + 4) target = Math.max(0, Math.floor(bLeft - 4));
+    } else if (bLeft < sL + 2) {
+      target = Math.max(0, Math.floor(bLeft - gap));
+    }
+    if (Math.abs(target - sL) <= 1) return;
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollTo({ left: target, behavior: smooth && !calm ? 'smooth' : 'auto' });
+  }
   function bringIn(id, smooth, first) { // a long way is a jump: nobody can read what flies past
+    panToBook(id, smooth);
     if (!p.scrolls) return;
     const r = rowByBook.get(id); if (!r) return;
     const s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches, to = standAt(p, r.i, s, first);
@@ -446,7 +588,8 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     const was = p, mode = p && p.mode, s = resized ? stood : el.scrollTop, bring = was ? !resized || seenAt(was, focusId, s) : focusId !== now.unseen;
     layout();
     if (p.mode === 'case') stood = drawCase(was, s, bring);
-    else { if (watch) { watch.disconnect(); watch = null; rows = []; rowByEl = new WeakMap(); rowByBook = new Map(); } if (mode === 'case' || first) { stage.replaceChildren(); shown.clear(); } drawRow(); stood = el.scrollTop; }
+    else { if (watch) { watch.disconnect(); watch = null; rows = []; rowByEl = new WeakMap(); rowByBook = new Map(); } if (mode === 'case' || first) { stage.replaceChildren(); shown.clear(); } drawRow(); stood = el.scrollTop; pin.hidden = true; }
+    panToBook(focusId, false);
     const strip = p.roomy ? 'row' : p.mode; if (strip !== el._strip && now.onMode) now.onMode(el._strip = strip);
   }
   // A cover whose file has gone: the book is drawn again without one.
@@ -459,7 +602,11 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     const focusId = c.selected || c.cursor;
     walk.sync(focusId);
     if (!p) return;
-    if (p.mode === 'case' && same && !c.alone && sizeNow() === size) { const r = rowByBook.get(focusId); if (r && !r.done) fill(r); /* the chosen book is there at once, to be said */ mark(); bringIn(focusId, true, c.first); } else draw(); // alone: the book beside its details, which change
+    if (same && !c.alone && sizeNow() === size) {
+      if (p.mode === 'case') { const r = rowByBook.get(focusId); if (r && !r.done) fill(r); }
+      mark();
+      bringIn(focusId, true, c.first);
+    } else draw(); // alone: the book beside its details, which change
   };
   let dead = false, measure = null, wait = 0, frame = 0, railAt = -Infinity, offRail = null;
   el._leave = () => {
@@ -478,7 +625,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   el._rows = () => (p && p.mode === 'case' ? { p, rowH: p.rowH, over: p.over || 0 } : null);
 
   const faces = [spine, cover || spine].map(f => f.font.replace(/^(.*?)(")/, '$117px $2')); faces.push('17px ' + getComputedStyle(el).getPropertyValue('--f-label')); // the letters or years beside it are set in that
-  el.append(name); { const css = getComputedStyle(name); groupFont = `${document.documentElement.dataset.theme || ''}|${css.fontStyle}|${css.fontSize}|${css.fontFamily}`; faces.push(css.fontStyle + ' 17px ' + css.fontFamily); } name.remove();
+  el.append(name); { const css = getComputedStyle(name); groupFont = `${document.documentElement.dataset.theme || ''}|${css.fontStyle}|${css.fontSize}|${css.fontFamily}`; pinName.style.fontFamily = css.fontFamily; pinName.style.fontStyle = css.fontStyle; faces.push(css.fontStyle + ' 17px ' + css.fontFamily); } name.remove();
   const missing = faces.filter(f => !loadedFonts.has(f));
   const readyFonts = missing.length && document.fonts
     ? Promise.all(missing.map(f => document.fonts.load(f))).then(() => { for (const f of missing) loadedFonts.add(f); }).catch(() => {})

@@ -415,12 +415,18 @@ try {
     must(at1920a && at1920a.full && at1920a.short && at1920a.text === at1920a.full, `expected full way-back at 1920: ${JSON.stringify(at1920a)}`);
 
     await page.setViewportSize({ width: 900, height: 800 });
-    await page.waitForTimeout(200);
+    await page.waitForFunction(() => {
+      const wb = document.querySelector('.read-foot .way-back');
+      return wb && wb.dataset.short && wb.textContent.trim() === wb.dataset.short;
+    }, null, { timeout: 5000 }).catch(() => {});
     const at900 = await readWb();
     must(at900 && at900.text === at900.short, `expected shortened way-back at 900: ${JSON.stringify(at900)}`);
 
     await page.setViewportSize({ width: 1920, height: 800 });
-    await page.waitForTimeout(200);
+    await page.waitForFunction(() => {
+      const wb = document.querySelector('.read-foot .way-back');
+      return wb && wb.dataset.full && wb.textContent.trim() === wb.dataset.full;
+    }, null, { timeout: 5000 }).catch(() => {});
     const at1920b = await readWb();
     must(at1920b && at1920b.text === at1920b.full, `way-back stayed shortened after widening back to 1920: ${JSON.stringify(at1920b)}`);
 

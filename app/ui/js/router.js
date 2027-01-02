@@ -4,7 +4,8 @@ import { chapterNameAt, displayHeadingTitle, estimatePageAt, headingAt, headingW
    An address is #place/what?at=where. Every move is a real browser history entry carrying its number
    ({ ax: n }), so the app's Back is the browser's Back. */
 import { dec, enc } from './address.js';
-import { A, canOpen, chapterOf, date, defaultChapter, defaultText, firstChapterOf, isChapter, known, openChapter } from './archive.js';
+import { A, canOpen, chapterOf, date, defaultChapter, defaultText, isChapter, known, openChapter } from './archive.js';
+import { stoppedChapterOf } from '../studio/basics.js';
 import { emit, on } from './bus.js';
 import { pageRoots } from './dom.js';
 import { captureHeld, inSight } from './in-sight.js';
@@ -266,7 +267,7 @@ export function historyList(dir = 'back', limit = 10) {
   return out;
 }
 
-function arrive(restore = null, dir = null) {
+function arrive(restore = null, dir = null, { reloaded = false } = {}) {
   const r = parse(location.hash);
   if (state.route && state.route.hash === r.hash && restore == null) return;
   guardAutoScroll(260);
@@ -278,6 +279,7 @@ function arrive(restore = null, dir = null) {
   armPickedTimer();
   r.state = trail.entries[trail.at].state || null;
   r.restored = restore != null; // you were here before, and are put back where you were
+  r.reloaded = Boolean(reloaded);
   r.dir = dir;
   if (state.route && state.route.surface !== r.surface) state.prevRoute = state.route;
   state.route = r;
@@ -809,7 +811,8 @@ export function startRouter({ fresh = false, first = null } = {}) {
     addEventListener('wheel', onSwipeGuardWheel, { capture: true, passive: true });
     on('here', (e) => { if (e?.type === 'wheel') lastSwipeGuardAt = performance.now(); });
   }
-  arrive();
+  const navType = typeof performance !== 'undefined' ? performance.getEntriesByType?.('navigation')?.[0]?.type : '';
+  arrive(null, null, { reloaded: matchedIdx >= 0 || navType === 'reload' });
   // A reload ends a temporary reading. Its underlying page is already here.
   if (st?.besideNote) history.back();
 }
@@ -855,21 +858,9 @@ export const chapterCount = w => {
   if (hds.length) return hds.filter(h => !h.opening).length || hds.length;
   return w.chapterCount || (w.anchorTexts || []).length;
 };
-/** The chapter of a manuscript you wrote in last, or its first chapter. */
+/** The chapter of a manuscript where you stopped (shared with Studio dashboard, bar, and Continue). */
 export function lastChapterOf(w) {
-  if (!w) return null;
-  const chapters = w.chapters || [];
-  if (!chapters.length) return null;
-  const saved = store.get('place.' + w.id, null);
-  const placeN = saved && (!saved.kind || saved.kind === 'chapter') ? Number(saved.n) : 0;
-  const placeCh = Number.isInteger(placeN) && placeN > 0 ? chapters.find(c => Number(c.n) === placeN) : null;
-  const lastStudio = String(store.get('last.studio', '') || '');
-  const lastN = lastStudio.startsWith(w.id + '/') ? Number(lastStudio.slice(w.id.length + 1)) : 0;
-  const lastCh = Number.isInteger(lastN) && lastN > 0 ? chapters.find(c => Number(c.n) === lastN) : null;
-  if (placeCh && lastCh && placeCh !== lastCh && store.when('last.studio') > store.when('place.' + w.id)) return lastCh;
-  if (placeCh) return placeCh;
-  if (lastCh) return lastCh;
-  return firstChapterOf(w) || chapters[0] || null;
+  return stoppedChapterOf(w, store);
 }
 /** Whether a book or chapter id can currently be opened in the Reader. */
 export function readableId(id) {

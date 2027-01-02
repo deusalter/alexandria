@@ -152,7 +152,7 @@ export function mount(host, route, ctx) {
   function roomy() {
     fitLow(); if (!geo) return; const small = geo.W < 860 * geo.scale; if (foot.classList.contains('saying')) return void root.classList.toggle('tight', small || Boolean(beside?.open));
     root.classList.remove('closer', 'cramped'); for (const b of spare) b.classList.remove('aside'); root.classList.toggle('tight', small);
-    const wb = place.querySelector('.way-back'), wbRoom = wb ? (wb.scrollWidth || wb.offsetWidth) / geo.scale + 16 : 0;
+    const wb = place.querySelector('.way-back'), wbRoom = wb ? (wb.scrollWidth || wb.offsetWidth) / geo.scale + 16 + Math.min(place.querySelector('.read-name')?.scrollWidth || 0, nameLeast()) / geo.scale + 12 : 0;
     const wordsRoom = Math.max(24 + least() / geo.scale, wbRoom), middle = Math.max(120, wordsRoom), [near, , far] = foot.children, wide = (el) => { const l = [...el.children].filter((b) => b.offsetWidth); return l.length ? l.at(-1).offsetLeft + l.at(-1).offsetWidth - l[0].offsetLeft : 0; };
     const steps = wb ? ['tight', ...spare, 'closer', 'cramped'] : ['tight', 'closer', ...spare, 'cramped'];
     for (const more of steps) { const css = getComputedStyle(foot), out = parseFloat(getComputedStyle(near).marginInlineStart) + parseFloat(getComputedStyle(far).marginInlineEnd); if (wide(near) + wide(far) + (root.classList.contains('closer') ? 6 : root.classList.contains('tight') ? wordsRoom : middle) * geo.scale <= foot.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - out) return; if (more.classList) more.classList.add('aside'); else root.classList.add(more); }   // out: the words begin at the edge, so the room around the first and the last stands outside it
@@ -436,7 +436,8 @@ export function mount(host, route, ctx) {
   };
   function told(name, all, first) {
     numbers = all ? all.split(AND) : []; yields = first || numbers.slice(1).reverse();
-    const to = !days?.open && gone(), lead = to ? wayBack(to) : h('bdi', { class: 'read-name' }, name);
+    const to = !days?.open && gone(), back = to ? wayBack(to) : null, named = place.querySelector('.read-name') || h('bdi', { class: 'read-name' });   // the name stays; the way back stands beside it
+    if (named.textContent !== name) named.textContent = name;
     const wasWb = !!place.querySelector('.way-back');
     const { prev, next, count } = !days?.open ? adjacentChapters() : { prev: null, next: null, count: 0 };
     const showSteps = count > 1;
@@ -446,22 +447,24 @@ export function mount(host, route, ctx) {
     }
     const existingNum = place.querySelector('.read-n');
     const numEl = existingNum || h('span', { class: 'read-n' });
-    const want = showSteps ? [prevChapterBtn, lead, nextChapterBtn, numEl] : [lead, numEl];
+    const want = [...(showSteps ? [prevChapterBtn, named, nextChapterBtn] : [named]), ...(back ? [back] : []), numEl];
     const same = place.children.length === want.length && want.every((el, i) => place.children[i] === el);
     if (same) numEl.textContent = '';
     else place.replaceChildren(...want);
     if (wasWb !== !!to) roomy();
     brief();
   }
+  const nameLeast = () => 110 * geo.scale;
   function brief() {
     const n = place.querySelector('.read-n'); if (!n) return;
     let left = numbers; n.textContent = left.join(AND);
-    const wb = place.querySelector('.way-back');
+    const wb = place.querySelector('.way-back'), named = wb && place.querySelector('.read-name');
+    const over = () => place.scrollWidth > place.clientWidth || (named && named.clientWidth < Math.min(named.scrollWidth, nameLeast()));   // beside the way back, numbers give way before the name is cut to nothing
     for (const x of yields) {
-      if ((!wb && left.length < 2) || place.scrollWidth <= place.clientWidth) return;
+      if ((!wb && left.length < 2) || !over()) return;
       left = left.filter((y) => y !== x); n.textContent = left.join(AND);
     }
-    if (wb && place.scrollWidth > place.clientWidth && left.length) n.textContent = '';
+    if (wb && over() && left.length) n.textContent = '';
   }
   /** Your place, for the next time and for the morning page. */
   // ---- the way back ----

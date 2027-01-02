@@ -5,6 +5,7 @@ import { safeResolve, readJsonIfExists } from '../fs-atomic.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
 import { importBuffer, importFile, formatImportError } from '../import/index.mjs';
+import { importMarkdownBook } from '../import/markdown.mjs';
 import { getImportQueue, placesOf } from '../import/queue.mjs';
 import { setWorkCover, deleteWorkCover } from '../import/works.mjs';
 import {
@@ -370,6 +371,29 @@ export const routes = [
         skipAlreadyHere: body.skipAlreadyHere !== false,
       });
       sendJson(res, 202, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/import/markdown-book',
+    async handler(req, res, { archiveDir, httpError, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req, MAX_UPLOAD_BYTES);
+      if (!body || !Array.isArray(body.files) || !body.files.length) {
+        throw httpError(400, 'Provide Markdown files to bring in as a book.');
+      }
+      try {
+        const result = await importMarkdownBook(archiveDir, {
+          title: typeof body.title === 'string' ? body.title : '',
+          files: body.files,
+          assets: Array.isArray(body.assets) ? body.assets : [],
+          collections: Array.isArray(body.collections) ? body.collections : [],
+        });
+        await notifyArchiveChanged(archiveDir, changedBy(result)).catch(() => {});
+        sendJson(res, 200, result.work ? { ...result, work: displayBook(result.work) } : result);
+      } catch (err) {
+        const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400;
+        throw httpError(status, formatImportError(err, body.title || 'book.md'));
+      }
     },
   },
   {

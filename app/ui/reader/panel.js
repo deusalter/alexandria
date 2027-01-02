@@ -31,7 +31,7 @@ const isPartChapter = (c) => Boolean(c.partHeading || /^part\s/i.test(c.label ||
 export function makePanel(o) {
   const lastTab = 'reader.tab.' + o.book.work.id;
   let tab = o.store.get(lastTab, 'contents'), rows = [], on = -1, open = false, moved = false, wait = 0, drawn = null, coming = '', cachedChapters = null, openedAs = 'contents';   // drawn: the words the list was made for; coming: what still waits for the book's, 'words' or a 'place'
-  let lastSearch = { query: '', scrollTop: 0, on: -1 }, restoringSearch = false;
+  let lastSearch = { query: '', scrollTop: 0, on: -1 }, restoringSearch = false, redrawing = false;
   const field = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Find in this book', placeholder: 'Find', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'pp-list' });
   const tabs = h('div', { class: 'pp-tabs', role: 'tablist' }), pageLink = o.page ? h('a', { href: o.page }, 'As a page') : null, foot = o.earlier ? h('div', { class: 'pp-foot', hidden: true }, pageLink, h('a', { href: o.earlier }, 'Earlier days')) : null, list = h('div', { class: 'pp-list', id: 'pp-list', role: 'listbox', tabindex: '-1' }), count = h('span', { class: 'pp-count', role: 'status' });
   let earlierKnown = null, earlierGen = 0;
@@ -128,9 +128,13 @@ export function makePanel(o) {
     const q = field.value.trim();
     if (q) lastSearch = { query: field.value, scrollTop: list.scrollTop, on };
   };
-  list.addEventListener('scroll', () => { if (open && field.value.trim()) lastSearch.scrollTop = list.scrollTop; }, { passive: true });
+  list.addEventListener('scroll', () => { if (open && !redrawing && field.value.trim()) lastSearch.scrollTop = list.scrollTop; }, { passive: true });
   function draw(reopening = false) {
-    rows = []; on = -1; coming = ''; const q = drawn = field.value.trim(), here = o.here(); count.textContent = '';
+    const q = field.value.trim();
+    const keepingSearch = !reopening && !restoringSearch && Boolean(q) && drawn === q && (on >= 0 || list.scrollTop > 0);
+    const keptOn = keepingSearch ? on : -1;
+    const keptTop = keepingSearch ? list.scrollTop : 0;
+    rows = []; on = -1; coming = ''; drawn = q; const here = o.here(); count.textContent = '';
     el.classList.toggle('pp-searching', openedAs === 'search' || !!q);
     const all = o.notes(), groups = { marks: all.filter(x => !x.note?.trim() && x.quote?.trim()), notes: all.filter(x => x.note?.trim()), questions: o.questions?.() || [], bookmarks: o.bookmarks() };
     const kinds = ['contents', ...Object.keys(groups).filter(k => groups[k].length)]; if (!kinds.includes(tab)) tab = 'contents';
@@ -155,15 +159,24 @@ export function makePanel(o) {
         }
       } else foot.hidden = true;
     }
-    tabs.replaceChildren(...kinds.map((k) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), tabindex: k === tab ? '0' : '-1', onclick: () => { tab = k; o.store.set(lastTab, k); draw(); field.focus(); } }, NAMES[k])));
+    tabs.replaceChildren(...kinds.map((k) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), tabindex: k === tab ? '0' : '-1', onclick: () => { tab = k; o.store.set(lastTab, k); draw(); field.focus({ preventScroll: true }); } }, NAMES[k])));
     if (q) {
-      list.replaceChildren(); find(q);
-      if (restoringSearch && !coming && lastSearch.query.trim() === q) {
-        const savedTop = lastSearch.scrollTop, savedOn = lastSearch.on;
-        restoringSearch = false;
-        if (savedOn >= 0 && savedOn < rows.length) select(savedOn, false);
-        list.scrollTop = savedTop;
-        lastSearch.scrollTop = list.scrollTop;
+      redrawing = true;
+      try {
+        list.replaceChildren(); find(q);
+        if (restoringSearch && !coming && lastSearch.query.trim() === q) {
+          const savedTop = lastSearch.scrollTop, savedOn = lastSearch.on;
+          restoringSearch = false;
+          if (savedOn >= 0 && savedOn < rows.length) select(savedOn, false);
+          list.scrollTop = savedTop;
+          lastSearch.scrollTop = list.scrollTop;
+        } else if (keepingSearch && !coming) {
+          if (keptOn >= 0 && keptOn < rows.length) select(keptOn, false);
+          list.scrollTop = keptTop;
+          lastSearch = { query: field.value, scrollTop: list.scrollTop, on };
+        }
+      } finally {
+        redrawing = false;
       }
     }
     else if (tab === 'contents') {
@@ -332,7 +345,7 @@ export function makePanel(o) {
     if (step) { e.preventDefault(); later(on + step); }
     else if (e.key === 'Enter' && !e.target.closest('button, a')) { e.preventDefault(); enter(); }
     else if (e.key === 'Escape') { e.preventDefault(); reg.close({ reason: 'escape', restoreFocus: true }); }
-    else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target.closest('.pp-tabs')) { const b = [...tabs.children], i = b.indexOf(e.target) + (e.key === 'ArrowRight' ? 1 : -1); if (b[i]) { b[i].click(); tabs.querySelector('[aria-selected=true]')?.focus(); } }
+    else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target.closest('.pp-tabs')) { const b = [...tabs.children], i = b.indexOf(e.target) + (e.key === 'ArrowRight' ? 1 : -1); if (b[i]) { b[i].click(); tabs.querySelector('[aria-selected=true]')?.focus({ preventScroll: true }); } }
     else return;
     e.stopPropagation();
   });

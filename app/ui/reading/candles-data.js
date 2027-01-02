@@ -110,12 +110,15 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
   const years = [...new Set([...dates.map(d => d.slice(0, 4)), today.slice(0, 4)])].sort();
 
   // Adaptive framing:
-  // - 1 evening: intimate close-up on that single candle (never a barren 31-day grid)
-  // - First week (<= 7 reading days spanning <= 10 calendar days, same or adjacent month): intimate week table
+  // - 1 reading evening: intimate close-up on that single candle (never a barren 31-day grid)
+  // - First 2–21 days spanning <= 20 calendar days: smooth gathered table that gradually steps back
   // - Otherwise: full calendar month on the table, with quiet month ribbon across the year
   let mode = 'month';
-  if (dates.length === 1 && totalSpan <= 1) mode = 'single';
-  else if (dates.length <= 7 && totalSpan <= 9) mode = 'week';
+  const explicitOtherMonth = Boolean(month && /^\d{4}-\d{2}$/.test(month) && month !== lastDate.slice(0, 7));
+  if (!explicitOtherMonth) {
+    if (dates.length === 1) mode = 'single';
+    else if (dates.length <= 21 && totalSpan <= 20) mode = 'week';
+  }
 
   const activeMonth = month && /^\d{4}-\d{2}$/.test(month) ? month : lastDate.slice(0, 7);
   const activeYear = activeMonth.slice(0, 4);
@@ -130,9 +133,9 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
     slotDates = [firstDate];
     heading = new Date(firstDate + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
   } else if (mode === 'week') {
-    const spanEnd = lastDate > today ? lastDate : today;
+    const spanEnd = lastDate > today ? lastDate : (daysBetween(lastDate, today) <= 3 ? today : lastDate);
     // Never pad backwards with empty days before the reader began: frame from firstDate to spanEnd.
-    const count = Math.max(2, Math.min(10, daysBetween(firstDate, spanEnd) + 1));
+    const count = Math.max(2, Math.min(22, daysBetween(firstDate, spanEnd) + 1));
     for (let i = 0; i < count; i++) slotDates.push(shift(firstDate, i));
     const a = new Date(slotDates[0] + 'T12:00:00'), b = new Date(slotDates.at(-1) + 'T12:00:00');
     heading = a.getMonth() === b.getMonth()
@@ -147,10 +150,11 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
 
   const litOnTable = slotDates.map(d => allDays.get(d)).filter(Boolean);
   const peakSeconds = Math.max(0, ...litOnTable.map(d => d.seconds));
-  // For a fresh beginning with short 6-9 min sittings, calibrate cleanly so tapers look like a genuine beginning, not stunted dots.
-  const maxSeconds = mode === 'month'
-    ? Math.max(3600, peakSeconds)
-    : Math.max(peakSeconds, Math.min(2400, Math.max(900, peakSeconds * 1.45)));
+  // Smooth continuous intimacy from 1 day (1.0) through 3 (~0.68), 7 (~0.43), 8 (~0.39), 10 (~0.32), 14 (~0.22) down to 30 days (0.0).
+  const nearness = Math.max(0, Math.min(1, 1 - Math.log(Math.max(1, slotDates.length)) / Math.log(30)));
+  // Honest, continuous candle scale: no height jump when moving from a few days to the full month.
+  const nearFloor = 1800 + 1800 * (1 - nearness);
+  const maxSeconds = Math.max(peakSeconds, nearFloor, peakSeconds * (1 + 0.35 * nearness));
   const yesterday = shift(today, -1);
 
   const slots = slotDates.map((date, idx) => {
@@ -247,6 +251,7 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
   return {
     empty: false,
     mode,
+    nearness,
     heading,
     activeMonth,
     activeYear,

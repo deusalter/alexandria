@@ -4,7 +4,7 @@ import { choose, chosenFace, families, family, names, own, titleOf, voices } fro
 
 const button = (label, onclick, attrs) => h('button', { type: 'button', onclick, ...attrs }, label);
 const classic = 'Call me Ishmael. Some years ago—never mind how long precisely—having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world.';
-export function faceList({ store, voice, book, words, size, host, before, preview, done, picked }) {
+export function faceList({ store, voice, book, words, size, host, before, close: closeEl = null, preview, done, picked }) {
   const styled = looks('faces');
   const settings = !preview, heading = voices[voice];
   let one = book && store.get('face.book.' + book, null) != null, closed = false, local = false, busy = false;
@@ -69,7 +69,7 @@ export function faceList({ store, voice, book, words, size, host, before, previe
     if (book) for (const [label, value] of [['This book', true], ['Every book', false]]) {
       choices.push(button(label, () => { one = value; back(); }, { 'aria-pressed': String(!!one === value) }));
     }
-    head.replaceChildren(head.firstChild, ...choices);
+    head.replaceChildren(head.firstChild, ...choices, ...(closeEl ? [closeEl] : []));
     styled.then(() => { if (!closed) requestAnimationFrame(() => { if (!closed && rule.isConnected) handLine(rule, heading, { under: choices.filter(b => b.ariaPressed === 'true') }); }); });
   }
   async function computer() {
@@ -77,7 +77,7 @@ export function faceList({ store, voice, book, words, size, host, before, previe
     rows.replaceChildren();
     field.value = ''; field.oninput = null;
     foot.replaceChildren(button('Add a font', () => file.click()), button('Back', back));
-    head.replaceChildren(head.firstChild, field); field.focus();
+    head.replaceChildren(head.firstChild, field, ...(closeEl ? [closeEl] : [])); field.focus();
     error.textContent = '';
     try {
       const available = await (await import('./private-face.js')).localFamilies();

@@ -722,6 +722,7 @@ export function makeWord(o) {
       bounds,
       preferMargin: Boolean(o.preferMargin),
       preferFacing: Boolean(o.preferFacing),
+      nearAnchor: true,
       marginRects: o.marginRects || null,
       label: 'Look up',
       className: 'word-panel word-leaf',

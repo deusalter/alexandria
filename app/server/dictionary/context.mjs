@@ -19,7 +19,10 @@ const TO_OBJ = new Set([...TO_DET_OBJ, ...`in out on off up down through with fr
 const PERSON_OBJ = new Set(`me him her us them you thee whom someone somebody`.split(' '));
 const REFLEXIVE = new Set(`myself yourself himself herself itself ourselves yourselves themselves oneself`.split(' '));
 const BE_AUX = new Set(`am is are was were be been being`.split(' '));
-const PASSIVE_AFTER = new Set(`by with for in from to at on of into upon out up off away`.split(' '));
+const PASSIVE_AFTER = new Set(`by with for in from to at on of into upon out up off away round around about over under through down back together tight fast apart`.split(' '));
+const DIRECTION_BEFORE = new Set(`whither where homeward eastward westward northward southward outward inward seaward landward upward downward`.split(' '));
+const INTRANS_AFTER = new Set(`down still there here low back asleep awake dead hidden open quiet flat bare idle silent motionless`.split(' '));
+const LET_SUBJ_EXTRA = new Set(`no one none nobody everyone everybody someone somebody anyone anybody nothing`.split(' '));
 const CONTRACTIONS_S = new Set(`let's it's he's she's that's there's what's who's where's here's now's how's more's 'tis`.split(' '));
 const ARCHAIC_VERBS = new Set(`spake durst quoth wist hath doth dost hast wast wert shalt wilt canst couldst wouldst shouldst mayst mightst`.split(' '));
 
@@ -57,15 +60,36 @@ function hasDeterminerInPhrase(tokens, hasPos) {
   return false;
 }
 
+function isMidAdv(t, hasPos) {
+  return MID_ADV.has(t) || (t.endsWith('ly') && t.length > 4 && hasPos(t, 'r'));
+}
+
+function hasCausativeLet(tokens, hasPos) {
+  if (tokens.length < 2) return false;
+  const prev = tokens.at(-1) || '';
+  if (DET.has(prev) || PREPS.has(prev) || CONJ.has(prev)) return false;
+  const start = Math.max(0, tokens.length - 4);
+  for (let i = tokens.length - 2; i >= start; i--) {
+    if (tokens[i] === 'let') {
+      const subj = tokens.slice(i + 1);
+      return subj.every((t) => DET.has(t) || PRON.has(t) || LET_SUBJ_EXTRA.has(t) || hasPos(t, 'n') || hasPos(t, 'a'));
+    }
+  }
+  return false;
+}
+
 /**
  * Infers the likely part of speech of `word` given surrounding `before` and `after` text.
  * `hasPos(w, kind)` checks whether word `w` can take kind `'n' | 'v' | 'a' | 'r'`.
  * `can` is a Set of the target word's own available kinds (`'noun' | 'verb' | 'adjective' | 'adverb'`).
+ * Optional `opts`: `{ inflectedVerb, participle }` when `word` is an inflected verb form of a base lemma.
  */
-export function inferPos(word, before, after, can, hasPos) {
+export function inferPos(word, before, after, can, hasPos, opts = null) {
   const w = clean(word).trim().toLowerCase();
   if (!w || can.size <= 1) return { pos: null, sure: false };
 
+  const inflectedVerb = Boolean(opts?.inflectedVerb);
+  const participleForm = Boolean(opts?.participle);
   const { tokens, hasComma } = beforeTokens(before);
   const { next, nextPunct } = afterInfo(after);
   const prev = tokens.at(-1) || '';
@@ -80,7 +104,7 @@ export function inferPos(word, before, after, can, hasPos) {
   if ((/(?:eth|'st|'dst|edst)$/.test(w) || ARCHAIC_VERBS.has(w)) && can.has('verb')) {
     return { pos: 'verb', sure: true };
   }
-  const prevBase = (!hasComma && MID_ADV.has(prev)) ? prev2 : prev;
+  const prevBase = (!hasComma && isMidAdv(prev, hasPos)) ? prev2 : prev;
   const nextClosesNp = nextPunct || PREPS.has(next) || CONJ.has(next) || MODALS.has(next) || HAVE.has(next) || LINK.has(next) || PRON.has(next) || next === 'to';
   const nextIsNoun = Boolean(next) && !CLOSED.has(next) && hasPos(next, 'n') && !(next.endsWith('ly') && hasPos(next, 'r'));
 
@@ -106,10 +130,24 @@ export function inferPos(word, before, after, can, hasPos) {
     }
   }
 
-  // 3. Perfect auxiliary ("had victualled", "has cleaved").
-  if (!hasComma && HAVE.has(prevBase) && (/(?:ed|en|'d)$/.test(w) || hasPos(w, 'v')) && can.has('verb')) {
-    // Exclude "have a/the ..." (handled by det) and "have courage" (noun object when not past participle).
-    if (/(?:ed|en|'d)$/.test(w)) return { pos: 'verb', sure: true };
+  // 2b. Causative "let" + subject + bare verb ("let no one object that...", "let him go").
+  if (!hasComma && can.has('verb') && hasCausativeLet(tokens, hasPos) && (next === 'that' || next === 'to' || TO_OBJ.has(next) || PREPS.has(next) || nextPunct)) {
+    return { pos: 'verb', sure: true };
+  }
+
+  // 2c. Directional "bound" ("whither you are bound", "bound for Boston", "homeward bound").
+  if (w === 'bound' && can.has('adjective') && (next === 'for' || tokens.slice(-5).some((t) => DIRECTION_BEFORE.has(t)))) {
+    return { pos: 'adjective', sure: true };
+  }
+
+  // 3. Perfect auxiliary ("had victualled", "has cleaved", "had my head with horror bound").
+  if (!hasComma && HAVE.has(prevBase) && (participleForm || /(?:ed|en|'d)$/.test(w)) && can.has('verb')) {
+    return { pos: 'verb', sure: true };
+  }
+  if (!hasComma && participleForm && can.has('verb') && !DET.has(prev) && !PREPS.has(prev) && !BE_AUX.has(prevBase) && !hasDeterminerInPhrase(tokens, hasPos)
+      && tokens.slice(-6, -1).some((t) => HAVE.has(t)) && !tokens.slice(-5).some((t) => BE_AUX.has(t) || t === 'to')
+      && (nextClosesNp || PASSIVE_AFTER.has(next))) {
+    return { pos: 'verb', sure: false };
   }
 
   // 4. Infinitive "to" + verb ("to victual the ship", "fain to button"), while keeping prepositional phrases
@@ -124,11 +162,14 @@ export function inferPos(word, before, after, can, hasPos) {
     }
   }
 
-  // 5. Subject pronoun directly before verb ("I ply my own shuttle", "they scud").
+  // 5. Subject pronoun directly before verb ("I ply my own shuttle", "they scud", "it spoke of penury").
   if (!hasComma && SUBJ_STRICT.has(prevBase) && can.has('verb')) {
     return { pos: 'verb', sure: true };
   }
-  if (!hasComma && SUBJ_PLURAL.has(prevBase) && can.has('verb') && (TO_OBJ.has(next) || nextPunct)) {
+  if (!hasComma && prevBase === 'it' && can.has('verb') && !(prev2 && !CLOSED.has(prev2) && hasPos(prev2, 'v') && can.has('adjective') && nextIsNoun)) {
+    return { pos: 'verb', sure: true };
+  }
+  if (!hasComma && SUBJ_PLURAL.has(prevBase) && can.has('verb') && (TO_OBJ.has(next) || nextPunct || next === 'to' || PREPS.has(next) || inflectedVerb)) {
     return { pos: 'verb', sure: true };
   }
 
@@ -138,13 +179,13 @@ export function inferPos(word, before, after, can, hasPos) {
     if (can.has('adverb') && !nextIsNoun) return { pos: 'adverb', sure: true };
   }
 
-  // 7. Linking / progressive verbs ("The ship was victualled for...", "He was running.", "We were fain to", "he was sallow").
+  // 7. Linking / progressive / passive verbs ("The ship was victualled for...", "was felt to be", "were wound round").
   if (!hasComma && LINK.has(prevBase)) {
     if (/(?:ing|in')$/.test(w) && BE_AUX.has(prevBase)) {
       if (can.has('verb')) return { pos: 'verb', sure: false };
       return { pos: null, sure: false };
     }
-    if (/(?:ed|'d)$/.test(w) && can.has('verb') && (PASSIVE_AFTER.has(next) || nextPunct)) {
+    if ((participleForm || /(?:ed|en|'d)$/.test(w)) && BE_AUX.has(prevBase) && can.has('verb') && (PASSIVE_AFTER.has(next) || nextPunct)) {
       return { pos: 'verb', sure: true };
     }
     if (can.has('adjective') && (nextClosesNp || next === 'to')) {
@@ -152,11 +193,11 @@ export function inferPos(word, before, after, can, hasPos) {
     }
   }
 
-  // 8. Inside a determiner phrase ("the victual in...", "that hopeless, sallow tribe", "your insular city").
+  // 8. Inside a determiner phrase ("the victual in...", "that hopeless, sallow tribe", "a stopped nose").
   const isParticiple = /(?:ed|'d|ing)$/.test(w);
   if (DET.has(prev) || hasDeterminerInPhrase(tokens, hasPos)) {
     if (nextClosesNp && can.has('noun') && !isParticiple) return { pos: 'noun', sure: true };
-    if (nextIsNoun && can.has('adjective') && !isParticiple) return { pos: 'adjective', sure: true };
+    if (nextIsNoun && can.has('adjective') && (!isParticiple || opts?.ownAdj)) return { pos: 'adjective', sure: true };
     if (can.has('noun') && !isParticiple) return { pos: 'noun', sure: false };
   }
 
@@ -179,17 +220,56 @@ export function inferPos(word, before, after, can, hasPos) {
     return { pos: 'adverb', sure: true };
   }
 
-  // 12. Past-tense/participle verb after a clause subject or before passive "by" ("where Michael wrought Vengeance", "disseminated by messengers").
+  // 12. Coordinated verb, passive/postnominal participle, and subject NP + finite verb.
   if (can.has('verb') && !DET.has(prev) && !PREPS.has(prev) && !DEGREE.has(prev)) {
-    if (next === 'by' && /(?:ed|en|'d)$/.test(w)) return { pos: 'verb', sure: false };
+    if (!hasComma && (prev === 'and' || prev === 'or' || prev === 'but')) {
+      if (PERSON_OBJ.has(next) || REFLEXIVE.has(next)) return { pos: 'verb', sure: false };
+      if (inflectedVerb && (tokens.length === 1 || !hasPos(prev2, 'n') || hasPos(prev2, 'v')) && (nextPunct || PREPS.has(next) || TO_OBJ.has(next) || next === 'to')) {
+        return { pos: 'verb', sure: false };
+      }
+    }
+    if (next === 'by' && (participleForm || /(?:ed|en|'d)$/.test(w))) return { pos: 'verb', sure: false };
     const rawBefore = clean(before).trimEnd();
     const prevCap = /\b[A-Z][a-z]{2,}$/.test(rawBefore);
+    if (!hasComma && participleForm && prev && hasPos(prev, 'n') && !hasDeterminerInPhrase(tokens, hasPos) && nextPunct
+        && tokens.some((t) => BE_AUX.has(t) || HAVE.has(t) || t === 'which' || t === 'who' || t === 'whom' || t === 'that')) {
+      return { pos: 'verb', sure: false };
+    }
     if (!hasComma && prev && !CONJ.has(prev) && (prevCap || hasPos(prev, 'n')) && next && !nextPunct && !PREPS.has(next) && !CONJ.has(next) && (hasPos(next, 'n') || DET.has(next) || PRON.has(next))) {
+      return { pos: 'verb', sure: false };
+    }
+    if (!hasComma && inflectedVerb && prev && !CONJ.has(prev) && !hasDeterminerInPhrase(tokens, hasPos)
+        && (prevCap || (hasPos(prev, 'n') && !(hasPos(prev, 'a') && !DET.has(prev2) && !PRON.has(prev2))))
+        && (next === 'to' || PREPS.has(next) || TO_OBJ.has(next) || DET.has(next) || PRON.has(next) || /(?:ing)$/.test(next) || (next.endsWith('ly') && hasPos(next, 'r')))) {
       return { pos: 'verb', sure: false };
     }
   }
 
   return { pos: null, sure: false };
+}
+
+/** Describes the verb slot around a word so lookup can distinguish base verbs from inflected past/participle lemmas. */
+export function verbSlot(before, after, hasPos) {
+  const { tokens, hasComma } = beforeTokens(before);
+  const { next, nextPunct } = afterInfo(after);
+  const prev = tokens.at(-1) || '';
+  const prev2 = tokens.at(-2) || '';
+  const prevBase = (!hasComma && isMidAdv(prev, hasPos)) ? prev2 : prev;
+  const rawBefore = clean(before).trimEnd();
+  const prevCap = /\b[A-Z][a-z]{2,}$/.test(rawBefore);
+  const baseOnly = !hasComma && (prev === 'to' || MODALS.has(prevBase) || hasCausativeLet(tokens, hasPos));
+  const participleSlot = !hasComma && (
+    HAVE.has(prevBase)
+    || BE_AUX.has(prevBase)
+    || (next === 'by')
+    || (!DET.has(prev) && !PREPS.has(prev) && !hasDeterminerInPhrase(tokens, hasPos) && tokens.slice(0, -1).some((t) => HAVE.has(t)))
+  );
+  const singularThirdSubj = !hasComma && (
+    prevBase === 'he' || prevBase === 'she' || prevBase === 'it'
+    || (Boolean(prev) && !CLOSED.has(prev) && !prev.endsWith('s') && (prevCap || (hasPos(prev, 'n') && !hasPos(prev, 'a'))))
+  );
+  const intransitiveAfter = nextPunct || PREPS.has(next) || next === 'to' || INTRANS_AFTER.has(next);
+  return { baseOnly, participleSlot, singularThirdSubj, intransitiveAfter };
 }
 
 /** True when `before` ends with a progressive be-auxiliary ("He was |running|.", "He is not |talking|."). */

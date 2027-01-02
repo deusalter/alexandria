@@ -66,8 +66,43 @@ export function inSight(flow, sight, speaking = null) {
   const rects = ({ el }) => el.getClientRects();
   // Only the two edges need individual word ranges. The opening and the
   // furniture in the margins have no entry here.
-  const first = lower(entries.length, i => {
-    const boxes = rects(entries[i]), r = boxes[boxes.length - 1];
+  // When a long scrolled chapter is banded with content-visibility:auto, locate the visible
+  // band via outer band boxes first so probing off-screen blocks never forces band layout.
+  let lo = 0, hi = entries.length;
+  if (!flow.type.turned && P._bands?.length) {
+    const bands = P._bands;
+    const headCount = P._bandHeadCount || 0;
+    const headLast = headCount > 0 ? entries.findLastIndex((e) => !e.el.parentElement?.classList.contains('blk-band')) : -1;
+    let firstBandEl = null;
+    if (headLast >= 0) {
+      const hr = entries[headLast].el.getBoundingClientRect();
+      if (hr.bottom >= top) {
+        hi = Math.min(entries.length, headLast + 1);
+      } else {
+        lo = headLast + 1;
+      }
+    }
+    if (lo < hi && hi === entries.length) {
+      const bi = lower(bands.length, (k) => bands[k].el.getBoundingClientRect().bottom >= top);
+      if (bi < bands.length) {
+        firstBandEl = bands[bi].el;
+        const firstInBand = entries.findIndex((e, idx) => idx >= lo && e.el.parentElement === firstBandEl);
+        if (firstInBand >= 0) {
+          lo = firstInBand;
+          let lastBand = bi;
+          while (lastBand + 1 < bands.length && bands[lastBand + 1].el.getBoundingClientRect().top <= bottom) lastBand++;
+          const lastBandEl = bands[lastBand].el;
+          let endIdx = lo;
+          while (endIdx < entries.length && (entries[endIdx].el.parentElement === firstBandEl || entries[endIdx].el.parentElement === lastBandEl || (lastBand > bi && bands.slice(bi, lastBand + 1).some((b) => b.el === entries[endIdx].el.parentElement)))) endIdx++;
+          hi = Math.max(lo, endIdx);
+        }
+      } else {
+        lo = hi;
+      }
+    }
+  }
+  const first = lo + lower(hi - lo, i => {
+    const boxes = rects(entries[lo + i]), r = boxes[boxes.length - 1];
     return !r || (flow.type.turned ? side(r) >= 0 : r.bottom >= top);
   });
   let from, to;

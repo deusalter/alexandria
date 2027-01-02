@@ -132,9 +132,10 @@ function tagPeerBufForSide(rel, buf, side) {
 }
 
 class SyncStandIn {
-  constructor(dirs, rng) {
+  constructor(dirs, rng, { writeGapMaxMs = 0 } = {}) {
     this.dirs = dirs;
     this.rng = rng;
+    this.writeGapMaxMs = Math.max(0, Number(writeGapMaxMs) || 0);
     this.online = { pc: true, mac: true };
     this.cloud = new Map();
     this.sideBase = { pc: new Map(), mac: new Map() };
@@ -293,6 +294,15 @@ class SyncStandIn {
           if (liveHash !== locHash) {
             continue; // changed concurrently on disk; handle with fresh state on next pass
           }
+          if (this.writeGapMaxMs > 0 && !flush) {
+            const gapMs = Math.floor(this.rng() * (this.writeGapMaxMs + 1));
+            if (gapMs > 0) await new Promise((r) => setTimeout(r, gapMs));
+            const liveBuf2 = await fs.readFile(currentAbs).catch(() => null);
+            const liveHash2 = liveBuf2 ? sha256(liveBuf2) : null;
+            if (liveHash2 !== locHash) {
+              continue; // changed during the gap; re-evaluate on next pass
+            }
+          }
           if (cld) {
             const targetRel = side === 'mac' && this.rng() < 0.15 ? rel.normalize('NFD') : rel;
             if (loc && loc.diskRel !== targetRel) {
@@ -337,11 +347,31 @@ class SyncStandIn {
               await writeRelAtomic(this.dirs[side], copyTarget, loc.buf, preserveOldMtime ? Date.now() - 3600_000 : loc.mtimeMs);
               local.set(copyRel, { diskRel: copyTarget, buf: loc.buf, hash: loc.hash, mtimeMs: loc.mtimeMs });
               if (delaySteps === 0) {
-                this.cloud.set(copyRel, { buf: loc.buf, hash: loc.hash, mtimeMs: loc.mtimeMs });
-                base.set(copyRel, loc.hash);
-                if (loc.diskRel !== mainTarget) await removeRel(this.dirs[side], loc.diskRel);
-                await writeRelAtomic(this.dirs[side], mainTarget, cld.buf, cld.mtimeMs);
-                base.set(rel, cld.hash);
+                let replaceMain = true;
+                let copyForCloud = { buf: loc.buf, hash: loc.hash, mtimeMs: loc.mtimeMs };
+                if (this.writeGapMaxMs > 0 && !flush) {
+                  const gapMs = Math.floor(this.rng() * (this.writeGapMaxMs + 1));
+                  if (gapMs > 0) await new Promise((r) => setTimeout(r, gapMs));
+                  const copyAbs = path.join(this.dirs[side], ...copyTarget.split('/'));
+                  const [copyLive, copySt, mainLive] = await Promise.all([
+                    fs.readFile(copyAbs).catch(() => null),
+                    fs.stat(copyAbs).catch(() => null),
+                    fs.readFile(currentAbs).catch(() => null),
+                  ]);
+                  copyForCloud = copyLive
+                    ? { buf: copyLive, hash: sha256(copyLive), mtimeMs: copySt?.mtimeMs || Date.now() }
+                    : null;
+                  if (!mainLive || sha256(mainLive) !== loc.hash) replaceMain = false;
+                }
+                if (copyForCloud) {
+                  this.cloud.set(copyRel, copyForCloud);
+                  base.set(copyRel, copyForCloud.hash);
+                }
+                if (replaceMain) {
+                  if (loc.diskRel !== mainTarget) await removeRel(this.dirs[side], loc.diskRel);
+                  await writeRelAtomic(this.dirs[side], mainTarget, cld.buf, cld.mtimeMs);
+                  base.set(rel, cld.hash);
+                }
               } else {
                 this.reservedCopyRels.add(copyRel);
                 this.pendingWrites.push({
@@ -366,6 +396,10 @@ class SyncStandIn {
               await writeRelAtomic(this.dirs[side], mainTarget, cld.buf, cld.mtimeMs);
               base.set(rel, cld.hash);
               if (copyDelay === 0) {
+                if (this.writeGapMaxMs > 0 && !flush) {
+                  const gapMs = Math.floor(this.rng() * (this.writeGapMaxMs + 1));
+                  if (gapMs > 0) await new Promise((r) => setTimeout(r, gapMs));
+                }
                 await writeRelAtomic(this.dirs[side], copyTarget, loc.buf, loc.mtimeMs);
                 this.cloud.set(copyRel, { buf: loc.buf, hash: loc.hash, mtimeMs: loc.mtimeMs });
                 base.set(copyRel, loc.hash);
@@ -545,7 +579,7 @@ function isInMarkedSet(rel, markedFolders, markedFiles) {
   return false;
 }
 
-export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, postHoldChecks = false } = {}) {
+export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, postHoldChecks = false, writeGapMaxMs = 0 } = {}) {
   const t0 = performance.now();
   const rng = makeRng(seed);
   const pick = (arr) => arr[Math.floor(rng() * arr.length)];
@@ -578,7 +612,7 @@ export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, postH
     macMcp = createMcpDispatcher({ archiveDir: macDir, agent: 'claude' });
     const mcp = { pc: pcMcp, mac: macMcp };
 
-    const sync = new SyncStandIn(dirs, rng);
+    const sync = new SyncStandIn(dirs, rng, { writeGapMaxMs });
     await sync.initFromShared();
 
     for (let i = 0; i < 4; i += 1) {
@@ -1249,21 +1283,24 @@ export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, postH
   }
 }
 
-export async function runWeekSeeds(defaultSeeds, { passIntervalMs: defaultPassIntervalMs = 0, postHoldChecks: defaultPostHold = false } = {}) {
+export async function runWeekSeeds(defaultSeeds, { passIntervalMs: defaultPassIntervalMs = 0, postHoldChecks: defaultPostHold = false, writeGapMaxMs: defaultWriteGapMaxMs = 0, writeGapSeeds = null } = {}) {
   const args = process.argv.slice(2);
   let seeds = null;
   let steps = 220;
   let passIntervalMs = defaultPassIntervalMs;
   let postHoldChecks = defaultPostHold;
+  let writeGapMaxMs = defaultWriteGapMaxMs;
   let concurrency = Math.min(2, Math.max(1, os.cpus().length));
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === '--seed') seeds = [Number(args[++i])];
     else if (args[i] === '--seeds') seeds = String(args[++i]).split(',').map(Number).filter(Number.isFinite);
     else if (args[i] === '--steps') steps = Number(args[++i]) || 220;
     else if (args[i] === '--pass-interval') passIntervalMs = Math.max(0, Number(args[++i]) || 0);
+    else if (args[i] === '--write-gap') writeGapMaxMs = Math.max(0, Number(args[++i]) || 0);
     else if (args[i] === '--post-hold') postHoldChecks = true;
     else if (args[i] === '--concurrency') concurrency = Math.max(1, Number(args[++i]) || 2);
   }
+  const gapSeedSet = Array.isArray(writeGapSeeds) ? new Set(writeGapSeeds) : null;
   if (postHoldChecks) concurrency = 1;
   if (!seeds || !seeds.length) {
     const envSeeds = process.env.ALEX_WEEK_SEEDS;
@@ -1275,11 +1312,12 @@ export async function runWeekSeeds(defaultSeeds, { passIntervalMs: defaultPassIn
   const worker = async () => {
     while (nextIdx < seeds.length) {
       const s = seeds[nextIdx++];
+      const seedGapMs = gapSeedSet ? (gapSeedSet.has(s) ? (writeGapMaxMs || 150) : 0) : writeGapMaxMs;
       try {
-        const r = await runWeekSeed(s, { steps, passIntervalMs, postHoldChecks });
+        const r = await runWeekSeed(s, { steps, passIntervalMs, postHoldChecks, writeGapMaxMs: seedGapMs });
         results.push(r);
         if (r.ok) {
-          console.log(`PASS: week on two computers (seed=${r.seed}, ${steps} steps${passIntervalMs ? `, pass=${passIntervalMs}ms` : ''}, ${r.sentences} sentences, ${r.conflictsMade} copies, ${r.openConflicts} open conflicts, postHold=${r.postHoldRetired || 0}, falseRestores=${r.falseRestores || 0}, ${r.sec}s)`);
+          console.log(`PASS: week on two computers (seed=${r.seed}, ${steps} steps${passIntervalMs ? `, pass=${passIntervalMs}ms` : ''}${seedGapMs ? `, gap=0..${seedGapMs}ms` : ''}, ${r.sentences} sentences, ${r.conflictsMade} copies, ${r.openConflicts} open conflicts, postHold=${r.postHoldRetired || 0}, falseRestores=${r.falseRestores || 0}, ${r.sec}s)`);
         } else {
           const detail = [
             ...r.problems.slice(0, 4),

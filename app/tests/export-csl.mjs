@@ -370,7 +370,7 @@ try {
     const styleOpts = { citationStyle: 'chicago-note-bibliography', preset: 'essay' };
 
     // Word
-    const qDocx = await exportManuscriptDocx(archiveDir, qMs.id, styleOpts);
+    const qDocx = await exportManuscriptDocx(archiveDir, qMs.id, { ...styleOpts, smartTypography: true });
     const qDocXml = new AdmZip(qDocx.buffer).getEntry('word/document.xml').getData().toString('utf8');
     assert.ok(
       /bravo\u201D\.<\/w:t><\/w:r><w:r><w:rPr><w:rStyle w:val="FootnoteReference"\/><\/w:rPr><w:footnoteReference/.test(qDocXml),

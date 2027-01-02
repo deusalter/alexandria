@@ -612,7 +612,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   }
 
   function capture(P = flow.active) {
-    if (dead || !P?.page?.isConnected || !flow.geo || !scrollerReady() || P._chunked) return;
+    if (dead || !P?.page?.isConnected || !flow.geo || !scrollerReady() || P._chunked || P._scrollLazy) return;
     ensureLayout();
     if (!currentKey) return;
     const mode = flow.type.turned ? 't' : 's';
@@ -1497,7 +1497,20 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
           return formatPage(chStart + clamp(mapped, 0, chPages - 1));
         }
       } else if (flow.geo) {
-        const targetTop = Math.max(0, place.was || place.at != null ? el.offsetTop : el.offsetTop - flow.geo.H * 0.28);
+        if (P._scrollLazy && P._bands?.length && place.frac != null) {
+          return formatPage(chStart + Math.min(chPages - 1, Math.floor(clamp(place.frac, 0, 0.9999) * chPages)));
+        }
+        let targetTop = 0;
+        const band = P._bands?.length ? el.closest('.blk-band') : null;
+        if (band && P._blockIndex) {
+          const bi = P._blockIndex.get(place.block);
+          const rec = P._bands.find((x) => x.el === band);
+          const span = rec ? Math.max(1, rec.end - rec.start) : 1;
+          const fracIn = rec && bi != null ? clamp((bi - rec.start) / span, 0, 1) : 0;
+          targetTop = Math.max(0, band.offsetTop + fracIn * band.offsetHeight - (place.was || place.at != null ? 0 : flow.geo.H * 0.28));
+        } else {
+          targetTop = Math.max(0, place.was || place.at != null ? el.offsetTop : el.offsetTop - flow.geo.H * 0.28);
+        }
         const endH = P.end?.isConnected ? P.end.offsetHeight + flow.geo.line * 3 : 0;
         const far = Math.max(0, P.page.offsetHeight - endH - flow.geo.H);
         const pg = far > 0 ? Math.round(clamp(targetTop / far, 0, 1) * (chPages - 1)) : 0;

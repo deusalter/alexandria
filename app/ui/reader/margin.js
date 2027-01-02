@@ -103,7 +103,7 @@ function marginLabels(P, col, view) {
     if (r.left >= page.right - 2) out.right.push(item);
     else if (r.right <= page.left + 2) out.left.push(item);
   };
-  if (!view && P.page.closest('.reading-host')?.classList.contains('print-pages') !== false) {
+  if (!view && P._hasLeaves !== false && P.page.closest('.reading-host')?.classList.contains('print-pages') !== false) {
     for (const el of P.col.querySelectorAll('.leaf-no')) {
       if (getComputedStyle(el).position === 'absolute') take(el, 'leaf');
     }
@@ -143,11 +143,38 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     }
   }
   const height = view ? view.bottom - body.top : Infinity, all = { left: [], right: [] };
+  const vh = typeof window !== 'undefined' ? window.innerHeight || 900 : 900;
+  const bandRectCache = !view && P._bands?.length ? new Map() : null;
+  const bandOf = (it) => {
+    if (!bandRectCache) return null;
+    const band = placeOf(it)?.closest?.('.blk-band');
+    if (!band) return null;
+    let rec = bandRectCache.get(band);
+    if (!rec) {
+      const meta = P._bands.find((b) => b.el === band) || null;
+      rec = { band, rect: band.getBoundingClientRect(), meta };
+      bandRectCache.set(band, rec);
+    }
+    return rec;
+  };
   // read everything first, write afterwards
   for (const side of ['left', 'right']) for (const it of P.items[side]) {
     // Only a Reader leaf takes its note out of the margin. Studio still lays its notes out here.
     if ((!P.view && it.leaf) || it.el.classList.contains('under') || (skipBook && it.kind === 'book')) continue;
-    const r = topOf(it, view); it._ar = r;
+    let r = null;
+    const bInfo = bandOf(it);
+    if (bInfo && (bInfo.rect.bottom < -vh * 1.5 || bInfo.rect.top > vh * 2.5)) {
+      const bi = it.block && P._blockIndex ? P._blockIndex.get(it.block) : null;
+      const span = bInfo.meta ? Math.max(1, bInfo.meta.end - bInfo.meta.start) : 1;
+      const frac = bInfo.meta && bi != null ? Math.max(0, Math.min(1, (bi - bInfo.meta.start) / span)) : 0.5;
+      const y = bInfo.rect.top + frac * bInfo.rect.height;
+      r = { left: col.left, right: col.right, top: y, bottom: y + 20, width: col.width, height: 20 };
+      it._bandApprox = bInfo.band;
+    } else {
+      it._bandApprox = null;
+      r = topOf(it, view);
+    }
+    it._ar = r;
     it._shown = !!r && (!view || (r.right > view.left + 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top));
     if (r && it.rise) it.el.hidden = false; it._y = r ? (it.rise ? it.rise(r.top) : r.top) - body.top : 0; if (!it._shown) it._top = null;   // rise: one that keeps in sight as long as its words are; what stands on another sheet has no place here
     const dest = !it._shown
@@ -207,13 +234,15 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     measure(); stack();
     // Too many: fold the longest of those that crowd, until everything stands near its line again. A footnote on a page has its
     // number: there it may stand anywhere, so that you can read all of it.
-    const crowded = () => (view && shown.length && shown[0]._top < Math.min(off, shown[0]._y)) || shown.some((it) => !(view && it.kind === 'book') && Math.abs(it._top - it._y) > FAR * z);
+    // On banded scrolled chapters, do not let far off-screen approximated items trigger full-margin folding.
+    const crowdPool = bandRectCache ? shown.filter((it) => !it._bandApprox) : shown;
+    const crowded = () => (view && crowdPool.length && crowdPool[0]._top < Math.min(off, crowdPool[0]._y)) || crowdPool.some((it) => !(view && it.kind === 'book') && Math.abs(it._top - it._y) > FAR * z);
     if (crowded()) {
       // All are folded and measured in one step, and those that need not be are opened again: one after the other, 300 notes take a tenth of a second.
-      const may = shown.filter((x) => x.fold !== false && !x._fold && !x.el.contains(document.activeElement) && !x.open).sort((a, b) => b._h - a._h), whole = may.map((it) => it._h); may.forEach((it) => fold(it, true)); const low = may.map(tall);
+      const may = crowdPool.filter((x) => x.fold !== false && !x._fold && !x.el.contains(document.activeElement) && !x.open).sort((a, b) => b._h - a._h), whole = may.map((it) => it._h); may.forEach((it) => fold(it, true)); const low = may.map(tall);
       let n = 0; do { if (n < may.length) may[n]._h = low[n]; stack(); } while (++n < may.length && crowded());
       may.filter((it, i) => i >= n || whole[i] - low[i] < 12 * z).forEach((it) => fold(it, false));   // a short one folds away nothing: it would only look cut
-      measure(); stack();
+      measureList(crowdPool); stack();
     }
     // A footnote that is folded still says as much as there is room for, in whole lines. On a page the others rise for it as far
     // as they may; where the text scrolls they stay where they are.
@@ -243,11 +272,66 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     }
   }
   if (!view) {
-    const need = Math.max(0, ...[...P.items.left, ...P.items.right].filter((i) => i._shown).map((i) => i._top + i._h)) + 64;
-    P.body.style.minHeight = need + 'px'; // not only when the text is shorter: grown, its column is as tall as this, and would seem to need nothing
-  } else P.body.style.minHeight = '';
+    const need = Math.round(Math.max(0, ...[...P.items.left, ...P.items.right].filter((i) => i._shown).map((i) => i._top + i._h)) + 64);
+    if (Math.abs(need - (P._bodyMinH || 0)) > 2) {
+      P._bodyMinH = need;
+      P.body.style.minHeight = need + 'px'; // not only when the text is shorter: grown, its column is as tall as this, and would seem to need nothing
+    }
+  } else if (P._bodyMinH) { P._bodyMinH = 0; P.body.style.minHeight = ''; }
   P._drawn = () => drawTethers(P, body, col, view, grown([...P.items.left, ...P.items.right].filter((it) => !it.el.classList.contains('under'))));
   if (tethers) P._drawn();
+}
+
+/** Updates only margin items whose banded anchor just came near the viewport, avoiding full-margin relayout and furniture redraws while scrolling. */
+export function settleNearMargins(P) {
+  if (!P?._bands?.length || !P.page?.isConnected) return false;
+  const vh = typeof window !== 'undefined' ? window.innerHeight || 900 : 900;
+  const nearBands = new Set();
+  for (const side of ['left', 'right']) {
+    for (const it of P.items[side]) {
+      const band = it._bandApprox;
+      if (!band || nearBands.has(band)) continue;
+      const br = band.getBoundingClientRect();
+      if (br.bottom >= -vh * 1.5 && br.top <= vh * 2.5) nearBands.add(band);
+    }
+  }
+  if (!nearBands.size) return false;
+  const bodyTop = P.body.getBoundingClientRect().top;
+  let movedTether = false;
+  for (const side of ['left', 'right']) {
+    const list = P.items[side];
+    if (!list.length) continue;
+    const off = P[side].getBoundingClientRect().top - bodyTop;
+    const z = grown(list);
+    const gap = GAP * z;
+    const touched = [];
+    for (const it of list) {
+      if (!it._bandApprox || !nearBands.has(it._bandApprox)) continue;
+      if (it.el.classList.contains('under') || it.leaf) continue;
+      it._bandApprox = null;
+      const r = topOf(it, null);
+      if (!r) continue;
+      it._ar = r;
+      it._shown = true;
+      it._y = (it.rise ? it.rise(r.top) : r.top) - bodyTop;
+      it._h = tall(it);
+      touched.push(it);
+    }
+    if (!touched.length) continue;
+    touched.sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0));
+    let floor = -Infinity;
+    for (const it of touched) {
+      it._top = Math.max(it._y, floor);
+      floor = it._top + it._h + gap;
+      const nextTop = Math.round(it._top - off) / z + 'px';
+      if (it.el.style.top !== nextTop) {
+        it.el.style.top = nextTop;
+        if (side === 'left' || /^(yours|back)$/.test(it.kind)) movedTether = true;
+      }
+    }
+  }
+  if (movedTether) P._drawn?.();
+  return true;
 }
 
 function drawTethers(P, body, col, view, z) {

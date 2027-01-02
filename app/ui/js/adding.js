@@ -154,7 +154,13 @@ export async function bring(first) {
   // What you were on is drawn again too: stay on the same word; from a page that gives way to the shelf, go to the book that came.
   const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves && from === 'waiting' ? '.shelf' : ['.shelf', '.lib-import', '.lib-from', '.lib-do > .word', '.lib-flap .primary', '.lib-flap .lib-about', '.lib-flap .still-reading', '.lib-flap .word', '.lib-hand .primary', '.lib-hand .lib-about', '.lib-hand .still-reading', '.lib-hand .word', '.lib-lead .menu-word:first-of-type button', '.lib-lead .menu-word:last-of-type button'].find(x => on?.matches(x));
   if (first) emit('library:choose', first);
+  // Brought in from where you were adding it: the focus goes to the book itself.
+  const toBook = first && justChosen && state.route.surface === 'library' && (!on || on === document.body || on.matches('#main, .shelf, .lib-import, .lib-from, .lib-do > .word'));
   const focusAfter = () => {
+    if (toBook) {
+      const shelf = document.querySelector('#main .page .shelf');
+      if (shelf) return shelf.focus({ preventScroll: true });
+    }
     const target = at >= 0 ? words()[at] || words()[0] : same && document.querySelector(same);
     // Never put a pending press on another book's Still reading.
     ((same === '.lib-hand .still-reading' || same === '.lib-flap .still-reading') && target?.dataset.book !== on.dataset.book ? document.querySelector('.shelf') : target)?.focus({ preventScroll: true });
@@ -162,7 +168,7 @@ export async function bring(first) {
   redraw();
   if (document.querySelector('#main .page') !== page) {
     focusAfter();
-  } else if (at >= 0 || same) {
+  } else if (at >= 0 || same || toBook) {
     const main = document.getElementById('main');
     if (main) {
       let done = false;
@@ -187,6 +193,7 @@ function highlightsLine(h) {
       : (h.waiting === 1 ? '1 highlight waits for its book.' : `${h.waiting.toLocaleString()} highlights wait for their book.`));
   }
   if (h.noted > 0) parts.push(h.noted === 1 ? '1 highlight has your note now.' : `${h.noted.toLocaleString()} highlights have your notes now.`);
+  if (parts.length && h.duplicates > 0) parts.push(h.duplicates === 1 ? '1 was here already.' : `${h.duplicates.toLocaleString()} were here already.`);
   if (!parts.length && h.named > 0) return h.named === 1 ? '1 waiting highlight has its book’s name now.' : `${h.named.toLocaleString()} waiting highlights have their book’s name now.`;
   if (!parts.length && h.names > 0) return `The ${h.names === 1 ? 'name of 1 book is' : `names of ${h.names.toLocaleString()} books are`} kept for your highlights.`;
   if (!parts.length) return h.duplicates > 0 ? 'Those highlights are already here.' : h.removed > 0 ? 'You removed those highlights.' : 'No highlights found in that file.';
@@ -248,10 +255,12 @@ async function send() {
   settle();
 }
 let fails = 0;
+let justChosen = false; // you just handed files in, and have not gone to look at the list of them
 /** files: [{ file, into }], into the name of the collection they go in, if any. */
 export function add(files) {
   if (!files.length) return;
   if (!waiting()) newly = true;
+  justChosen = true;
   sending.push(...files); tell(); send();
   const said = files.length > 1 ? `Adding ${count(files.length, 'file')}.` : 'Adding…';
   if (line) announce(said); else toast(said);   // the line above the shelf shows it, and says nothing by itself
@@ -438,7 +447,431 @@ export function urlLine(onToggle) {
   });
   return { el, open: openLine, close };
 }
+const MD_EXT = /\.(?:md|markdown)$/i;
+const TEXT_EXT = /\.(?:md|markdown|txt)$/i;
+const CLIPPINGS_RE = /clippings\.txt$/i;
+const IMG_EXT = /\.(?:png|jpe?g|gif|webp|svg|bmp)$/i;
+const CHAPTER_NAME_RE = /^(?:(?:ch(?:apter)?|part)[\s._-]*\d+\b|\d{1,3}[\s._-]+\S|(?:prologue|epilogue|preface|introduction|appendix)\b)/i;
+const WIKI_OR_MD_LINK_RE = /(?<!!)\[\[[^\]\n]+\]\]|(?<!!)\[[^\]]+\]\([^)]+\.(?:md|markdown)(?:#[^)]+)?\)/i;
+const FRONTMATTER_RE = /^---\r?\n[\s\S]*?\r?\n---/;
+const BODY_TAG_RE = /(?:^|[\s([{"'])#[a-zA-Z][\w/-]*/;
+
+const UNASSIGNED_CP1252 = new Set([0x81, 0x8d, 0x8f, 0x90, 0x9d]);
+const BAD_TEXT_CTRL_RE = /[\x00-\x08\x0b\x0e-\x1f\ufffd]/;
+
+function utf8CharLen(bytes, at) {
+  const lead = bytes[at];
+  const n = lead >= 0xc2 && lead <= 0xdf ? 2 : lead >= 0xe0 && lead <= 0xef ? 3 : lead >= 0xf0 && lead <= 0xf4 ? 4 : 0;
+  if (!n || at + n > bytes.length) return 0;
+  for (let k = 1; k < n; k++) {
+    const low = k === 1 && lead === 0xe0 ? 0xa0 : k === 1 && lead === 0xf0 ? 0x90 : 0x80;
+    const high = k === 1 && lead === 0xed ? 0x9f : k === 1 && lead === 0xf4 ? 0x8f : 0xbf;
+    if (!(bytes[at + k] >= low && bytes[at + k] <= high)) return 0;
+  }
+  return n;
+}
+
+/** Decode bytes of a text/Markdown file by BOM, UTF-16 heuristic, strict UTF-8, or Windows-1252.
+    Returns null when the bytes are binary or in an encoding that cannot be read reliably. */
+function decodeTextBytes(buf, { sliced = false } = {}) {
+  let bytes = new Uint8Array(buf);
+  if (!bytes.length) return '';
+  if (
+    bytes.length >= 4 &&
+    ((bytes[0] === 0xff && bytes[1] === 0xfe && bytes[2] === 0x00 && bytes[3] === 0x00) ||
+      (bytes[0] === 0x00 && bytes[1] === 0x00 && bytes[2] === 0xfe && bytes[3] === 0xff))
+  ) {
+    return null;
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    const body = sliced && (bytes.length - 2) % 2 !== 0 ? bytes.subarray(2, bytes.length - 1) : bytes.subarray(2);
+    if (body.length % 2 !== 0) return null;
+    try {
+      const text = new TextDecoder('utf-16le', { fatal: true }).decode(body);
+      return BAD_TEXT_CTRL_RE.test(text) ? null : text;
+    } catch { return null; }
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    const body = sliced && (bytes.length - 2) % 2 !== 0 ? bytes.subarray(2, bytes.length - 1) : bytes.subarray(2);
+    if (body.length % 2 !== 0) return null;
+    try {
+      const text = new TextDecoder('utf-16be', { fatal: true }).decode(body);
+      return BAD_TEXT_CTRL_RE.test(text) ? null : text;
+    } catch { return null; }
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    let body = bytes.subarray(3);
+    if (sliced) {
+      let cut = body.length;
+      while (cut > 0 && (body[cut - 1] & 0xc0) === 0x80 && body.length - cut < 3) cut--;
+      if (cut > 0 && body[cut - 1] >= 0xc2) cut--;
+      body = body.subarray(0, cut);
+    }
+    try {
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(body);
+      return BAD_TEXT_CTRL_RE.test(text) ? null : text;
+    } catch { return null; }
+  }
+  const sampleLen = Math.min(bytes.length, 256);
+  let evenNuls = 0, oddNuls = 0;
+  for (let i = 0; i < sampleLen; i++) {
+    if (bytes[i] === 0) {
+      if (i % 2 === 0) evenNuls++;
+      else oddNuls++;
+    }
+  }
+  if (sampleLen >= 16) {
+    const evenBytes = sliced && bytes.length % 2 !== 0 ? bytes.subarray(0, bytes.length - 1) : bytes;
+    if (evenBytes.length % 2 === 0 && oddNuls > sampleLen / 4 && evenNuls < 4) {
+      try {
+        const text = new TextDecoder('utf-16le', { fatal: true }).decode(evenBytes);
+        return BAD_TEXT_CTRL_RE.test(text) ? null : text;
+      } catch { return null; }
+    }
+    if (evenBytes.length % 2 === 0 && evenNuls > sampleLen / 4 && oddNuls < 4) {
+      try {
+        const text = new TextDecoder('utf-16be', { fatal: true }).decode(evenBytes);
+        return BAD_TEXT_CTRL_RE.test(text) ? null : text;
+      } catch { return null; }
+    }
+  }
+  if (sliced) {
+    let cut = bytes.length;
+    while (cut > 0 && (bytes[cut - 1] & 0xc0) === 0x80 && bytes.length - cut < 3) cut--;
+    if (cut > 0 && bytes[cut - 1] >= 0xc2) cut--;
+    bytes = bytes.subarray(0, cut);
+  }
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i];
+    if (b === 0x00 || (b >= 0x01 && b <= 0x08) || b === 0x0b || (b >= 0x0e && b <= 0x1f)) return null;
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    for (let i = 0; i < bytes.length; i++) {
+      if (UNASSIGNED_CP1252.has(bytes[i])) return null;
+    }
+    const strays = [];
+    let good = 0, strongUtf8 = 0;
+    for (let i = 0; i < bytes.length;) {
+      if (bytes[i] < 0x80) { i++; continue; }
+      const n = utf8CharLen(bytes, i);
+      if (n) {
+        good++;
+        if (n >= 3 || bytes[i] === 0xc3 || (bytes[i] === 0xc2 && bytes[i + 1] >= 0xa0)) strongUtf8++;
+      } else {
+        strays.push(i);
+      }
+      i += n || 1;
+    }
+    const old = new TextDecoder('windows-1252');
+    const repairUtf8 = (good >= 3 && good >= strays.length * 4) || (good >= 1 && strongUtf8 >= 1 && good >= strays.length);
+    if (!repairUtf8) return old.decode(bytes);
+    const utf8 = new TextDecoder('utf-8');
+    const parts = [];
+    let from = 0;
+    for (const at of strays) {
+      parts.push(utf8.decode(bytes.subarray(from, at)), old.decode(bytes.subarray(at, at + 1)));
+      from = at + 1;
+    }
+    return parts.join('') + utf8.decode(bytes.subarray(from));
+  }
+}
+
+function leftOutLine(names) {
+  if (!names.length) return '';
+  if (names.length <= 3) return ` Left out: ${names.join(', ')}.`;
+  return ` Left out: ${names.slice(0, 3).join(', ')} and ${names.length - 3} more.`;
+}
+
+function folderRelOf(item) {
+  const raw = String(item.rel || item.file.webkitRelativePath || item.file.name || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  const parts = raw.split('/').filter(Boolean);
+  if (parts.length > 1) return { folder: item.into || parts[0], inner: parts.slice(1).join('/') };
+  return { folder: item.into || '', inner: item.file.name };
+}
+
+/** Inspect a folder's files before anything is added. Returns a plan when the folder holds Markdown notes/chapters
+    (and no other books or highlight files), with the detected default ('notes' or 'book'). */
+async function inspectMarkdownFolder(all) {
+  const textFiles = [];
+  const companionFiles = [];
+  let mdCount = 0;
+  for (const x of all) {
+    const name = x.file.name || '';
+    if (TEXT_EXT.test(name) && !CLIPPINGS_RE.test(name)) {
+      textFiles.push(x);
+      if (MD_EXT.test(name)) mdCount++;
+    } else if (await belongs(x)) {
+      return null; // Contains books (EPUB/PDF/DOCX/HTML) or highlight files: keep normal Library folder import.
+    } else {
+      companionFiles.push(x);
+    }
+  }
+  if (mdCount < 1 || textFiles.length < 2) return null;
+
+  const sample = textFiles.slice(0, 60);
+  const wordCounts = [];
+  let linkedFiles = 0;
+  let noteMetaFiles = 0;
+  let chapterNamed = 0;
+  for (const item of sample) {
+    const stem = (item.file.name || '').replace(/\.[^.]+$/, '');
+    if (CHAPTER_NAME_RE.test(stem)) chapterNamed++;
+    const sliced = item.file.size > 32768;
+    const rawBuf = await (sliced ? item.file.slice(0, 32768) : item.file).arrayBuffer().catch(() => null);
+    const raw = (rawBuf && decodeTextBytes(rawBuf, { sliced })) || '';
+    const stripped = raw.replace(FRONTMATTER_RE, '');
+    const words = (stripped.trim().match(/\S+/g) || []).length;
+    wordCounts.push(words);
+    if (WIKI_OR_MD_LINK_RE.test(raw)) linkedFiles++;
+    if (FRONTMATTER_RE.test(raw) || BODY_TAG_RE.test(stripped)) noteMetaFiles++;
+  }
+  wordCounts.sort((a, b) => a - b);
+  const medianWords = wordCounts.length ? wordCounts[Math.floor(wordCounts.length / 2)] : 0;
+  const chapterRatio = sample.length ? chapterNamed / sample.length : 0;
+  const metaRatio = sample.length ? noteMetaFiles / sample.length : 0;
+
+  let defaultChoice = 'book';
+  if (linkedFiles >= 2 || (linkedFiles >= 1 && medianWords <= 800 && chapterRatio < 0.6)) {
+    defaultChoice = 'notes';
+  } else if (chapterRatio >= 0.5 && linkedFiles === 0) {
+    defaultChoice = 'book';
+  } else if (medianWords > 700 && linkedFiles === 0) {
+    defaultChoice = 'book';
+  } else if (medianWords <= 600 && (metaRatio >= 0.3 || chapterRatio < 0.5)) {
+    defaultChoice = 'notes';
+  }
+
+  const folderName = all.find(x => x.into)?.into || folderRelOf(textFiles[0]).folder || 'Notes';
+  return { folderName, textFiles, companionFiles, allFiles: all, defaultChoice };
+}
+
+async function freeNotesFolder(baseName) {
+  const clean = String(baseName || 'Notes').replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim() || 'Notes';
+  try {
+    const tree = await api('GET', '/api/notes/tree?folder=');
+    const taken = new Set((tree.folders || []).map(f => String(f.name || f.path || '').toLowerCase()));
+    if (!taken.has(clean.toLowerCase())) return clean;
+    for (let k = 2; k < 200; k++) {
+      const next = `${clean} ${k}`;
+      if (!taken.has(next.toLowerCase())) return next;
+    }
+  } catch { /* fall through */ }
+  return clean;
+}
+
+async function bringFolderAsNotes(info, leftVault) {
+  const destRoot = await freeNotesFolder(info.folderName);
+  const said = `Bringing ${count(info.allFiles.length, 'file')} into Notes…`;
+  if (line) announce(said); else toast(said);
+  let notesAdded = 0, picturesAdded = 0, otherAdded = 0;
+  let cameInClosed = false;
+  const leftOut = [];
+
+  for (const item of info.textFiles) {
+    const { inner } = folderRelOf(item);
+    const relPath = `${destRoot}/${inner}`;
+    try {
+      const content = decodeTextBytes(await item.file.arrayBuffer());
+      if (content === null) {
+        leftOut.push(item.file.name || inner);
+        continue;
+      }
+      const res = await api('POST', '/api/notes/file', { path: relPath, content, unique: true, keepClosed: true });
+      if (res?.note?.allowAgents === false) cameInClosed = true;
+      notesAdded++;
+    } catch {
+      leftOut.push(item.file.name || inner);
+    }
+  }
+  for (const item of info.companionFiles) {
+    const { inner } = folderRelOf(item);
+    const relPath = `${destRoot}/${inner}`;
+    try {
+      const buf = await item.file.arrayBuffer();
+      const res = await api('POST', `/api/notes/attachment?path=${encodeURIComponent(relPath)}&keepClosed=1`, buf, {
+        raw: true,
+        headers: { 'Content-Type': 'application/octet-stream' },
+      });
+      if (res?.note?.allowAgents === false) cameInClosed = true;
+      if (IMG_EXT.test(item.file.name || '')) picturesAdded++;
+      else otherAdded++;
+    } catch {
+      leftOut.push(item.file.name || inner);
+    }
+  }
+
+  await api('GET', '/api/notes/tree?sync=1').catch(() => {});
+  emit('notes:changed');
+  const parts = [];
+  if (notesAdded) parts.push(count(notesAdded, 'note'));
+  if (picturesAdded) parts.push(count(picturesAdded, 'picture'));
+  if (otherAdded) parts.push(count(otherAdded, 'file'));
+  const summary = parts.length
+    ? `${parts.join(' and ')} added to ${named(destRoot, 34)}.`
+    : 'Nothing could be added to Notes.';
+  const closedNote = parts.length && cameInClosed ? ' Closed to agents.' : '';
+  const tail = leftOutLine(leftOut);
+  toast(summary + closedNote + tail, leftOut.length ? 12000 : 9000, parts.length ? { label: 'Open', run: () => go('#human-memory/f/' + encodeURIComponent(destRoot)) } : null);
+  if (leftVault) toast('An Obsidian vault in that folder was left for Move in.', 9000, { label: 'Move in', run: () => go('#human-memory/movein') });
+}
+
+function bufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return window.btoa(bin);
+}
+
+async function bringFolderAsBook(info, leftVault) {
+  const said = `Adding ${named(info.folderName, 34)}…`;
+  if (line) announce(said); else toast(said);
+  try {
+    const files = [];
+    for (const item of info.textFiles) {
+      const { inner } = folderRelOf(item);
+      files.push({ relPath: inner, dataBase64: bufferToBase64(await item.file.arrayBuffer()) });
+    }
+    const assets = [];
+    for (const item of info.companionFiles) {
+      if (!IMG_EXT.test(item.file.name || '') || item.file.size > 10 * 1024 * 1024) continue;
+      const { inner } = folderRelOf(item);
+      assets.push({ relPath: inner, dataBase64: bufferToBase64(await item.file.arrayBuffer()) });
+    }
+    const res = await api('POST', '/api/import/markdown-book', {
+      title: info.folderName,
+      collections: [info.folderName],
+      files,
+      assets,
+    });
+    const chapters = Array.isArray(res.texts) ? res.texts.length : files.length;
+    const skipped = Array.isArray(res.skipped) ? res.skipped : [];
+    await refresh();
+    if (res.work?.id) await bring(res.work.id);
+    emit('import:kept');
+    const msg = `${named(res.work?.title || info.folderName, 34)} added, ${count(chapters, 'chapter')}.${leftOutLine(skipped)}`;
+    if (skipped.length || !line) toast(msg, skipped.length ? 12000 : 6000);
+    else announce(msg);
+    if (leftVault) toast('An Obsidian vault in that folder was left for Move in.', 9000, { label: 'Move in', run: () => go('#human-memory/movein') });
+  } catch (e) {
+    toast(e.message || 'That folder could not be added as a book.', 6000);
+  }
+}
+
+let closeChoice = null;
+function askMarkdownFolder(info, leftVault) {
+  closeChoice?.();
+  const host = document.getElementById('main') || document.body;
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  let closed = false;
+
+  const choose = kind => {
+    if (closed) return;
+    shut(false);
+    if (kind === 'notes') bringFolderAsNotes(info, leftVault);
+    else bringFolderAsBook(info, leftVault);
+  };
+
+  const notesBtn = h('button', {
+    type: 'button',
+    class: info.defaultChoice === 'notes' ? 'primary' : 'word',
+    'data-choice': 'notes',
+    'aria-keyshortcuts': 'n',
+    onclick: () => choose('notes'),
+  }, 'As notes', h('kbd', { 'aria-hidden': 'true' }, 'N'));
+
+  const bookBtn = h('button', {
+    type: 'button',
+    class: info.defaultChoice === 'book' ? 'primary' : 'word',
+    'data-choice': 'book',
+    'aria-keyshortcuts': 'b',
+    onclick: () => choose('book'),
+  }, 'As a book in chapters', h('kbd', { 'aria-hidden': 'true' }, 'B'));
+
+  const buttons = info.defaultChoice === 'notes' ? [notesBtn, bookBtn] : [bookBtn, notesBtn];
+  const closeBtn = closeButton(() => shut(true), { label: 'Close', compact: true });
+  const total = info.textFiles.length + info.companionFiles.length;
+  const el = calm(h('div', {
+    class: 'adding-choice even',
+    role: 'dialog',
+    'aria-label': `How to bring in ${info.folderName}`,
+    'data-default': info.defaultChoice,
+  },
+    h('span', { class: 'adding-choice-what' }, `${named(info.folderName, 34)} · ${count(total, 'file')}`),
+    h('div', { class: 'adding-choice-acts' }, ...buttons),
+    closeBtn,
+  ), { from: 'top', pace: 'quick' });
+  el.dataset.ovInstantHide = 'true';
+
+  const isTyping = node => node instanceof HTMLElement && (node.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/.test(node.tagName));
+  const otherLayerOpen = () => menuOpen() || Boolean(document.querySelector('#finder:not([hidden]), .search:not([hidden]), [role="dialog"]:not(.adding-choice):not([hidden])'));
+
+  const onKey = e => {
+    if (closed || !el.isConnected || el.hidden) { cleanup(false); return; }
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (isTyping(e.target) || isTyping(document.activeElement) || otherLayerOpen()) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); shut(true); return; }
+    if (e.key === 'n' || e.key === 'N') { e.preventDefault(); e.stopPropagation(); choose('notes'); return; }
+    if (e.key === 'b' || e.key === 'B') { e.preventDefault(); e.stopPropagation(); choose('book'); return; }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const idx = buttons.indexOf(document.activeElement);
+      if (idx >= 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        buttons[(idx + 1) % buttons.length].focus({ preventScroll: true });
+      }
+    }
+  };
+
+  let reg = null;
+  let offRoute = () => {};
+  let offSearch = () => {};
+  const cleanup = (restoreFocus) => {
+    if (closed) return;
+    closed = true;
+    offRoute();
+    offSearch();
+    document.removeEventListener('keydown', onKey, true);
+    leaveGhost(el);
+    el.remove();
+    if (closeChoice === dismiss) closeChoice = null;
+    if (restoreFocus && opener?.isConnected) opener.focus({ preventScroll: true });
+  };
+  const shut = (restoreFocus = true) => {
+    if (closed) return;
+    if (!reg?.close({ reason: 'program', restoreFocus })) cleanup(restoreFocus);
+  };
+  const dismiss = () => shut(false);
+  closeChoice = dismiss;
+
+  reg = registerOverlay({
+    el,
+    group: 'panel',
+    dismissOutside: true,
+    handleFocus: false,
+    isOpen: () => !closed && el.isConnected,
+    onClose: ({ restoreFocus }) => cleanup(restoreFocus),
+  });
+
+  host.append(el);
+  offRoute = on('route', () => shut(false));
+  offSearch = on('search:open', () => shut(false));
+  document.addEventListener('keydown', onKey, true);
+  reg.open({ from: opener, trigger: opener });
+  buttons[0].focus({ preventScroll: true });
+  announce(`${info.folderName}, ${count(total, 'file')}. Press N for notes or B for a book in chapters.`);
+}
+
 async function fromFolder(all, leftVault) {
+  const mdFolder = await inspectMarkdownFolder(all);
+  if (mdFolder) {
+    askMarkdownFolder(mdFolder, leftVault);
+    return;
+  }
   const good = [];
   for (const x of all) if (await belongs(x)) good.push(x);
   good.sort((a, b) => order(a) - order(b));
@@ -560,7 +993,7 @@ export function addingLine() {
       }
       return;
     }
-    open = true; if (closeUrl) closeUrl(); draw();
+    open = true; justChosen = false; if (closeUrl) closeUrl(); draw();
     listReg.open({ from: word, trigger: word });
     (list.querySelector('.adding-row .word, .adding-foot .word') || list).focus({ preventScroll: true });
   }

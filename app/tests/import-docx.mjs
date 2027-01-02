@@ -249,6 +249,19 @@ try {
     assert.ok(allJson.includes('sin((a+b)/2)'), `Function of fraction must wrap whole argument: ${allJson}`);
     assert.ok(allJson.includes('ln((x+1)(x\u22121))'), `Function of product of parens must wrap whole argument: ${allJson}`);
   });
+
+  await check('line breaks inside a paragraph, underline, strike-through, superscript and subscript are kept, each on its own letters', async () => {
+    const run = (t, rPr = '') => `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}<w:t xml:space="preserve">${t}</w:t></w:r>`;
+    const body = `<w:p>${run('Sign here, ')}${run('Ada Marsh', '<w:u w:val="single"/>')}${run(', keeper of the long quay and of the lamps that stand along it through the winter,')}<w:r><w:br/></w:r>${run('and not ')}${run('Owen Reed', '<w:strike/>')}${run(' or anybody else. H')}${run('2', '<w:vertAlign w:val="subscript"/>')}${run('O and x')}${run('2', '<w:vertAlign w:val="superscript"/>')}</w:p>`;
+    const { work } = await importDocxBuffer(tmpDir, makeDocxBuffer({ documentBodyXml: body }), 'signing.docx');
+    const dir = path.join(tmpDir, 'books', work.id, 'text'), blocks = [];
+    for (const f of (await fs.readdir(dir)).sort()) blocks.push(...JSON.parse(await fs.readFile(path.join(dir, f), 'utf8')).blocks);
+    const b = blocks.find((x) => x.text.startsWith('Sign here'));
+    assert.equal(b.text, 'Sign here, Ada Marsh, keeper of the long quay and of the lamps that stand along it through the winter,\nand not Owen Reed or anybody else. H2O and x2');
+    assert.equal(b.breaks, true);
+    assert.deepEqual([b.sub, b.sup].map((r) => r.map(([a, z]) => [b.text.slice(a - 1, a), b.text.slice(a, z)])), [[['H', '2']], [['x', '2']]]);
+    assert.deepEqual([b.u.map(([a, z]) => b.text.slice(a, z)), b.strike.map(([a, z]) => b.text.slice(a, z))], [['Ada Marsh'], ['Owen Reed']]);
+  });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
 }

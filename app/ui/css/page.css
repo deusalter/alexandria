@@ -42,6 +42,7 @@ html[data-theme] .book .book-title ~ .text-title { font-size: clamp(calc(24 * va
 .book:not(.ragged) :is(p.blk, .blk-quote) { word-spacing: var(--close, 0em); }   /* flow.js: a full line sets the words apart again */
 /* A chapter that runs from right to left turns the column, and a paragraph in another script itself; what stands beside keeps its side. Joined letters are not spaced, nor slanted by the computer. */
 .book[dir=rtl] { direction: ltr; } .book[dir=rtl] .column { direction: rtl; } .book :is(.blk, .text-head, .fnote):dir(rtl) { font-synthesis: none; } html .book :is(.blk, .text-head, .fnote):dir(rtl), html .book :is(.blk, .text-head, .fnote) :dir(rtl) { letter-spacing: 0 !important; }
+body > .line-measure { position: fixed; contain: strict; visibility: hidden; pointer-events: none; left: -9999px; top: 0; width: 9999px; height: 1px; overflow: hidden; }
 html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px); text-align: left; } html[data-theme] .book :is(.text-title, .book-title):dir(rtl), html[data-theme] .book .blk-h:dir(rtl) { font-family: var(--f-text); font-style: normal; line-height: 1.4; } .book .nt:dir(rtl) { width: fit-content; }
 .book.ragged .blk { text-align: start; text-wrap: pretty; }
 .book .text-head + .blk, .book .first, .book .blk-h + .blk, .book .break + .blk, .book .plate + .blk, .book .table + .blk { text-indent: 0; }
@@ -101,7 +102,8 @@ html[data-light=night] :is(.book .plate img, .ed-plate img, .near-pic) { filter:
 .near-pic { transition: transform var(--m-2, 240ms) var(--ease), filter var(--m-2, 240ms) var(--ease); } .near-pic.still { transition: none; }
 .book .table { margin: var(--line) 0; text-indent: 0; overflow-x: auto; break-inside: avoid; }
 .book table { border-collapse: collapse; margin: 0 auto; font-size: var(--t-2); line-height: 1.5; font-variant-numeric: tabular-nums lining-nums; text-align: start; border-block: 1.5px solid var(--ink); }
-.book :is(th, td) { white-space: pre-line; }   /* a line that was ended in a cell stays one */
+.book .broken, .book :is(th, td) { white-space: pre-line; }   /* a line that was ended in a cell stays one */
+.book :is(sup, sub) { font-size: .72em; line-height: 0; }
 .book th { font-weight: 400; font-style: italic; border-bottom: 1px solid var(--rule); } .book th, .book td { padding: var(--s-1) var(--s-3); text-align: start; vertical-align: top; }
 
 /* Paragraph numbers are how a note or an agent names a place. They wait in the margin until it is pointed at. */
@@ -113,6 +115,7 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 /* A key in the guide as this keyboard writes it, in front of the book's own words for it. */
 .book .key { white-space: nowrap; } .book .key::before { content: attr(data-as); } .book .key > span { display: inline-block; width: 0; height: 0; overflow: hidden; text-indent: 0; font-size: 0; font-size-adjust: none; line-height: 0; }
 .book mark.hl { cursor: pointer; padding: .06em 0; }
+.book mark[data-a]:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; } .book mark[data-a][data-quiet-focus]:focus-visible { outline: none !important; box-shadow: none !important; }
 .book mark.tx-mark { background: var(--mark-bg); color: inherit; padding: .04em 0; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .book u { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .18em; }
 
@@ -146,12 +149,14 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 /* An agent's folded note keeps its name and its first words, and what comes back where it is from; so the number beside it stays too. */
 .book :is(.gloss, .cf).folded { max-height: none; -webkit-mask-image: none; mask-image: none; }
 .book .cf.folded { overflow: visible; } .book .cf.folded :is(.cf-quote, .cf-note) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
-.book .gloss.folded > :not(.who, .gx) { display: none; }
+.book .gloss.folded > :not(.gq, .who, .gx) { display: none; }
 .book .gloss.folded:not([hidden]):has(.gf .mk-asked) { display: flex; flex-direction: column; }
-.book .gloss.folded:has(.gf .mk-asked) > .who { display: none; }
+.book .gloss.folded:has(:is(.gq, .gf) .mk-asked) > .who { display: none; }
+.book .gloss.folded > .gq { margin: 0 0 2px; }
+.book .gloss.folded > .gq .mk-asked { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .book .gloss.folded:has(.gf .mk-asked) > .gf { display: block; order: -1; margin: 0 0 2px; text-transform: none; letter-spacing: normal; color: inherit; }
 .book .gloss.folded:has(.gf .mk-asked) > .gf .mk-asked { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.book .gloss[data-two].folded:has(.mk-asked):not(:has(.gf .mk-asked)) > .who { display: none; }
+.book .gloss[data-two].folded:has(.mk-asked):not(:has(:is(.gq, .gf) .mk-asked)) > .who { display: none; }
 .book .gloss[data-two] .gx > .mk-asked { display: block; }
 .book .gloss.folded .gx { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .book .gloss:not([data-taken], [data-two]) { cursor: pointer; }
@@ -233,8 +238,8 @@ html .book.turned.full-book .reading-body { grid-template-columns: var(--open-w)
 .reading-host.turning.full-book > .turner:hover { opacity: 0; background: none; }
 .reading-host.turning.full-book > .turner.edge-off { pointer-events: none; cursor: default !important; }
 .book.turned.full-book:not(.narrow) .margin { position: absolute; top: var(--book-top, 0px); width: var(--overlay-m, 180px); z-index: 5; pointer-events: none; }
-.book.turned.full-book:not(.narrow) .margin.left { left: calc(var(--book-x, 0px) + 36 * var(--ax-scale, 1) * 1px); }
-.book.turned.full-book:not(.narrow) .margin.right { right: calc(var(--book-x, 0px) + 36 * var(--ax-scale, 1) * 1px); left: auto; margin-right: 0; }
+.book.turned.full-book:not(.narrow) .margin.left { left: calc(var(--book-x, 0px) + 26 * var(--ax-scale, 1) * 1px); }
+.book.turned.full-book:not(.narrow) .margin.right { right: calc(var(--book-x, 0px) + 26 * var(--ax-scale, 1) * 1px); left: auto; margin-right: 0; }
 .book.turned.full-book:not(.narrow) .margin > * { pointer-events: auto; }
 .book.turned.full-book.narrow .margin.left { position: absolute; left: calc(32 * var(--ax-scale, 1) * 1px); top: var(--book-top, 0px); width: 0; z-index: 6; pointer-events: none; }
 .book.turned.full-book.narrow .margin.right { position: absolute; right: calc(34 * var(--ax-scale, 1) * 1px); top: var(--book-top, 0px); width: 0; z-index: 6; pointer-events: none; }
@@ -382,6 +387,8 @@ html[data-light=night] .leaf-crease-line { stroke: color-mix(in srgb, var(--leaf
 .book:not(.reading-now) .furniture > .at-edge { display: none; }
 .reading-host { position: relative; height: 100%; overflow: hidden; --u: calc(0.0625rem * var(--ax-scale, 1)); }
 .reading-host > .page-run { height: calc(100% - 56 * var(--u, 1px)); overflow: hidden auto; overflow-anchor: none; outline: none; }
+.book.scrolled.long-scroll .column > .blk-band { display: block; margin: 0; padding: 0; content-visibility: auto; contain: layout style size; height: var(--cv-h, 3600px); overflow-clip-margin: 120px; }
+.book.scrolled.long-scroll .column > .blk-band.band-live, .book.scrolled.long-scroll.selecting-all .column > .blk-band { content-visibility: visible; contain: none; height: auto; }
 /* The words end softly at the foot, and under the bar once they have gone past it. */
 @property --fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; } @property --m { syntax: '*'; inherits: false; }   /* neither is handed down: a chapter has thousands of words to hand it to */
 .reading-host > .page-run, .desk-host > .page.writing-page { --m: linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--page-fade, 30px) - var(--fade-end)), transparent calc(100% - var(--fade-end))); -webkit-mask-image: var(--m); mask-image: var(--m); transition: --fade-top var(--m-2, 240ms) var(--ease), --fade-end var(--m-1, 120ms) var(--ease); }
@@ -390,7 +397,7 @@ html[data-light=night] .leaf-crease-line { stroke: color-mix(in srgb, var(--leaf
 .reading-host > .page-run.cut, .desk-host > .page.writing-page.cut, body.quiet .reading-host > .page-run { --fade-top: var(--page-fade, 30px); }   /* SOFT in ui/studio/index.js keeps the line you write clear of it */
 body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit-mask-image: none; mask-image: none; touch-action: none; }
 .book.turned .margin.brim { touch-action: pan-y; }
-.read-foot { position: absolute; inset: auto 0 0 0; z-index: 20; height: calc(48 * var(--u, 1px)); display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; column-gap: var(--s-3); align-items: center; padding: 0 var(--edge, 52px); color: var(--ground-soft); pointer-events: none; }
+.read-foot { position: absolute; inset: auto 0 3px 0; z-index: 21; height: calc(48 * var(--u, 1px) - 3px); display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; column-gap: var(--s-3); align-items: center; padding: 0 var(--edge, 52px); color: var(--ground-soft); pointer-events: none; }
 .read-foot > * { pointer-events: auto; } .read-foot .acts { justify-self: start; display: flex; gap: var(--s-1); margin-inline-start: calc(-1 * var(--s-2)); transition: opacity var(--m-2, 240ms) var(--ease); } .read-foot .acts.far { justify-self: end; justify-content: flex-end; margin: 0 calc(-1 * var(--s-2)) 0 0; }
 .read-foot button { font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); min-height: var(--control-h, 36px); padding: 0 var(--s-2); color: var(--ground-ink); white-space: nowrap; }
 .read-foot button:hover { background: var(--wash-1); } .read-foot button[aria-expanded=true] { background: var(--wash-2); box-shadow: inset 0 -2px 0 var(--accent); }
@@ -418,6 +425,7 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .read-foot .middle { min-width: 0; display: grid; justify-items: center; } .read-foot .middle > * { grid-area: 1 / 1; }
 .read-place { font-family: var(--f-text); font-size: var(--t-2); line-height: var(--l-2); font-variant-numeric: oldstyle-nums; color: var(--ground-soft); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .reading-host .read-place { position: relative; display: flex; align-items: center; overflow: visible; transform: translateX(var(--tail-shift, 0px)); } .reading-host .read-place > :is(.read-book, .read-name, .way-back) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .reading-host .read-place:has(> .way-back:not([hidden])) > .read-book { min-width: 10ch; } .reading-host .read-place > .way-back { flex: 0 3 auto; min-width: 7ch; max-width: calc(250 * var(--u, 1px)); } .read-n { flex: none; }   /* a long name gives way, a number is never cut */
+.reading-host.desk-host .read-place { overflow: hidden; transform: none; }   /* the Studio has no tail that hangs out: what does not fit is cut, never laid over a button */
 .reading-host .read-tail { position: absolute; inset-inline-start: 100%; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; white-space: nowrap; }
 .reading-host:not(.desk-host) > .read-foot.foot-flow .read-place { overflow: hidden; transform: none; }
 .reading-host:not(.desk-host) > .read-foot.foot-flow .read-tail { position: static; flex: none; transform: none; }
@@ -479,11 +487,12 @@ html[data-light=night] .ocr-crop canvas { filter: brightness(.8) sepia(.14); }
 .book .scanned button:hover { color: var(--accent-ink); }
 
 /* The line of the book, along the very edge. Pressing it goes there. */
-.read-thread { position: absolute; inset: auto 0 0 0; height: 3px; z-index: 21; color: color-mix(in srgb, var(--ground-ink) 24%, transparent); cursor: pointer; transition: height var(--m-1, 120ms); }
+.read-thread { position: absolute; inset: auto 0 0 0; height: 3px; z-index: 20; color: color-mix(in srgb, var(--ground-ink) 24%, transparent); cursor: pointer; transition: height var(--m-1, 120ms); }
 .read-thread::before { content: ""; position: absolute; inset: -9px 0 0 0; } .read-thread:hover { height: 7px; }
 .read-thread svg { position: absolute; inset: 0; height: 100%; width: 100%; } .read-thread .read { color: var(--accent); clip-path: inset(0 calc(100% - var(--at, 0) * 100%) 0 0); }
 .read-thread i { position: absolute; bottom: 0; width: 3px; height: 11px; margin-left: -1px; background: var(--p-you); }
-.thread-label { position: absolute; z-index: 22; bottom: calc(14 * var(--u, 1px)); font-family: var(--f-text); font-size: var(--t-2); line-height: var(--l-2); padding: var(--s-1) var(--s-3); background: var(--leaf); color: var(--ink); border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); white-space: nowrap; pointer-events: none; }
+.thread-label { position: absolute; z-index: 22; bottom: calc(54 * var(--u, 1px)); font-family: var(--f-text); font-size: var(--t-2); line-height: var(--l-2); padding: var(--s-1) var(--s-3); background: var(--leaf); color: var(--ink); border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); white-space: nowrap; pointer-events: none; }
+.desk-host.away > .thread-label, body.book-away .reading-host.turning.full-book > .thread-label, .reading-host:has(> .read-foot[hidden]) > .thread-label { bottom: calc(14 * var(--u, 1px)); }
 .thread-label:has(.thread-words) { width: min(46ch, 100% - 16px); } .thread-label > * { display: block; overflow: hidden; text-overflow: ellipsis; } .thread-label:has(.thread-words) .thread-name { font-style: italic; color: var(--ink-soft); }
 
 /* A bookmark hangs from the head of the page. */
@@ -526,12 +535,14 @@ html[data-theme] .reading-host .selbar, html[data-theme] .reading-host .selbar b
 .sel-more[aria-expanded=true]::before { transform: rotate(-135deg); }
 html[data-theme] .reading-host .selbar { padding: var(--s-1); gap: 0; font-size-adjust: .47; font-size: var(--t-2); }
 html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1px)); padding: 0 var(--s-3); font-size: var(--t-2); line-height: var(--l-2); font-family: var(--f-label); white-space: nowrap; border: 0; }
-.folded-left .margin > .gloss > :not(.who, .gx) { display: none; }
+.folded-left .margin > .gloss > :not(.gq, .who, .gx) { display: none; }
 .folded-left .margin > .gloss:not([hidden]):has(.gf .mk-asked) { display: flex; flex-direction: column; }
-.folded-left .margin > .gloss:has(.gf .mk-asked) > .who { display: none; }
+.folded-left .margin > .gloss:has(:is(.gq, .gf) .mk-asked) > .who { display: none; }
+.folded-left .margin > .gloss > .gq { margin: 0 0 2px; }
+.folded-left .margin > .gloss > .gq .mk-asked { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .folded-left .margin > .gloss:has(.gf .mk-asked) > .gf { display: block; order: -1; margin: 0 0 2px; text-transform: none; letter-spacing: normal; color: inherit; }
 .folded-left .margin > .gloss:has(.gf .mk-asked) > .gf .mk-asked { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.folded-left .margin > .gloss[data-two]:has(.mk-asked):not(:has(.gf .mk-asked)) > .who { display: none; }
+.folded-left .margin > .gloss[data-two]:has(.mk-asked):not(:has(:is(.gq, .gf) .mk-asked)) > .who { display: none; }
 .folded-left .margin > .gloss[data-two] .gx > .mk-asked { display: block; }
 .folded-left .margin > .gloss .gx { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
 
@@ -700,13 +711,7 @@ html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-hei
 .type-choices { padding-top: var(--s-2); border-top: 1px solid var(--rule); color: var(--ink-soft); gap: var(--s-1); }
 .type-choices button { padding-inline: var(--s-1); }
 .type-choices button:is([aria-checked=true],[aria-pressed=true]) { background: none; box-shadow: none; color: var(--accent-ink); text-decoration: underline; text-underline-offset: .24em; }
-@media (min-width: 62em) {
-  .reading-host:not(.turning,.beside,.desk-beside *):has(> .type-sheet:not([hidden])) > .page-run { width: min(59%, 100% - 450px); }
-  .reading-host:not(.turning,.beside,.desk-beside *):has(> .type-sheet:not([hidden])) > .page-run .book.scrolled:not(.narrow) .reading-body {
-    grid-template-columns: minmax(0, var(--margin-w)) minmax(0, min(var(--measure), calc(100% - 2 * var(--gutter)))) minmax(0, var(--margin-w));
-  }
-}
-@media print { .original, .leaf-no, .read-foot, .read-thread, .page-panel, .type-line, .selbar, .ocr-notice, .ocr-crop { display: none; } }
+@media print { .original, .leaf-no, .read-foot, .read-thread, .page-panel, .type-line, .selbar, .ocr-notice, .ocr-crop { display: none; } .book.scrolled.long-scroll .column > .blk-band { content-visibility: visible; contain: none; height: auto; } }
 
 /* After the last words: what to read next, bound as the theme binds it (js/places/book-end.js). */
 .book .book-end { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 calc(var(--line) * .8); margin-top: calc(var(--line) * 3); break-inside: avoid; text-indent: 0; text-align: start; }

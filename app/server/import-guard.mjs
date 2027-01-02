@@ -307,7 +307,7 @@ export async function resolveSafeImportPath(
     const header = Buffer.alloc(4);
     const { bytesRead } = await fh.read(header, 0, 4, 0);
     if (bytesRead < 4 || !hasZipMagic(header)) {
-      throw httpError(400, 'File is not a valid EPUB archive (missing ZIP header).');
+      throw httpError(400, 'This file is damaged, or is not really an EPUB.');
     }
   } catch (err) {
     if (err && err.statusCode) throw err;
