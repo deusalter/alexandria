@@ -828,7 +828,7 @@ html[data-theme=zwischenraum] #finder .fi-field {
   padding-top: calc(10 * var(--u));
 }
 html[data-theme=zwischenraum] #finder .fi-field:has(input:focus-visible) {
-  box-shadow: none;
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--focus, var(--accent)) 60%, transparent);
 }
 html[data-theme=zwischenraum] #finder .fi-field input {
   color: #f2ece0;
@@ -948,10 +948,6 @@ html[data-nav="left"][data-theme=zwischenraum] #rail-here .rh-item {
   max-width: calc(100% - 6px);
   margin-inline-start: 6px;
   padding-inline-start: calc(var(--rail-pad) - var(--s-2) - 6px);
-}
-html[data-nav="left"][data-theme=zwischenraum] #rail-here.is-studio .rh-tools-grid .rh-item {
-  width: 100%;
-  max-width: none;
 }
 html[data-nav="left"][data-theme=zwischenraum] #tools { border-top-color: transparent; }
 html[data-nav="left"][data-theme=zwischenraum] #places :is(.place, .rail-morning) {

@@ -29,6 +29,23 @@ export function boundWidth(b, h, u, maxW = Infinity) {
   return Math.min(maxW, Math.round(imgH * ratio + m.spineW + m.blockW + 2 * m.pad));
 }
 
+/** Shorten any single word that still exceeds maxLen (even at the smallest spine/cover font size)
+    with an ellipsis instead of letting CSS wrap a single orphan letter onto the next line. */
+export function safeTitleWords(title, maxLen, px, measure) {
+  if (!title || !measure || !(maxLen > 0)) return title;
+  const limit = maxLen * .94;
+  return String(title).split(/(\s+)/).map((tok) => {
+    if (!tok || /^\s+$/.test(tok) || measure(tok, px) <= limit) return tok;
+    let lo = 1, hi = tok.length - 1, best = 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (measure(tok.slice(0, mid) + '…', px) <= limit) { best = mid; lo = mid + 1; }
+      else hi = mid - 1;
+    }
+    return tok.slice(0, Math.max(1, best)).replace(/[-–—.,;:]+$/, '') + '…';
+  }).join('');
+}
+
 /** A title as it stands on a spine. One that would take more than four or five lines ends after the words that fit. */
 export function spineTitle(title) {
   if (title.length <= 125) return title;
@@ -78,10 +95,10 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
 
   function lay(mode, rowH, growth, base, facing = new Set(), big = 1, limit = (air < 100 ? 560 : 420) * u, stopRows = Infinity, stopWidth = Infinity) {
     const top = Math.min(limit, rowH - growth - base), k = top / 250;
-    let row = { books: [], names: [], runs: [] }, x = 0, named = -Infinity;
+    let row = { books: [], names: [], runs: [], group: '', groupRow: 0, continued: false }, x = 0, named = -Infinity;
     const rows = [row], wide = (mode === 'faces' ? 28 : 12) * u;
     outer: for (const g of sets) {
-      const wideName = groups.length > 1 && g.name ? nameWide(g.name) : 0; let first = true;
+      const wideName = groups.length > 1 && g.name ? nameWide(g.name) : 0; let first = true, headRow = 0;
       let stack;
       const firstFace = room && mode === 'case' ? g.books.findIndex(b => !b.least) : -1, feature = firstFace < 0 ? 3 : firstFace;
       const pile = room && mode === 'case' && g.name === 'Waiting' && g.books.length >= 3 ? g.books.slice(0, 3) : [];
@@ -91,7 +108,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
         const caseBook = room && mode === 'case' && top >= 145 * u && W > 400 * u;
         const flat = caseBook && fitsPile && i < 3;
         const face = mode === 'faces' || facing.has(b.id) || (caseBook && !flat && (g.name === 'Reading' && i < 4 || i % 19 === feature && top * FACE >= b.least));
-        let label = false, h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(big < 1 ? 12.5 : 15, Math.min(18, (b.thick || 20) * .34) * big) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = face && !flat && b.pic ? boundWidth(b, h, u, W) : h * FACE;
+        let label = false, h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(big < 1 ? 12.5 : 15, Math.min(21, (b.thick || 20) * Math.max(1, k) * .38) * big) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = face && !flat && b.pic ? boundWidth(b, h, u, W) : h * FACE;
         if (flat) {
           h = Math.min(top / 3 - 4 * u, (39 + (b.thick || 20) / 3) * u);
           w = span - i * 7 * u;
@@ -105,17 +122,17 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
           const words = wordsOf(b);
           const avail = () => h - Math.max(26 * u, h * .092);
           const fit = () => { lines = linesOfWords(words, px, avail() / (journal ? 1.11 : 1.06), measure); }; // letters are cut a little differently at every size, and a word that just fits stays whole
-          // A word that does not fit makes the book taller, then its letters smaller; only then is it broken.
+          // A word that does not fit makes the book taller, then its letters smaller; only then is it ellipsized.
           let maxW = 0; for (const word of words) { const m = measure(word, px); if (m > maxW) maxW = m; }
-          const long = maxW * 1.03;
+          const long = maxW * 1.07;
           if (long > avail()) h = Math.min(top, Math.max(long + 26 * u, long / .908));
-          if (long > avail()) px = Math.max(Math.min(px, 10.5 * u), px * avail() / long);
+          if (long > avail()) px = Math.max(Math.min(px, 8.5 * u), px * avail() / long);
           fit();
           if (lines > 2) { h = top; fit(); }                    // a long title makes a tall book
           if (lines > 3 && px > 13 * u) { px = 13 * u; fit(); }
           // Room above and below a pasted label for the two bands and the binder's stamp.
-          if (journal && !b.id.startsWith('ms-') && (b.title.length + b.id.charCodeAt(b.id.length - 1)) % 4 === 0 && long < h * .38) {
-            const inField = linesOfWords(words, px, h * .40, measure);
+          if (journal && !b.id.startsWith('ms-') && (b.title.length + b.id.charCodeAt(b.id.length - 1)) % 4 === 0 && long < h * .34) {
+            const inField = linesOfWords(words, px, h * .36, measure);
             if (inField <= 3) { label = true; lines = inField; }
           }
           lines = Math.min(12, lines);
@@ -126,11 +143,12 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
         const lean = caseBook && first && last && !flat && !face && start;
         const gap = !last ? 0 : first ? Math.max(mode === 'faces' ? wide : 0, lean ? Math.max(apart * u, h * .07) : apart * u, named + 1 - x) : face || last.face ? wide : 3 * u;
         if (mode !== 'row' && last && x + gap + Math.max(w, start ? wideName : 0) > W) {
-          row = { books: [], names: [], runs: [] }; rows.push(row); x = 0; named = -Infinity; first = true;
+          row = { books: [], names: [], runs: [], group: '', groupRow: 0, continued: false }; rows.push(row); x = 0; named = -Infinity; first = true;
           if (rows.length > stopRows) break outer;
         } else x += gap;
         // A group is named once, over its first row; a continuation row reads as one shelf.
-        if (start && g.name) { row.names.push({ x, name: g.name }); named = x + wideName + 14 * u; row.wide = x + wideName; }
+        if (start && g.name) { headRow = rows.length - 1; row.names.push({ x, name: g.name }); named = x + wideName + 14 * u; row.wide = x + wideName; }
+        if (!row.books.length && g.name) { row.group = g.name; row.groupRow = headRow; row.continued = !start; }
         if (first) row.runs.push({ x });
         first = false;
         if (flat) stack = { x, rise: h + 2 * u };
@@ -492,15 +510,19 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
     : Math.min(air + h * 1.3 + gy, maxRowH)
   );
   let i = 0;
-  sets.forEach((g, j) => g.ids.forEach((id, k) => {
-    const x = (i % at.c) * pitch(at.c, at.w);
-    if (i % at.c === 0) rows.push({ books: [], names: [], runs: [], end: 0 });
-    const r = rows.at(-1);
-    if (k === 0 && g.name) { const w = wide(j, at.c, at.w), all = lines(g.name, w), own = Math.min(3, all); r.names.push({ x, name: g.name, y: (deep - own) * line, w: own > 1 ? w - .5 : 0, cut: all > 3 }); } // all of them end just above their books
-    if (k === 0 || i % at.c === 0) r.runs.push({ x });
-    r.books.push({ id, x, w: at.w, h, px: 0, lines: 1, face: false });
-    r.end = r.runs.at(-1).end = x + at.w; i++;
-  }));
+  sets.forEach((g, j) => {
+    let headRow = 0;
+    g.ids.forEach((id, k) => {
+      const x = (i % at.c) * pitch(at.c, at.w);
+      if (i % at.c === 0) rows.push({ books: [], names: [], runs: [], end: 0, group: '', groupRow: 0, continued: false });
+      const r = rows.at(-1);
+      if (k === 0 && g.name) { headRow = rows.length - 1; const w = wide(j, at.c, at.w), all = lines(g.name, w), own = Math.min(3, all); r.names.push({ x, name: g.name, y: (deep - own) * line, w: own > 1 ? w - .5 : 0, cut: all > 3 }); } // all of them end just above their books
+      if (i % at.c === 0 && g.name) { r.group = g.name; r.groupRow = headRow; r.continued = k > 0; }
+      if (k === 0 || i % at.c === 0) r.runs.push({ x });
+      r.books.push({ id, x, w: at.w, h, px: 0, lines: 1, face: false });
+      r.end = r.runs.at(-1).end = x + at.w; i++;
+    });
+  });
   if (middle && rows.length === 1 && sets.length < 2) { const by = (W - rows[0].end) / 2; for (const list of [rows[0].books, rows[0].runs]) for (const o of list) { o.x += by; if (o.end) o.end += by; } rows[0].end += by; }
   const base = rowH - air - h;
   const shown = whole ? Math.max(1, Math.floor((caseH + 2) / rowH)) : 1;

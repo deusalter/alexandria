@@ -345,6 +345,155 @@ try {
     }
   });
 
+  await runner.check('colour precedence: person-chosen spine colour wins over sampled picture colour (shelf, facing pile, reload, day & night), and unsampleable pictures fall back to theme dye', async () => {
+    const parseRgb = (str) => {
+      const s = String(str || '');
+      const srgb = s.match(/color\(\s*srgb\s+([\d.eE+-]+)\s+([\d.eE+-]+)\s+([\d.eE+-]+)/);
+      if (srgb) return [+srgb[1] * 255, +srgb[2] * 255, +srgb[3] * 255];
+      const m = s.match(/rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)/);
+      return m ? [+m[1], +m[2], +m[3]] : null;
+    };
+    const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    // Pick a real pictured seed book (prefer The Divine Comedy, else first pictured)
+    const target = pictured.find(w => /divine-comedy/i.test(w.id)) || pictured[0];
+    const wid = target.id;
+
+    const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    try {
+      // 1. Before choosing a colour: open the shelf in Mordant day and record the picture-sampled binding colour.
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#library`, { timeout: 30000 });
+      await page.waitForSelector(`#book-${wid}`);
+      await page.locator(`#book-${wid}`).click();
+      await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-cover .st-bound-img');
+      await page.waitForFunction(() => {
+        const img = document.querySelector('.lib-flap-cover .st-bound-img');
+        const b = document.querySelector('.lib-flap-cover .st-bound');
+        return img && img.complete && img.naturalWidth > 0 && b && b.dataset.colorSource === 'picture';
+      });
+      const beforeFlap = await page.evaluate(() => ({
+        board: getComputedStyle(document.querySelector('.lib-flap-cover .st-bound-board')).backgroundColor,
+        source: document.querySelector('.lib-flap-cover .st-bound').dataset.colorSource,
+      }));
+      assert.equal(beforeFlap.source, 'picture', 'Unedited pictured book should bind from sampled picture');
+
+      // 2. Open Edit details -> Spine -> choose Moss (#55643a) or Crimson (#7a2520) contrasting with sampled colour.
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#book/${wid}`, { timeout: 30000 });
+      await page.waitForSelector('.det-edit, button:has-text("Edit details")');
+      await page.locator('button:has-text("Edit details")').first().click();
+      await page.waitForSelector('.det-cloth button[role="radio"]');
+      // Choose a swatch far from beforeFlap (Moss #55643a or Oxblood/Crimson if already greenish)
+      const beforeRgb = parseRgb(beforeFlap.board);
+      const wantName = beforeRgb && beforeRgb[1] > beforeRgb[0] && beforeRgb[1] > beforeRgb[2] ? 'Oxblood' : 'Moss';
+      const swatch = page.locator(`.det-cloth button[aria-label="${wantName}"], .det-cloth button[title="${wantName}"]`).first();
+      const chosenBtn = (await swatch.count()) ? swatch : page.locator('.det-cloth button[role="radio"]').last();
+      const chosenHex = await chosenBtn.getAttribute('data-id');
+      await chosenBtn.click();
+      await page.waitForTimeout(250);
+
+      // Helper to read shelf + facing-pile (details flap) bound board colour & source
+      const checkBound = async (theme, light, stage) => {
+        await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#library`, { timeout: 30000 });
+        await page.waitForSelector(`#book-${wid}`);
+        // Click once to open the facing cover in the details flap (coverOnly), and ensure target is also facing on the shelf if in row/faces mode
+        await page.locator(`#book-${wid}`).click();
+        await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-cover .st-bound-img');
+        await page.waitForTimeout(200);
+        const res = await page.evaluate((id) => {
+          const flapBound = document.querySelector('.lib-flap-cover .st-bound');
+          const flapBoard = document.querySelector('.lib-flap-cover .st-bound-board');
+          const shelfBook = document.querySelector(`#book-${id}`);
+          const shelfBound = shelfBook?.querySelector('.st-bound');
+          const shelfBoard = shelfBook?.querySelector('.st-bound-board');
+          const w = window.ALEXANDRIA?.get?.(id);
+          return {
+            edited: Boolean(w?.spineColorEdited),
+            spineColor: w?.spineColor || '',
+            flapSource: flapBound?.dataset.colorSource || null,
+            flapBg: flapBoard ? getComputedStyle(flapBoard).backgroundColor : null,
+            shelfSource: shelfBound?.dataset.colorSource || null,
+            shelfBg: shelfBoard ? getComputedStyle(shelfBoard).backgroundColor : null,
+          };
+        }, wid);
+        assert.equal(res.edited, true, `${stage} ${theme}/${light}: spineColorEdited must be true`);
+        assert.equal(res.spineColor.toLowerCase(), chosenHex.toLowerCase(), `${stage} ${theme}/${light}: spineColor mismatch`);
+        assert.equal(res.flapSource, 'chosen', `${stage} ${theme}/${light}: details flap must use chosen colour, got ${res.flapSource}`);
+        const flapRgb = parseRgb(res.flapBg);
+        assert.ok(flapRgb, `${stage} ${theme}/${light}: flap board colour readable`);
+        if (light === 'day' && theme === 'mordant') {
+          assert.ok(dist(flapRgb, beforeRgb) >= 14,
+            `${stage} ${theme}/${light}: chosen colour (${res.flapBg}) did not override sampled picture colour (${beforeFlap.board})`);
+        }
+        if (res.shelfSource) {
+          assert.equal(res.shelfSource, 'chosen', `${stage} ${theme}/${light}: shelf face must use chosen colour`);
+        }
+      };
+
+      // Check immediately (without reload) on shelf & details flap, day & night, Mordant & Legenda
+      await checkBound('mordant', 'day', 'before-reload');
+      await checkBound('legenda', 'night', 'before-reload');
+
+      // Check on facing pile (3-book faces mode where target stands face-out on the shelf) AND after full reload!
+      await page.reload({ waitUntil: 'load', timeout: 30000 });
+      await checkBound('mordant', 'day', 'after-reload');
+      await checkBound('mordant', 'night', 'after-reload');
+      await checkBound('legenda', 'day', 'after-reload');
+      await checkBound('legenda', 'night', 'after-reload');
+
+      // Check facing pile (few books -> faces mode) with real reloaded corpus: target stands face-out on shelf
+      const reloadedCorpus = await (await fetch(srv.baseUrl + '/api/corpus.js', { headers: srv.headers })).text();
+      const pileBody = reloadedCorpus + `;(() => {
+        const A = ALEXANDRIA, keep = A.works.filter(w => w.id === ${JSON.stringify(wid)} || (w.cover && w.id !== ${JSON.stringify(wid)})).slice(0, 3);
+        A.works.splice(0, A.works.length, ...keep);
+        if (A.reindex) A.reindex();
+      })();`;
+      await page.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: pileBody }));
+      for (const [theme, light] of [['mordant', 'day'], ['mordant', 'night'], ['legenda', 'day'], ['legenda', 'night']]) {
+        await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#library`, { timeout: 30000 });
+        await page.waitForSelector(`#book-${wid}.face .st-bound-img`);
+        await page.waitForTimeout(180);
+        const pile = await page.evaluate((id) => {
+          const b = document.querySelector(`#book-${id} .st-bound`);
+          const board = document.querySelector(`#book-${id} .st-bound-board`);
+          return { source: b?.dataset.colorSource || null, bg: board ? getComputedStyle(board).backgroundColor : null };
+        }, wid);
+        assert.equal(pile.source, 'chosen', `facing-pile ${theme}/${light}: chosen colour must win on face-out shelf book`);
+        if (theme === 'mordant' && light === 'day') {
+          assert.ok(dist(parseRgb(pile.bg), beforeRgb) >= 14,
+            `facing-pile ${theme}/${light}: chosen colour (${pile.bg}) did not override sampled picture colour (${beforeFlap.board})`);
+        }
+      }
+      await page.unroute('**/api/corpus.js*');
+
+      // 3. Tier 3 fallback: unsampleable (fully transparent) cover picture with no user choice falls back to theme dye.
+      const clearSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900" viewBox="0 0 600 900"></svg>';
+      const tier3Work = [{
+        ...target, id: 'w-clear-pic', workId: 'w-clear-pic', title: 'Transparent Plate', pages: 240,
+        spineMm: 18, heightMm: 225, spineColor: '#203860', spineColorEdited: false, status: 'unread', progress: 0,
+        cover: { file: 'cover.svg', width: 600, height: 900 },
+      }];
+      await page.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: withWorks(tier3Work) }));
+      await page.route('**/api/works/w-clear-pic/cover*', r => r.fulfill({ contentType: 'image/svg+xml', body: clearSvg }));
+      const dyeBgs = {};
+      for (const theme of ['legenda', 'fairsheet']) {
+        await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint#library`, { timeout: 30000 });
+        await page.waitForSelector('#book-w-clear-pic.face .st-bound-img');
+        await page.waitForTimeout(200);
+        const info = await page.evaluate(() => ({
+          source: document.querySelector('#book-w-clear-pic .st-bound')?.dataset.colorSource || null,
+          bg: getComputedStyle(document.querySelector('#book-w-clear-pic .st-bound-board')).backgroundColor,
+        }));
+        assert.equal(info.source, 'theme', `${theme}: unsampleable transparent picture must fall back to theme dye`);
+        dyeBgs[theme] = parseRgb(info.bg);
+      }
+      assert.ok(dist(dyeBgs.legenda, dyeBgs.fairsheet) >= 8,
+        `Tier 3 theme dye fallback must reflect each theme's own dye (legenda=${dyeBgs.legenda}, fairsheet=${dyeBgs.fairsheet})`);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   await runner.check('1,500 books with bound picture covers scroll as smoothly as without pictures across stand and Mordant shelves', async () => {
     const colors = ['#2b3b4e', '#5a2d28', '#2f4a3c', '#4a3d52', '#6b5335', '#2c3d3f', '#5e4934', '#38414a'];
     const readingIds = pictured.slice(0, 4).map(w => w.id);

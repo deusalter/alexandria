@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { safeResolve, ensureDir, atomicWriteFile, atomicWriteJson, readJsonIfExists } from '../fs-atomic.mjs';
+import { httpReadError, isUnreadableFileError } from '../sync/unreadable.mjs';
 import { httpError } from '../http.mjs';
 import { wrote } from '../writers.mjs';
 import { rememberFormerTitles } from '../memory/closed-names.mjs';
@@ -218,7 +219,8 @@ export async function updateWorkMeta(archiveDir, workId, patch, { userEdit = tru
     let existing = null;
     try {
       existing = await readJsonIfExists(metaPath, null);
-    } catch {
+    } catch (err) {
+      if (isUnreadableFileError(err)) throw httpReadError(`books/${safeId}/meta.json`, err);
       throw httpError(400, 'Book details file is damaged and cannot be read.');
     }
     if (!existing || typeof existing !== 'object' || Array.isArray(existing)) {
@@ -325,6 +327,7 @@ export async function updateWorkMeta(archiveDir, workId, patch, { userEdit = tru
         throw httpError(400, 'Spine color must be a six-digit hex value like #3d4c53.');
       }
       next.spineColor = patch.spineColor.trim().toLowerCase();
+      if (userEdit) next.spineColorEdited = true;
       markEdited('spineColor');
     }
     if (has('binding')) {
@@ -390,7 +393,8 @@ export async function setWorkCover(archiveDir, workId, buffer) {
     let existing = null;
     try {
       existing = await readJsonIfExists(metaPath, null);
-    } catch {
+    } catch (err) {
+      if (isUnreadableFileError(err)) throw httpReadError(`books/${safeId}/meta.json`, err);
       throw httpError(400, 'Book details file is damaged and cannot be read.');
     }
     if (!existing || typeof existing !== 'object' || Array.isArray(existing)) {
@@ -403,6 +407,7 @@ export async function setWorkCover(archiveDir, workId, buffer) {
     await atomicWriteFile(safeResolve(bookDir, coverFile), checked.buffer);
 
     const dominant = extractDominantSpineColor(checked.buffer, checked.ext);
+    const keepChosen = Boolean(existing.spineColorEdited || existing.fieldEdits?.spineColor);
     const next = {
       ...existing,
       id: existing.id || safeId,
@@ -412,7 +417,7 @@ export async function setWorkCover(archiveDir, workId, buffer) {
         height: checked.height ?? null,
       },
       coverCustom: true,
-      ...(dominant ? { spineColor: dominant } : {}),
+      ...(!keepChosen && dominant ? { spineColor: dominant } : {}),
     };
     await atomicWriteJson(metaPath, next);
     return { work: next };
@@ -430,7 +435,8 @@ export async function deleteWorkCover(archiveDir, workId) {
     let existing = null;
     try {
       existing = await readJsonIfExists(metaPath, null);
-    } catch {
+    } catch (err) {
+      if (isUnreadableFileError(err)) throw httpReadError(`books/${safeId}/meta.json`, err);
       throw httpError(400, 'Book details file is damaged and cannot be read.');
     }
     if (!existing || typeof existing !== 'object' || Array.isArray(existing)) {

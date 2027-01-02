@@ -4305,7 +4305,7 @@ function detectFormat(filename, explicitFormat) {
   if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'markdown';
   if (lower.endsWith('.txt')) return 'text';
   if (lower.endsWith('.scriv.zip') || lower.endsWith('.zip')) return 'scrivener-zip';
-  throw httpError(400, `Unsupported draft file extension: ${path.extname(lower) || '(none)'}`);
+  throw httpError(400, `A draft comes in from a Word, Markdown or text file, or a Scrivener project${path.extname(lower) ? `, not from ${path.extname(lower)}` : ''}.`);
 }
 
 export async function parseDraftBuffer(buffer, filename, options = {}) {

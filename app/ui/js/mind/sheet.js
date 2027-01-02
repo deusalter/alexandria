@@ -114,6 +114,16 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
   /** Where a place in the page as drawn is in the source now. */
   const moved = at => (at > editedAt ? at + src.length - painted.length : at);
 
+  const BODY_TAG_RE = /(?<=^|[\s([{"'“‘.,;:!?])#([\p{L}\p{N}_/-]*\p{L}[\p{L}\p{N}_/-]*)/gu;
+  const bodyTagsOf = () => {
+    const out = new Set();
+    for (const b of blocks) {
+      if (b.kind === 'front' || b.kind === 'code' || b.kind === 'indented' || b.kind === 'math' || b.kind === 'comment') continue;
+      const chunk = src.slice(b.start, b.end);
+      for (const m of chunk.matchAll(BODY_TAG_RE)) out.add(m[1].toLowerCase());
+    }
+    return out;
+  };
   /** What stands on the page in place of the block under your hands: your words, or the table they are in. */
   const held = () => open && (open.cell ? open.cell.td.closest('.md-block') : open.box);
   function paint() {
@@ -122,13 +132,24 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
     blocks = blocksOf(src);
     const links = linksByName(src),
       led = JSON.stringify([...links]),
-      wordsOf = b => src.slice(b.start, b.end);
+      wordsOf = b => src.slice(b.start, b.end),
+      hasFrontBlock = blocks[0]?.kind === 'front',
+      headingNow = hasFrontBlock && ctx.heading ? String(typeof ctx.heading === 'function' ? ctx.heading() : ctx.heading || '').trim() : '',
+      bodyTags = hasFrontBlock && ctx.heading ? bodyTagsOf() : null,
+      datesNow = hasFrontBlock && ctx.fileDates ? (typeof ctx.fileDates === 'function' ? ctx.fileDates() : ctx.fileDates) : null,
+      dayKey = ms => {
+        const n = Number(ms);
+        if (!Number.isFinite(n) || n <= 0) return '';
+        const d = new Date(n);
+        return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}/${d.toISOString().slice(0, 10)}`;
+      },
+      frontSig = bodyTags ? `\x1f${headingNow.toLowerCase()}\x1f${[...bodyTags].sort().join(',')}\x1f${dayKey(datesNow?.created)}\x1f${dayKey(datesNow?.updated)}` : '';
     // A block that reads the same is the same element: a long page keeps its place, and only what changed is drawn. Those
     // above what you wrote and those below it are known by where they stand, the others by what they say.
     const fresh = [],
       want = [],
       mine = held(),
-      reading = blocks.map(b => b.kind + wordsOf(b) + (links.size && wordsOf(b).includes(']') ? led : '')), // where a link by a name leads stands in another block
+      reading = blocks.map(b => b.kind + wordsOf(b) + (b.kind === 'front' ? frontSig : '') + (links.size && wordsOf(b).includes(']') ? led : '')), // where a link by a name leads stands in another block
       known = new Map(), // the number of a block → the element it was
       kids = [...el.children].filter(d => d !== end && d !== commentCue);
     let top = 0,
@@ -143,7 +164,8 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       const reads = reading[i];
       let d = known.get(i) || had.get(reads)?.shift();
       if (!d) {
-        d = draw({ ...b, start: 0, end: b.end - b.start }, wordsOf(b), { ...ctx, links, tick: (at, on) => tick(d, at, on) });
+        const blockCtx = b.kind === 'front' && ctx.heading ? { ...ctx, links, quietFront: true, bodyTags, tick: (at, on) => tick(d, at, on) } : { ...ctx, links, tick: (at, on) => tick(d, at, on) };
+        d = draw({ ...b, start: 0, end: b.end - b.start }, wordsOf(b), blockCtx);
         d.classList.add('md-block');
         if (b.kind === 'front') {
           d.append(h('button', {
@@ -382,6 +404,13 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
     return x ? x.dir : 'auto';
   };
 
+  let left = null;
+  end.addEventListener('keydown', e => {
+    if (e.key !== 'Tab' || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || left?.src !== src) return;
+    e.preventDefault();
+    write(Math.min(left.at, src.length));
+  });
+
   /* Opens a stretch of the source for editing in place of `at`, or one cell of the table there (see cells.js). */
   function edit(b, caret, at, cell) {
     const box = h('textarea', {
@@ -440,7 +469,10 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       if (!open || open.box !== box || box.isSameNode(document.activeElement)) return;
       // Keep the editor and caret alive while Search or a context/command menu holds focus temporarily.
       if (e.relatedTarget?.closest?.('.menu-list') || document.getElementById('main')?.inert) return;
+      // Tab took you on within the page: Shift Tab from the room at the end brings you back to where you were.
+      const was = el.contains(e.relatedTarget) ? open.start + box.selectionStart : null;
       shut();
+      left = was === null ? null : { at: was, src };
       if (pressing) stale = true;
       else paint();
     });
@@ -856,20 +888,23 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
             {
               type: 'button',
               role: 'option',
+              'aria-selected': String(i === on),
               class: i === on ? 'on' : null,
               onmousedown: e => {
                 e.preventDefault();
                 take(i);
               },
             },
-            f.label,
-            f.where ? h('i', null, f.where) : null,
+            h('span', { class: 'sl-name' }, f.label),
+            f.where ? h('i', { class: 'sl-where' }, f.where) : null,
           ),
         ),
       );
     document.body.append(list);
     const size = list.getBoundingClientRect();
-    if (size.bottom > innerHeight) list.style.top = Math.max(8, spot.y - size.height - 36) + 'px';
+    if (size.right > innerWidth - 8) list.style.left = Math.max(8, innerWidth - size.width - 8) + 'px';
+    if (size.bottom > innerHeight - 8) list.style.top = Math.max(8, spot.y - size.height - 36) + 'px';
+    if (list.children[on]) list.children[on].scrollIntoView({ block: 'nearest' });
     choosing = { el: list, found, i: on, box, from: at - m[1].length, words: m[1] };
     sayChosen();
   }
@@ -939,8 +974,10 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       e.preventDefault();
       const k = choosing.el.children;
       k[choosing.i].classList.remove('on');
+      k[choosing.i].setAttribute('aria-selected', 'false');
       choosing.i = (choosing.i + s + k.length) % k.length;
       k[choosing.i].classList.add('on');
+      k[choosing.i].setAttribute('aria-selected', 'true');
       k[choosing.i].scrollIntoView({ block: 'nearest' });
       sayChosen();
       return true;
@@ -1008,7 +1045,19 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       if (stay && !here) next = { to, src };
       else write(to);
     },
+    /** You start writing, after the last words: as a press on the room at the end. */
+    begin: () => atEnd(),
     isOpen: () => !!open || !!activeProp,
+    hasFront: () => blocks[0]?.kind === 'front',
+    editFront() {
+      if (blocks[0]?.kind !== 'front') return false;
+      close();
+      edit(blocks[0], 0, el.children[0]);
+      return true;
+    },
+    refreshFront() {
+      if (blocks[0]?.kind === 'front' && !open && !activeProp) paint();
+    },
     /** While you write, a link there is not drawn. For each list of ways a link is written: on which line of the words under
         your hands the first of them stands, from the top of their field. */
     written(links) {
