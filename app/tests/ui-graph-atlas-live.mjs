@@ -492,29 +492,25 @@ try {
       { timeout: 30000 },
     );
 
-    // Zoom in on Uranographia so view differs from home
-    await page.keyboard.press('+');
-    await page.keyboard.press('+');
-    await page.waitForTimeout(250);
+    // At whole view, adding a note triggers a coalesced double-buffered soft swap at the same view
     const beforeView = await page.evaluate(() => {
-      const f = document.querySelector('#graph-host iframe:not([hidden])');
+      const f = document.querySelector('#graph-host iframe:not([hidden]):not([data-shadow])');
       window.__oldCelestial = f;
       return f?.contentWindow?.graph?.view?.() ?? null;
     });
     assert.ok(beforeView != null, 'Uranographia must report a view');
 
-    // Add a note -> triggers coalesced shadow swap on Uranographia
     await fsp.writeFile(path.join(notesRoot, 'Orchard', 'Late Graft.md'), '# Late Graft\n\nSpring note.\n', 'utf8');
     await page.waitForFunction(
       () => {
         const frames = [...document.querySelectorAll('#graph-host iframe')];
-        return frames.length === 1 && frames[0] !== window.__oldCelestial && document.getElementById('graph-host')?.dataset.state === 'ready';
+        return frames.length === 1 && !frames[0].dataset.shadow && frames[0] !== window.__oldCelestial && document.getElementById('graph-host')?.dataset.state === 'ready';
       },
       null,
       { timeout: 25000 },
     );
     const afterView = await page.evaluate(() => {
-      const f = document.querySelector('#graph-host iframe:not([hidden])');
+      const f = document.querySelector('#graph-host iframe:not([hidden]):not([data-shadow])');
       return f?.contentWindow?.graph?.view?.() ?? null;
     });
     assert.ok(afterView != null, 'swapped Uranographia must report a view');

@@ -2,7 +2,7 @@
 import { Compartment, EditorSelection, EditorState, Prec, Transaction } from '../vendor/codemirror/state.js';
 import { EditorView, ViewPlugin } from '../vendor/codemirror/view.js';
 import { history, historyField, redo, undo } from '../vendor/codemirror/commands.js';
-import { copied, fresh, indexAt, manuscript, named, propsEnd, section, sectionOf, sections, structural } from './text.js';
+import { copied, fresh, indexAt, manuscript, named, orderSelectionAfter, propsEnd, section, sectionOf, sections, structural } from './text.js';
 import { markdownOf } from '../js/from-html.js';
 import { beginIn } from './blank.js';
 import { beginning, below, ending, renamed, standing } from './caret.js';
@@ -106,7 +106,14 @@ export function makeEditor(o) {
   ] });
   let state; try { state = make(o.undo); if (o.undo) for (const step of [undo, redo]) step({ state, dispatch(tr) { tr.newDoc.lines; } }); } catch { state = make(null); }   // a history that does not fit is dropped, never the words
   state = state.update({ selection: state.selection, annotations: Transaction.addToHistory.of(false) }).state;   // the caret begins where it may stand
-  const view = new EditorView({ state, parent: o.parent }); dressed(view, () => { const it = left; left = null; return it; }, o.cites);
+  const view = new EditorView({
+    state,
+    parent: o.parent,
+    dispatchTransactions(trs, v) {
+      const last = trs.at(-1), safe = last && orderSelectionAfter(last);
+      v.update(safe ? [...trs, last.state.update({ selection: safe, annotations: Transaction.addToHistory.of(false) })] : trs);
+    },
+  }); dressed(view, () => { const it = left; left = null; return it; }, o.cites);
   return { view, get state() { return view.state; }, dispatch: (...t) => view.dispatch(...t), setCurl: (yes) => view.dispatch({ effects: quotes.reconfigure(curl.of(yes)) }), focus: () => view.focus(), destroy: () => view.destroy() };
 }
 

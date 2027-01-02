@@ -69,7 +69,8 @@ export function inShort(r, agentName, open, act) {
   return [button(r.ask, open, 'thr-asked'), h('div', { class: 'thr-acts' }, doing(r, agentName), result())];
 }
 
-const read = (t) => plainMarkdown(t, { blocks: true, collapse: false });
+const read = (t, keepComments = false) => plainMarkdown(t, { blocks: true, collapse: false, keepComments });
+const htmlCommentsOf = (s) => (String(s || '').match(/<!--[\s\S]*?(?:-->|$)/g) || []).join('\0');
 const few = (s, first, last) => (s.length < 110 ? s : `${first ? '' : s.slice(0, 50).replace(/\S*$/, '')}… ${last ? '' : s.slice(-50).replace(/^\S*/, '')}`);
 
 // Split plain text tokens on word/whitespace boundaries so formatting-only diffs trim cleanly around unchanged words.
@@ -120,11 +121,13 @@ function hasLinkToken(tokens) {
 
 /** Render a formatting-only difference (italics, bold, code, link target, heading marks) so old and new are visibly distinct. */
 function renderDressDiff(oldRaw, newRaw, { showLinks } = {}) {
-  const oldToks = parseInlineTokens(oldRaw);
-  const newToks = parseInlineTokens(newRaw);
+  const oldToks = oldRaw ? parseInlineTokens(oldRaw) : [];
+  const newToks = newRaw ? parseInlineTokens(newRaw) : [];
   const links = showLinks ?? (hasLinkToken(oldToks) || hasLinkToken(newToks));
   const oldSig = formatSignature(oldToks, { showLinks: links });
   const newSig = formatSignature(newToks, { showLinks: links });
+  if (!oldRaw && newRaw) return [h('b', null, ...renderFormattedNodes(newToks, { showLinks: links }))];
+  if (oldRaw && !newRaw) return [h('s', null, ...renderFormattedNodes(oldToks, { showLinks: links }))];
   if (oldSig === newSig) {
     return [h('s', null, oldRaw), ' ', h('b', null, newRaw)];
   }
@@ -138,7 +141,14 @@ function renderDressDiff(oldRaw, newRaw, { showLinks } = {}) {
 /** A change as one reads it, in its sentence: the words that went struck through, the new ones beside them, of the rest only what is near. What is new never begins with the comma or the full stop before it, and a blank that went is not drawn. */
 function changed(c) {
   const [l, r] = sentenceOf(c);
-  if (c.words !== c.instead && read(c.words) === read(c.instead)) {
+  // Keep HTML comments visible on the card whenever the change itself adds, removes, or alters a comment.
+  const keepComments = htmlCommentsOf(c.words) !== htmlCommentsOf(c.instead);
+  const view = (t) => read(t, keepComments);
+  const visible = (t) => {
+    const v = view(t);
+    return v.trim() ? v : t;
+  };
+  if (c.words !== c.instead && view(c.words) === view(c.instead)) {
     const a = splitFormattingAtoms(c.words), b = splitFormattingAtoms(c.instead);
     let pre = 0;
     while (pre < a.length && pre < b.length && a[pre].raw === b[pre].raw) pre++;
@@ -149,29 +159,29 @@ function changed(c) {
     const oldMid = a.slice(pre, a.length - suf).map((t) => t.raw).join('');
     const newMid = b.slice(pre, b.length - suf).map((t) => t.raw).join('');
     const oldTrim = oldMid.trim(), newTrim = newMid.trim();
-    const out = [read(l), few(read(beforeRaw), !l, false)];
+    const out = [view(l), few(view(beforeRaw), !l, false)];
     if (/^\s/.test(oldMid || newMid) && (l || beforeRaw)) out.push(' ');
-    if (oldTrim || newTrim) out.push(...renderDressDiff(oldTrim || oldMid, newTrim || newMid));
+    if (oldTrim || newTrim) out.push(...renderDressDiff(oldTrim, newTrim));
     if (/\s$/.test(newMid || oldMid)) out.push(' ');
-    out.push(few(read(afterRaw), false, true), read(r));
+    out.push(few(view(afterRaw), false, true), view(r));
     return out;
   }
-  const list = runs(c.words, c.instead), out = [read(l)]; let at = 0;
+  const list = runs(c.words, c.instead), out = [view(l)]; let at = 0;
   for (const x of list) {
-    out.push(few(read(c.words.slice(at, x.from)), !at, false)); at = x.to;
+    out.push(few(view(c.words.slice(at, x.from)), !at, false)); at = x.to;
     const went = c.words.slice(x.from, x.to), gone = went.trim(), [, gap, sign, came] = /^(\s*)((?:[,.;:!?]+\s+(?=\S))?)([^]*)$/.exec(x.insert), put = came.trimEnd(), first = !l && !x.from;
     if (!first && (gone ? /^\s/.test(went) : gap && !sign)) out.push(' ');
     const goneClean = first ? gone.replace(/^[,.;:]+\s*/, '') : gone;
-    if (gone && put && goneClean !== put && read(goneClean) === read(put)) {
+    if (gone && put && goneClean !== put && view(goneClean) === view(put)) {
       if (!first && sign) out.push(sign);
       out.push(...renderDressDiff(goneClean, put));
     } else {
-      if (gone) out.push(h('s', null, read(goneClean)));
+      if (gone) out.push(h('s', null, visible(goneClean)));
       if (!first && sign) out.push(sign); else if (gone && put && !/^[,.;:!?]/.test(put)) out.push(' ');
-      if (put) out.push(h('b', null, read(put)));
+      if (put) out.push(h('b', null, visible(put)));
     }
     if (/\s$/.test(x.insert || went)) out.push(' ');
-  } out.push(few(read(c.words.slice(at)), false, true), read(r)); return out;
+  } out.push(few(view(c.words.slice(at)), false, true), view(r)); return out;
 }
 
 /** On the way from a note into the draft, or back: { ms, id: the work, found?: what it saw, at: the change or the words }. Where you come to takes it, so that you stand before the words and not only on their page. */
@@ -204,8 +214,8 @@ export function makeBack(room) {
   const page = (r, p) => { const text = (p.begins || '').replace(/^#+ .*\n+/, '').split(/\n{2,}/).slice(0, 5); const folder = p.path?.split('/').at(-2); return sheet(r, handOf(r, p), folder ? folder + ' · ' + base(p.path) : p.title, p.path, p.state === 'made', text.map((t) => h('span', { class: 'thr-p', html: md(read(t)) })), [p]); };
   const note = (r, path, l) => sheet(r, handOf(r, l[0]), l[0].where || base(path), path, true, l.map((c) => h('span', { class: 'thr-p is-' + c.state }, changed(c))), l);
   /** Each where it stands, what is otherwise then, and yours to put in or to take back alone. */
-  const further = (r) => [...Map.groupBy(beyond(r), (c) => c.beyond)].sort(([a], [b]) => (b === 'out') - (a === 'out')).map(([how, l]) => h('div', { class: 'thr-further', role: 'group', 'aria-label': FURTHER[how] }, h('p', { class: 'thr-how' }, FURTHER[how]), l.map((c) => h('div', { class: 'thr-one is-' + c.state, 'data-id': c.id, 'data-agent': handOf(r, c) }, c.path ? note(r, c.path, [c]) : h('button', { type: 'button', class: 'thr-where', onclick: () => room.at(r, c) }, c.where), (how === 'out' || c.cuts) && !c.path ? h('p', null, h('s', null, cutTo(read(c.words).trim(), 170)), c.instead.trim() ? [' ', h('b', null, cutTo(read(c.instead).trim(), 90))] : '') : '', c.story || c.why ? h('p', null, c.story || c.why) : '', ...(c.doubts ? doubts(r, c) : []),
-    h('div', { class: 'thr-acts' }, ...(c.state === 'waiting' ? [word('Put it in', () => room.act(r, 'take', ids([c]))), word('Leave it', () => room.act(r, 'leave', ids([c])))] : [word('Take this back', () => room.act(r, 'back', ids([c])))]))))));
+  const further = (r) => [...Map.groupBy(beyond(r), (c) => c.beyond)].sort(([a], [b]) => (b === 'out') - (a === 'out')).map(([how, l]) => h('div', { class: 'thr-further', role: 'group', 'aria-label': FURTHER[how] }, h('p', { class: 'thr-how' }, FURTHER[how]), l.map((c) => { const keep = htmlCommentsOf(c.words) !== htmlCommentsOf(c.instead); return h('div', { class: 'thr-one is-' + c.state, 'data-id': c.id, 'data-agent': handOf(r, c) }, c.path ? note(r, c.path, [c]) : h('button', { type: 'button', class: 'thr-where', onclick: () => room.at(r, c) }, c.where), (how === 'out' || c.cuts) && !c.path ? h('p', null, h('s', null, cutTo(read(c.words, keep).trim() || c.words.trim(), 170)), c.instead.trim() ? [' ', h('b', null, cutTo(read(c.instead, keep).trim() || c.instead.trim(), 90))] : '') : '', c.story || c.why ? h('p', null, c.story || c.why) : '', ...(c.doubts ? doubts(r, c) : []),
+    h('div', { class: 'thr-acts' }, ...(c.state === 'waiting' ? [word('Put it in', () => room.act(r, 'take', ids([c]))), word('Leave it', () => room.act(r, 'leave', ids([c])))] : [word('Take this back', () => room.act(r, 'back', ids([c])))]))); })));
   const named = (a) => h('b', { class: 'mk-name', 'data-agent': a }, room.agentName(a)), cited = (d) => h('q', null, d.words.length > 180 ? d.words.slice(0, 170) + '…' : d.words);
   /** What another agent held against it, with the words it rests on, and what the first one says to that. */
   const doubts = (r, e) => e.doubts.map((d) => h('p', { class: 'thr-doubt' }, named(d.by), ' ', d.why, ' ', !d.ref && e.words?.includes(d.words) ? '' : cited(d))).concat(e.answer ? h('p', { class: 'thr-doubt' }, named(handOf(r, e)), ' ', e.answer) : []);
