@@ -268,24 +268,25 @@ try {
     const SPAN_RAW = 'never left his coat [@thoreau-1854, 31].[^n1] He trusted numbers';
     const SPAN_QUOTE = 'never left his coat. He trusted numbers';
     says.reading = () => ({
-      seen: [{ quote: 'oak patterns', what: 'Concrete.' }],
-      bet: 'Craft speaks.',
-      laws: [{ law: 'Stay close to the iron.', quote: 'Cold iron' }],
-      standing: 'Won.',
+      seen: [{ quote: 'oak patterns', what: 'Concrete objects anchor the room right away.' }],
+      bet: 'The chapter trusts craft and physical detail over alarm.',
+      laws: [{ law: 'Stay close to the iron and the tools.', quote: 'Cold iron remembers every blow.' }],
+      standing: 'Won, with clear rhythm across the whole yard.',
       remarks: [
-        { p: 2, quote: SPAN_RAW, kind: 'works', says: 'The cadence holds across the reference.', against: '', rests_on: 'page' },
-        { p: 3, quote: 'The lime mortar turned ==pale grey==', kind: 'more', says: 'Stay on the mortar a beat longer.', against: '', rests_on: 'page' },
+        { p: 2, quote: SPAN_RAW, kind: 'works', says: 'The cadence holds across the reference cleanly.', against: '', rests_on: 'page' },
+        { p: 3, quote: 'The lime mortar turned ==pale grey==', kind: 'more', says: 'Stay on the mortar a beat longer before turning away.', against: '', rests_on: 'page' },
       ],
-      chief: 'Clear.',
-      possibility: { says: 'Keep going.', cost: 'Time.' },
+      chief: 'The craft carries the scene without strain.',
+      possibility: { says: 'Stay with the mortar longer.', cost: 'One extra beat.' },
       kin: null,
       question: 'What did the mortar smell like?',
     });
-    says.doubting = () => ({ remarks: [1, 2].map((rid) => ({ id: rid, verdict: 'stands', why: 'Rests on the page.' })) });
+    says.doubting = () => ({ remarks: [1, 2].map((rid) => ({ id: rid, verdict: 'stands', why: 'Rests squarely on the page.' })) });
     says.writing = () => `The detail of “${SPAN_QUOTE}” works cleanly. Also look at “Cold iron remembers every blow”.`;
     try {
       draft(id, { texts: [DRESSED, CART] });
       const letter = await ask(id, 1, false);
+      equal((await api('GET', `/api/manuscripts/${id}/letters/${letter.id}`)).letter.state, 'done', 'dressed letter finished cleanly');
       const p = await open(`${id}/letters/${letter.id}`);
       await p.waitForSelector('.lt-text .ed-cite.as-note');
 

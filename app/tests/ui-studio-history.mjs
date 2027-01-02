@@ -169,9 +169,9 @@ await check('History is headed "History" with "Keep this version" revealing the 
 
 await check('History and Contents keep full light when clear or beside, move the column at 1280, dim only when narrow, and mark ins/del distinctly', async () => {
   const a = await archive();
-  // Change chapter 1 so both del and ins exist against "Before the gulls"
+  // Change chapter 1 so both del ("clear") and ins ("oak ", "tall", "The gulls came back.") exist against "Before the gulls"
   const { texts } = await a.api('GET', `/api/manuscripts/${t.MS}/draft`);
-  await a.api('PUT', `/api/manuscripts/${t.MS}/chapters/1`, { text: 'The oak stake stood clear.\n\nThe gulls came back.\n', expectedRev: texts['01'].rev });
+  await a.api('PUT', `/api/manuscripts/${t.MS}/chapters/1`, { text: 'The oak stake stood tall.\n\nThe gulls came back.\n', expectedRev: texts['01'].rev });
   const p = await open(a, 'history');
   await here(p);
   await p.click('.ht-named:has-text("Before the gulls")');
