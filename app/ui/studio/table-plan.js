@@ -2,6 +2,7 @@
 // first-letter typing handoff, plan text formatting, and safe chapter-order payloads.
 import { h } from '../js/dom.js';
 import { plainLine } from '../js/plain-markdown.js';
+import { formatCitationText } from './cite-plain.js';
 import { pieces } from './inline.js';
 
 const SCENE_BREAK = /^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,}|#)\s*$/;
@@ -59,7 +60,7 @@ function maskCodeSpans(text) {
 
 const restoreCodeSpans = (s, spans) => (spans.length ? s.replace(/\uE000(\d+)\uE001/g, (_, idx) => spans[Number(idx)] ?? '') : s);
 
-function collectPlain(text, open) {
+function collectPlain(text, open, sources = null) {
   const { masked, spans } = maskCodeSpans(text);
   const walkPlain = (str, isOpen) => {
     let out = '', i = 0;
@@ -69,7 +70,7 @@ function collectPlain(text, open) {
       i = p.to;
       if (p.kind === 'esc') out += str.slice(p.from + 1, p.to);
       else if (p.kind === 'note' || p.kind === 'ref') continue;
-      else if (p.kind === 'cite') out += p.text;
+      else if (p.kind === 'cite') out += formatCitationText(p.text, sources);
       else out += walkPlain(str.slice(p.from + p.a, p.to - p.b), false);
     }
     if (i < str.length) out += str.slice(i);
@@ -78,9 +79,9 @@ function collectPlain(text, open) {
   return restoreCodeSpans(walkPlain(masked, open), spans);
 }
 
-export function stripMarkdownInline(text) {
+export function stripMarkdownInline(text, sources = null) {
   const s = String(text || '').replace(/\r\n?/g, '\n');
-  return collectPlain(s, true)
+  return collectPlain(s, true, sources)
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/\[\^[^\]]+\]/g, '')
     .replace(/\s+/g, ' ')
@@ -92,7 +93,7 @@ export function stripMarkdownInline(text) {
  * with all raw signs removed, optionally truncated cleanly on a word boundary.
  */
 // breaks: a new line stays one. ref: what stands where a footnote is called; without it nothing does.
-export function renderFormattedInline(text, { maxChars = Infinity, open = true, breaks = false, ref = null } = {}) {
+export function renderFormattedInline(text, { maxChars = Infinity, open = true, breaks = false, ref = null, sources = null } = {}) {
   const { masked: src, spans: codeSpans } = maskCodeSpans(String(text || '').replace(/\r\n?/g, '\n'));
   const state = { left: maxChars, cut: false, started: false, pendingSpace: false };
   const TIGHT_PUNCT = /^[.,;:!?\])”’»…]/;
@@ -153,7 +154,7 @@ export function renderFormattedInline(text, { maxChars = Infinity, open = true, 
       if (p.kind === 'esc') { appendText(parent, str.slice(p.from + 1, p.to)); continue; }
       if (p.kind === 'ref' && ref) { parent.append(ref(p.id)); state.started = true; continue; }
       if (p.kind === 'note' || p.kind === 'ref') continue;
-      if (p.kind === 'cite') { appendText(parent, p.text); continue; }
+      if (p.kind === 'cite') { appendText(parent, formatCitationText(p.text, sources)); continue; }
       const innerStr = str.slice(p.from + p.a, p.to - p.b);
       if (p.kind === 'link') { walk(parent, innerStr, false); continue; }
       const hadSpace = state.pendingSpace, wasStarted = state.started;
@@ -202,13 +203,13 @@ export function truncateOnWordBoundary(s, maxChars) {
   return head ? `${head}…` : `${cut}…`;
 }
 
-export function cleanExcerpt(text, maxChars = 160) {
+export function cleanExcerpt(text, maxChars = 160, sources = null) {
   const flat = String(text || '')
     .replace(/^---[\s\S]*?---\s*/, '')
     .split(/\r?\n/)
     .filter((l) => !FOOTNOTE_DEF.test(l) && !SCENE_BREAK.test(l))
     .join('\n');
-  return plainLine(stripMarkdownInline(flat), { maxChars });
+  return plainLine(stripMarkdownInline(flat, sources), { maxChars });
 }
 
 export function openingProseRaw(text, { maxParas = 2 } = {}) {
@@ -218,10 +219,10 @@ export function openingProseRaw(text, { maxParas = 2 } = {}) {
   return paras.slice(0, maxParas).join(' ');
 }
 
-export function openingParagraphs(text, { maxChars = 160, maxParas = 2 } = {}) {
+export function openingParagraphs(text, { maxChars = 160, maxParas = 2, sources = null } = {}) {
   const body = String(text || '').replace(/^---[\s\S]*?---\s*/, '').trim();
   if (!body) return [];
-  const rawParas = body.split(/\n\s*\n+/).map((p) => stripMarkdownInline(cleanBlockLines(p))).filter(Boolean);
+  const rawParas = body.split(/\n\s*\n+/).map((p) => stripMarkdownInline(cleanBlockLines(p), sources)).filter(Boolean);
   const out = [];
   let used = 0;
   for (const p of rawParas) {
@@ -238,7 +239,7 @@ export function openingParagraphs(text, { maxChars = 160, maxParas = 2 } = {}) {
  * Closing paragraphs of a chapter with exact raw character offsets so a click
  * anywhere on the open sheet places the caret at that spot in the manuscript.
  */
-export function tailParagraphs(text, { maxChars = 2600, maxParas = 7 } = {}) {
+export function tailParagraphs(text, { maxChars = 2600, maxParas = 7, sources = null } = {}) {
   const raw = String(text || '');
   const fmMatch = /^---[\s\S]*?---\s*/.exec(raw);
   const startOffset = fmMatch ? fmMatch[0].length : 0;
@@ -250,7 +251,7 @@ export function tailParagraphs(text, { maxChars = 2600, maxParas = 7 } = {}) {
     const rawFrom = m.index;
     const rawTo = m.index + m[0].length;
     const blockRaw = cleanBlockLines(m[0]);
-    const cleaned = blockRaw ? stripMarkdownInline(blockRaw) : '';
+    const cleaned = blockRaw ? stripMarkdownInline(blockRaw, sources) : '';
     if (cleaned) blocks.push({ text: cleaned, raw: blockRaw, rawFrom, rawTo });
   }
   if (!blocks.length) return { paragraphs: [], trimmedTop: false };

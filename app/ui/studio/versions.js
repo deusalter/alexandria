@@ -4,6 +4,7 @@
 import { edge } from '../js/edge.js';
 import { calm, closeButton, registerOverlay } from '../js/overlay.js';
 import { h } from '../reader/set.js';
+import { formatCitationText } from './cite-plain.js';
 import { compare, same } from './diff.js';
 import { bodyOf, entries, indexAt, nn, putBack, replace, section, sections, unheaded, wordsIn } from './text.js';
 
@@ -54,7 +55,7 @@ export function makeVersions(o) {
     if (!key) o.announce?.(diff.length ? 'Changed since: ' + diff.map((x) => x.name).join(', ') + '.' : 'Nothing has changed since.');
   }
   let shown = null;
-  const own = (k) => k === 'q' || k === 'li', special = { picture: (p) => h('span', { class: 'picture' }, p.text), note: (p) => h('span', { class: 'ed-mark', title: p.text }), ref: (p) => h('span', { class: 'ed-ref' }, p.text) };
+  const own = (k) => k === 'q' || k === 'li', special = { picture: (p) => h('span', { class: 'picture' }, p.text), note: (p) => h('span', { class: 'ed-mark', title: p.text }), ref: (p) => h('span', { class: 'ed-ref' }, p.text), cite: (p) => h('span', { class: 'ed-cite' }, formatCitationText(p.text)) };
   const dress = (p) => {
     if (!p.c) return p.text;
     if (special[p.c]) return special[p.c](p);

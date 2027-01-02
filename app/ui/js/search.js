@@ -4,6 +4,7 @@ import { dec } from './address.js';
 import { SOURCES } from './adding.js';
 import { latestSavedAnswer, showLastAnswer, showQuestion } from './ask.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, openBook } from './archive.js';
+import { replaceCitationsInText } from '../studio/cite-plain.js';
 import { chapterNameAt, ensureChapterMeasured, estimatePageAt, headingAt, headingsOf, loadBookPageModel, measuredChapterMaps } from './found-headings.js';
 import { emit, on } from './bus.js';
 import { commands, keyed, keyLabel } from './commands.js';
@@ -132,7 +133,7 @@ export function asSpoken(s) {
       if (/^[ \t]*!\[[^\]]*\]\([^)]*\)[ \t]*$/.test(line)) return '';
       const ord = /^[ \t]*(\d{1,2}\.[ \t]+)(?=\S)/.exec(line);
       const body = ord ? line.slice(ord[0].length) : line;
-      const clean = plainLine(body, { ellipsis: false });
+      const clean = plainLine(replaceCitationsInText(body), { ellipsis: false });
       return clean ? (ord ? ord[1].replace(/[ \t]+$/, ' ') + clean : clean) : '';
     })
     .filter(Boolean)

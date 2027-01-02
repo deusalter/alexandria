@@ -114,6 +114,7 @@ function reading(count) {
   if (!total) {
     if (slot.hidden) return;
     slot.hidden = true;
+    slot.removeAttribute('data-done');
     slot.textContent = '';
     document.querySelector('#finder .reading-files')?.remove();
     emit('notes:changed', { words: false });
@@ -122,6 +123,8 @@ function reading(count) {
   }
   const name = count.files != null ? 'Reading files' : 'Reading notes';
   slot.hidden = false;
+  if (done >= total) slot.dataset.done = 'true';
+  else slot.removeAttribute('data-done');
   slot.setAttribute('role', 'progressbar');
   slot.setAttribute('aria-label', name);
   slot.setAttribute('aria-valuenow', done);

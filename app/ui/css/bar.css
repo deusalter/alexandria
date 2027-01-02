@@ -22,6 +22,8 @@ html:not([data-nav="left"]) #head .wordmark.here::after { content: ""; position:
 #unsent { color: var(--accent-ink); } #unsent[hidden] { display: none; } /* words the archive does not have yet */
 #tools { display: flex; margin: 0 calc(var(--bar-pad, var(--s-3)) * -1) 0 auto; }
 .reading-files { align-self: center; margin-inline: var(--s-3); font: italic var(--t-2)/1.2 var(--f-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+html:not([data-surface="human-memory"]) #head #reading-files,
+#head #reading-files[data-done="true"] { display: none; }
 @media (max-width: 700px) { .reading-files { font-size: var(--t-1); margin-inline: 0; white-space: normal; } }
 
 /* History controls (#ways): self-contained piece; works in #head or a left navigation column. */

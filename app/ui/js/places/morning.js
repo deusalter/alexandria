@@ -7,6 +7,7 @@ import { inlineMarkdownHtml } from '../plain-markdown.js';
 import { hand } from '../hand.js';
 import { keepSettled } from '../mind/join.js';
 import { dayOf, goOn, head, keepMark, lengthOf, madeFor, near, runs, today } from '../morning.js';
+import { replaceCitationsInText } from '../../studio/cite-plain.js';
 import { toast } from '../pieces.js';
 import { tellAll } from '../read.js';
 import { hrefFor, leftOff, redraw } from '../router.js';
@@ -26,7 +27,7 @@ function leaf(t, most) {
 /** Each thing as it is drawn. big: it leads the page, and more of it is shown. most: so many words of it. */
 const DRAW = {
   writing: (t, big, most = big ? 70 : 34, w = near(t.words, t.at, most)) => (big && t.leaf ? leaf(t, most * 3) : [
-    t.before && w.whole && most > (big ? 60 : 20) && t.before.length < 170 ? h('span', { class: 'mn-before', html: md(t.before) }) : null,
+    t.before && w.whole && most > (big ? 60 : 20) && t.before.length < 170 ? h('span', { class: 'mn-before', html: md(replaceCitationsInText(t.before)) }) : null,
     h('span', { class: 'mn-words' + (big ? ' mn-fit' : '') }, set(w.words, w.at)),
     of(t.name, t.part),
   ]),
