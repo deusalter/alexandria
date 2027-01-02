@@ -1,29 +1,55 @@
-/* What you see of a graph while it is being drawn: its picture as it was the last time, or your books in pencil when there is
-   none yet. The server keeps the pictures beside its other caches, one for each graph by day and by night. */
+/* What you see of a graph while it is being drawn: its picture as it was the last time in this theme and light,
+   or your books in pencil when there is none yet (or when the window shape differs too much). */
 import { A, api } from '../archive.js';
 import { booksOf, sketch } from './graph-sketch.js';
 
+export const SIGHT_VERSION = 2;
+const SHAPE_TOLERANCE = 1.18; // reject cached pictures whose aspect ratio differs by more than 18% from the live stage
+const theme = () => document.documentElement.dataset.theme || 'mordant';
 const light = () => (document.documentElement.dataset.light === 'night' ? 'night' : 'day');
-const addressOf = graph => `/api/graph/sight?graph=${graph}&light=${light()}`;
+export const addressOf = graph =>
+  `/api/graph/sight?graph=${encodeURIComponent(graph)}&theme=${encodeURIComponent(theme())}&light=${light()}&v=${SIGHT_VERSION}`;
 const wait = ms => new Promise(done => setTimeout(done, ms));
 const REST = 60; // seconds a slow computer may take until everything has its place
 
 /** Shows it on the veil while waits(). hang(src) hangs a picture there. False: there is nothing of it to show yet, and no book. */
 export async function show(veil, graph, waits, hang) {
-  const res = await fetch(addressOf(graph), { cache: 'no-store' }).catch(() => null),
+  const want = addressOf(graph);
+  const res = await fetch(want, { cache: 'no-store' }).catch(() => null),
     last = res?.status === 200 ? await res.blob() : null;
-  if (!waits()) return true;
-  const books = last ? [] : booksOf(A);
+  if (!waits() || addressOf(graph) !== want) return true;
   if (last) {
-    const src = URL.createObjectURL(last),
-      pic = hang(src);
-    pic.addEventListener('load', () => URL.revokeObjectURL(src), { once: true });
-    await pic.decode().catch(() => {});
-  } else if (books.length) {
+    const src = URL.createObjectURL(last);
+    const probe = new Image();
+    probe.src = src;
+    const decoded = await probe.decode().then(() => true, () => false);
+    if (!waits() || addressOf(graph) !== want) {
+      URL.revokeObjectURL(src);
+      return true;
+    }
+    const { width, height } = veil.getBoundingClientRect();
+    const rImg = probe.naturalWidth / Math.max(1, probe.naturalHeight);
+    const rVeil = width / Math.max(1, height);
+    const fits = decoded && probe.naturalWidth > 0 && probe.naturalHeight > 0 &&
+      (!(width > 0 && height > 0) || Math.max(rImg / rVeil, rVeil / rImg) <= SHAPE_TOLERANCE);
+    if (fits) {
+      const pic = hang(src);
+      if (pic) {
+        pic.addEventListener('load', () => URL.revokeObjectURL(src), { once: true });
+        await pic.decode().catch(() => {});
+      } else {
+        URL.revokeObjectURL(src);
+      }
+      return true;
+    }
+    URL.revokeObjectURL(src);
+  }
+  const books = booksOf(A);
+  if (books.length) {
     const { width, height } = veil.getBoundingClientRect();
     if (width && height) veil.append(sketch(graph, books, Math.round(width), Math.round(height)));
   }
-  return !!last || books.length > 0;
+  return books.length > 0;
 }
 
 /** Takes its picture once it rests, if you have touched nothing by then: the next time it opens, it looks like that. */

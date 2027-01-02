@@ -121,7 +121,7 @@ html[data-nav="left"] #head {
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
 }
-html[data-nav="left"] #head > :where(:not(#rail-face):not(#skip):not(#rail-resize)) {
+html[data-nav="left"] #head > :not(#rail-face):not(#skip):not(#rail-resize) {
   position: relative;
   z-index: 2;
 }
@@ -349,7 +349,6 @@ html[data-nav="left"] #rail-corner #ways button {
   min-width: 26px;
   height: calc(32 * var(--u));
   padding: 0;
-  color: inherit;
 }
 html[data-nav="left"] #rail-corner button:not(:disabled):is(:hover, :focus-visible) {
   background: var(--wash-1);
@@ -731,7 +730,7 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-tabs 
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-list {
   flex: 1 1 0;
   min-height: 0;
-  padding: var(--s-1) 0 var(--s-3);
+  padding: var(--s-1) 0 var(--s-2);
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row {
   padding: calc(4 * var(--u)) var(--rail-pad);
@@ -802,7 +801,8 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-edit 
   margin-inline-end: 0;
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-end {
-  padding: var(--s-2) var(--rail-pad) 0;
+  flex: none;
+  padding: var(--s-1) calc(var(--rail-pad) - var(--s-2));
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-notes-pane {
   flex: 1 1 0;
