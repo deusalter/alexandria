@@ -23,6 +23,7 @@ import { makeSides, numberOf } from './sides.js';
 import { blank } from './blank.js';
 import { lone } from './setting.js';
 import { makeContents } from './contents.js';
+import { folderTier, isOldPaper } from './living.js';
 import { makePlanCards } from './plan-card.js';
 import { hits, makeFind } from './find.js';
 import { makeBeside } from './beside.js';
@@ -476,6 +477,29 @@ export function mount(host, route, ctx) {
       .then((r) => (r?.notes || []).map((n) => ({ name: n.title || String(n.path || '').split('/').pop().replace(/\.md$/i, ''), by: 'This chapter', note: n.path })))
       .catch(() => []);
   };
+  const bookNotes = () => {
+    if (!draft) return Promise.resolve({ folders: [], notes: [] });
+    return ctx.api('POST', '/api/studio/notes', { id: ms.id, find: true })
+      .then((r) => {
+        const roots = r?.belongs?.folders || [];
+        const rel = (folder) => {
+          let label = folder || '';
+          for (const root of roots) {
+            const prefix = root.replace(/\/+$/, '') + '/';
+            if (label.toLowerCase() === root.toLowerCase()) { label = root.split('/').pop() || root; break; }
+            if (label.toLowerCase().startsWith(prefix.toLowerCase())) { label = label.slice(prefix.length); break; }
+          }
+          return label || (folder ? folder.split('/').pop() : '');
+        };
+        const notes = (r?.notes || []).map((n) => {
+          const folder = n.folder || '', label = rel(folder), tier = isOldPaper(folder, roots) ? 2 : folderTier(folder, roots);
+          const name = n.title || String(n.path || '').split('/').pop().replace(/\.md$/i, '');
+          return { name, by: label, note: n.path, folder, tier, opening: n.opening || '', own: true };
+        }).sort((a, b) => a.tier - b.tier || a.by.localeCompare(b.by, undefined, { numeric: true }) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+        return { folders: roots, notes };
+      })
+      .catch(() => ({ folders: [], notes: [] }));
+  };
   let asideOrder = [];
   const noteAside = (kind) => { asideOrder = [...asideOrder.filter((k) => k !== kind), kind]; };
   function closeLastAside() {
@@ -491,7 +515,7 @@ export function mount(host, route, ctx) {
     if (live.beside()) { beside.close(); view?.focus(); return true; }
     return false;
   }
-  const beside = ctx.reader && makeBeside({ project: ms.id, page: leaf, host, root, ctx: ctx.reader, store, chapterNotes, scale: () => ctx.scale?.() || 1, get: () => draft.meta.beside, set: (v) => draft.patch({ beside: v }).catch(() => say('It could not be kept for next time.')), quote: (q) => desk?.quote ? desk.quote(q) : take(q), onClose: (from) => { press(buttons.beside, beside.open); store.set('beside.' + ms.id, beside.open); refocus(from); } });
+  const beside = ctx.reader && makeBeside({ project: ms.id, page: leaf, host, root, ctx: ctx.reader, store, chapterNotes, bookNotes, scale: () => ctx.scale?.() || 1, get: () => draft.meta.beside, set: (v) => draft.patch({ beside: v }).catch(() => say('It could not be kept for next time.')), quote: (q) => desk?.quote ? desk.quote(q) : take(q), onClose: (from) => { press(buttons.beside, beside.open); store.set('beside.' + ms.id, beside.open); refocus(from); } });
   function readAt(id, to, opts) { if (beside.editing?.() || (opts?.focus === false && beside.whole?.())) return; if (opts?.focus !== false) shut(null); wake(); noteAside('beside'); besides(() => beside.at(id, to, opts)); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
   // What a link in the page names stands beside it: your note, or the chapter it has become.
   async function follow(target) {
