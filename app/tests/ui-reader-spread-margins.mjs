@@ -71,7 +71,7 @@ await t.runner.check('spread notes start on their own page side without jumping,
   equal([beforeEsc.inLeft, beforeEsc.no], [true, ''], 'starts directly in left margin with no sign: ' + JSON.stringify({ spots: { left: spots.left.id, right: spots.right.id }, beforeEsc }));
   await p.keyboard.type('Left margin note.');
   await p.keyboard.press('Escape');
-  await p.waitForFunction((id) => document.activeElement?.dataset.block === id, spots.left.id);
+  await p.waitForFunction((id) => document.activeElement?.closest?.('[data-block]')?.dataset.block === id, spots.left.id);
   const afterMouseEsc = await p.evaluate(() => {
     const n = document.querySelector('.margin.left .note'), el = document.activeElement, s = getComputedStyle(el);
     return {
@@ -93,9 +93,9 @@ await t.runner.check('spread notes start on their own page side without jumping,
 
   // Moving by key wakes focus visibility (clears data-quiet-focus).
   await p.keyboard.press('j');
-  await p.waitForFunction((id) => !document.querySelector(`[data-block="${id}"]`).hasAttribute('data-quiet-focus'), spots.left.id);
+  await p.waitForFunction((id) => !document.querySelector(`[data-block="${id}"] [data-quiet-focus], [data-block="${id}"][data-quiet-focus]`), spots.left.id);
 
-  // 2. Begin a new note on the RIGHT page with the KEYBOARD (N): starts in .margin.right; Esc shows the short start mark (not full-width box-shadow).
+  // 2. Begin a new note on the RIGHT page with the KEYBOARD (N): starts in .margin.right; Esc lands on the marked sentence with visible focus, and moving to a paragraph shows the short start mark.
   const target = spots.split || spots.right;
   await select(p, spots.right.id, 'timber pilings');
   await p.keyboard.press('n');
@@ -103,24 +103,33 @@ await t.runner.check('spread notes start on their own page side without jumping,
   ok(await p.evaluate(() => !!document.activeElement.closest('.margin.right')), 'keyboard note on right page starts in right margin');
   await p.keyboard.type('Right margin note.');
   await p.keyboard.press('Escape');
-  await p.waitForFunction((id) => document.activeElement?.dataset.block === id, spots.right.id);
+  await p.waitForFunction((id) => document.activeElement?.closest?.('[data-block]')?.dataset.block === id, spots.right.id);
   const afterKeyEsc = await p.evaluate(() => {
     const el = document.activeElement, s = getComputedStyle(el);
     return {
+      isMark: el.matches('mark[data-a]'),
       quiet: el.hasAttribute('data-quiet-focus'),
-      shadow: s.boxShadow,
       outline: s.outlineStyle,
-      bg: s.backgroundImage,
-      size: s.backgroundSize,
       tetherRight: document.querySelectorAll('.tethers .tether.you.on-right').length,
       signs: document.querySelectorAll('.margin [data-no], mark[data-no]').length,
     };
   });
-  equal([afterKeyEsc.quiet, afterKeyEsc.shadow, afterKeyEsc.outline, afterKeyEsc.tetherRight, afterKeyEsc.signs],
-    [false, 'none', 'none', 1, 0], 'keyboard focus shows short mark, right tether, no signs');
-  ok(/linear-gradient/.test(afterKeyEsc.bg), 'short mark drawn with linear-gradient: ' + afterKeyEsc.bg);
-  const [markW] = afterKeyEsc.size.split(' ').map((v) => parseFloat(v));
-  ok(markW > 10 && markW < 60, 'short mark width, not full paragraph rule: ' + afterKeyEsc.size);
+  equal([afterKeyEsc.isMark, afterKeyEsc.quiet, afterKeyEsc.outline, afterKeyEsc.tetherRight, afterKeyEsc.signs],
+    [true, false, 'solid', 1, 0], 'keyboard Esc lands visibly on the marked sentence, right tether, no signs');
+  // An empty keyboard note returns focus to the paragraph itself, which shows the short start mark (not a full box-shadow).
+  await select(p, target.id, 'outer mole');
+  await p.keyboard.press('n');
+  await p.waitForFunction(() => document.activeElement?.classList.contains('nt'));
+  await p.keyboard.press('Escape');
+  await p.waitForFunction((id) => document.activeElement?.dataset.block === id, target.id);
+  const afterKeyMove = await p.evaluate(() => {
+    const el = document.activeElement, s = getComputedStyle(el);
+    return { bg: s.backgroundImage, size: s.backgroundSize, shadow: s.boxShadow, outline: s.outlineStyle };
+  });
+  equal([afterKeyMove.shadow, afterKeyMove.outline], ['none', 'none'], 'paragraph keyboard focus uses short mark, not full box-shadow or outline');
+  ok(/linear-gradient/.test(afterKeyMove.bg), 'short mark drawn with linear-gradient: ' + afterKeyMove.bg);
+  const [markW] = afterKeyMove.size.split(' ').map((v) => parseFloat(v));
+  ok(markW > 10 && markW < 60, 'short mark width, not full paragraph rule: ' + afterKeyMove.size);
 
   // 3. Bookmark on a spread hangs on the bookmarked page's edge (left page -> left edge).
   await p.keyboard.press('b');
@@ -148,6 +157,7 @@ await t.runner.check('spread notes start on their own page side without jumping,
   const p2 = await t.page('#reader/' + textId, { w: 1920, h: 1080, query: '?theme=proof&light=night&nohint', init: keepsNothing });
   if (!await p2.evaluate(() => AX.state.page.flow.type.turned)) await p2.keyboard.press('Alt+p');
   await p2.waitForSelector('.book.turned.spread .blk');
+  await p2.evaluate(() => document.fonts.ready);
   await p2.keyboard.press('ArrowRight');
   await waitInPage(p2, () => document.querySelectorAll('.margin.right .gloss:not([hidden])').length === 1 && document.querySelectorAll('.margin .note:not([hidden])').length === 2, null, 'right-page agent gloss in right margin, and both notes');
   equal(await p2.evaluate(() => ({
@@ -286,7 +296,9 @@ await t.runner.check('narrow full-book pages keep saved Ask, taken agent notes, 
   // Reopen right-page Ask sign -> close by pressing beside it.
   await rightAskBtn.click();
   await pN.waitForSelector('.at-leaf.dl-leaf .dlg');
-  await pN.mouse.click(200, 120);
+  const leafBox = await pN.locator('.at-leaf.dl-leaf').boundingBox();
+  const besideX = leafBox && leafBox.x < 640 ? Math.min(1240, Math.round(leafBox.x + leafBox.width + 60)) : 200;
+  await pN.mouse.click(besideX, 120);
   await waitInPage(pN, () => !document.querySelector('.at-leaf.dl-leaf:not([hidden])') && !document.querySelector('.is-sign-open'), null, 'closed right Ask with press beside');
 
   // Open taken agent note sign -> opens margin-card-leaf, marks sign open, closes with Esc; two-agent sign closes with ×.

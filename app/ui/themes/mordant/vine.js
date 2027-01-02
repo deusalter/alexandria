@@ -67,7 +67,7 @@ export function vine(el, ctx) {
   const sway = P.layer ? 2.6 * z : Math.min(8 * z, Math.max(2, Math.min(x0 - marginRight - 10 * z, pageR.width - x0 - 8 * z)));
   // Studio draws its leaves separately as notes enter the margin. A bare
   // stem needs no painted flowers or leaves.
-  const top = bodyR.top - pageR.top, H = P.body.offsetHeight * z, look = { z, ink, cells: P.layer && !reader ? null : painted(z, night) };
+  const top = bodyR.top - pageR.top, H = Math.max(P.body.offsetHeight * z, P.layer ? (P.view?.contentDOM?.offsetHeight || 0) * z : 0), look = { z, ink, cells: P.layer && !reader ? null : painted(z, night) };
   const book = (reader && kit.A.get(P.id)?.workId) || P.id || '', seed = G.hashStr(P.id || 'vine') % 997, r = G.rng(seed);
   // The flower stands where the chapter begins, not at the head of its other pages, and never where a note is.
   const narrowFull = P.page.classList.contains('full-book') && P.page.classList.contains('narrow');
@@ -75,12 +75,15 @@ export function vine(el, ctx) {
   const flowers = reader && (scrolled || !title || !P.seen || !!P.seen(title)) && !notes.some((it) => it._top < TALL + 8);
   const foot = P.right.classList.contains('brim') ? rightR.bottom - pageR.top - 24 * z : Infinity; // a margin that scrolls: what is below is not in sight
   // It ends with its chapter: the next one has a flower of its own at its head.
-  const end = top + H + (reader && scrolled ? -18 * z : scrolled ? 0 : 40), head = top + (flowers ? TALL * z : 0), g = kit.shape('svg', { class: 'm-vine', 'aria-hidden': 'true', width: pageR.width, height: end + 20 * z });
-  const marks = Math.min(SPRAY.length, P.chapter?.marks?.length || 0), shape = [P.id, x0, z, head, end, sway, night].join(), key = [shape, pageR.width, marginRight, flowers, marks, foot, P.right.offsetWidth, notes.map((it) => it._top + it.kind)].join(), was = drawn.get(P);
+  const end = top + H + (reader && scrolled ? -18 * z : scrolled ? 0 : 40), head = top + (flowers ? TALL * z : 0);
+  const svgW = Math.max(0, pageR.width), svgH = end + 20 * z;
+  if (svgW <= 0 || svgH <= 0) return;
+  const g = kit.shape('svg', { class: 'm-vine', 'aria-hidden': 'true', width: svgW, height: svgH });
+  const marks = Math.min(SPRAY.length, P.chapter?.marks?.length || 0), shape = [P.id, x0, z, head, end, sway, night].join(), key = [shape, svgW, marginRight, flowers, marks, foot, P.right.offsetWidth, notes.map((it) => it._top + it.kind)].join(), was = drawn.get(P);
   if (!P.layer && was?.key === key) { if (look.cells) was.g.querySelectorAll('.m-tint:not([href])').forEach((e) => colour(e, look.cells)); el.append(was.g); return; }
   const slow = kit.wander(seed), quick = kit.wander(seed + 7), xAt = (y) => x0 + sway * (.72 * slow((y - head) / (150 * z)) + .28 * quick((y - head) / (52 * z))) * Math.min(1, Math.max(0, y - head) / (70 * z));
   const line = (d, w, more) => kit.shape('path', { d, fill: 'none', stroke: ink, 'stroke-width': n(w * z), 'stroke-linecap': 'round', ...more });
-  const stem = (off) => { const step = 24 * z; let d = `M${n(x0)} ${n(head)}`; for (let y = head, x = x0; y < end;) { const y2 = Math.min(end, y + step), x2 = xAt(y2) + off(y2); d += `Q${n(x)} ${n(y)} ${n((x + x2) / 2)} ${n((y + y2) / 2)}`; x = x2; y = y2; if (y >= end) d += `L${n(x)} ${n(y)}`; } return d; };
+  const stem = (off) => { const step = 24 * z, start = P.layer ? Math.max(head, -48 * z) : head; let x = xAt(start) + off(start), d = `M${n(x)} ${n(start)}`; for (let y = start; y < end;) { const y2 = Math.min(end, y + step), x2 = xAt(y2) + off(y2); d += `Q${n(x)} ${n(y)} ${n((x + x2) / 2)} ${n((y + y2) / 2)}`; x = x2; y = y2; if (y >= end) d += `L${n(x)} ${n(y)}`; } return d; };
   const swell = kit.wander(seed + 13), stems = was?.shape === shape ? was.stems : [line(stem(() => 0), 1.5), line(stem((y) => (.4 + .7 * swell(y / (90 * z))) * z), 1.1, { opacity: .85 })];
   g.append(...stems); drawn.set(P, { shape, key, stems, g });
 

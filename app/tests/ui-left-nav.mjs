@@ -352,6 +352,7 @@ try {
         .filter(el => !el.hidden && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0)
         .map(el => ({ t: el.textContent.trim(), l: Math.round(el.getBoundingClientRect().left), y: Math.round(el.getBoundingClientRect().top) })),
     );
+    await page.mouse.move(960, 540);
     await page.mouse.move(4, 540, { steps: 10 });
     await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 2500 });
     const footDuringPeek = await page.evaluate(() =>

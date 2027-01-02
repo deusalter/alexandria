@@ -25,6 +25,27 @@ const name = agent => h('span', { class: 'mk-name', 'data-agent': agent }, agent
 /** Whether it can be kept: a note stands in the margin of a book. */
 const stays = x => x.evidence.some(e => e.textId);
 const sorry = e => toast((e && e.message) || 'That could not be done. Try again.');
+const shutName = ref => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
+const sorryOrOpen = (e, retry, alive = () => true) => {
+  const shut = e?.data?.private;
+  if (!shut) return sorry(e);
+  let opening = false;
+  toast(`${shutName(shut)} is private.`, 12000, {
+    label: 'Agents may read it',
+    run: async () => {
+      if (opening) return;
+      opening = true;
+      try {
+        await (await import('./agents-see.js')).letRead(shut, shutName(shut));
+        if (alive()) retry();
+      } catch (err) {
+        sorry(err);
+      } finally {
+        opening = false;
+      }
+    },
+  });
+};
 const calls = n => h('span', { class: 'du-calls' }, n === 1 ? '1 call' : n + ' calls');
 const STANCE = { disagree: 'Disagrees', 'cannot-say': 'Cannot say', agree: 'Agrees' };
 const DONE = { taken: 'Taken.', left: 'Left.', open: 'Undone.' };
@@ -181,7 +202,7 @@ function one(page, id, chosenId, note, place = 1) {
     replace('#two/' + id);
     take(r);
   });
-  const again = () => goOn({}).catch(sorry);
+  const again = () => goOn({}).catch(e => sorryOrOpen(e, again, () => page.isConnected));
 
   // ---------- who they are, and what is missing ----------
   /** Why there is no answer, and what helps: when it is back, or how to sign in. To ask again there is a button. */
@@ -260,7 +281,7 @@ function one(page, id, chosenId, note, place = 1) {
     if (!prompt) return line.focus();
     if (sending) return;
     sending = true;
-    goOn({ prompt }).then(() => { line.value = ''; drafts.delete(id); if (!page.isConnected) return; line.style.height = 'auto'; isWriting = false; whole = false; drawFoot(); head.querySelector('h1').focus({ preventScroll: true }); }, sorry).finally(() => { sending = false; });
+    goOn({ prompt }).then(() => { line.value = ''; drafts.delete(id); if (!page.isConnected) return; line.style.height = 'auto'; isWriting = false; whole = false; drawFoot(); head.querySelector('h1').focus({ preventScroll: true }); }, e => sorryOrOpen(e, reply, () => page.isConnected)).finally(() => { sending = false; });
   }
 
   // ---------- the page ----------

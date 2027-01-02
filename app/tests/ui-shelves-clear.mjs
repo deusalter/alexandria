@@ -135,6 +135,28 @@ try {
         }
       }
 
+      // Painted spine bands & manuscript stitches (.gl-bands, .gl-stitches positioned via spineFreeBand)
+      for (const layer of b.querySelectorAll('[data-bands]')) {
+        if (getComputedStyle(layer).display === 'none') continue;
+        const ys = String(layer.dataset.bands || '').split(',').map(Number).filter(n => Number.isFinite(n));
+        for (const y of ys) {
+          const bandTop = br.top + y - 2;
+          const bandBot = br.top + y + 2;
+          if (tr.top < bandBot + 1 && tr.bottom > bandTop - 1) {
+            issues.push(`"${label}" meets ${layer.className} at y=${y} (text ${Math.round(tr.top - br.top)}..${Math.round(tr.bottom - br.top)})`);
+          }
+        }
+      }
+
+      // .lib-label framing rules (inset 0 1px / inset 0 -1px on .st-spine/.m-spine)
+      if (isLabel) {
+        const spBox = b.querySelector('.st-spine, .m-spine')?.getBoundingClientRect();
+        if (spBox && getComputedStyle(b.querySelector('.st-spine, .m-spine')).boxShadow !== 'none') {
+          if (tr.top < spBox.top + 1.5) issues.push(`"${label}" (label) meets upper framing rule (${Math.round(tr.top - spBox.top)}px)`);
+          if (tr.bottom > spBox.bottom - 1.5) issues.push(`"${label}" (label) meets lower framing rule (${Math.round(spBox.bottom - tr.bottom)}px)`);
+        }
+      }
+
       // Shared binder's tooling (.lib-tool) head/foot rules, raised bands, and ornaments
       const tool = b.querySelector('.lib-tool');
       if (tool && getComputedStyle(tool).display !== 'none') {
@@ -227,17 +249,23 @@ try {
     }
   });
 
-  await runner.check('60 books in case mode at 1920x1080 and 1280x800: no cover or spine overlap in any theme', async () => {
-    activeBody = buildCorpus(60);
-    for (const [light, vp] of [['day', { width: 1920, height: 1080 }], ['night', { width: 1280, height: 800 }]]) {
+  await runner.check('6, 40 and 500 books across all 11 themes at 1920x1080 and 1280x800: no painted band, rule, or stitch meets any spine title', async () => {
+    for (const [n, light, vp] of [
+      [6, 'night', { width: 1920, height: 1080 }],
+      [40, 'day', { width: 1920, height: 1080 }],
+      [40, 'night', { width: 1280, height: 800 }],
+      [500, 'night', { width: 1920, height: 1080 }],
+      [500, 'day', { width: 1280, height: 800 }],
+    ]) {
+      activeBody = buildCorpus(n);
       await page.setViewportSize(vp);
       for (const theme of THEMES) {
-        await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#library`, { waitUntil: 'domcontentloaded' });
+        await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&n=${n}&theme=${theme}&light=${light}#library`, { waitUntil: 'domcontentloaded' });
         await page.waitForSelector('.st-book, .m-book');
         await page.evaluate(() => document.fonts.ready);
-        await page.waitForTimeout(140);
+        await page.waitForTimeout(110);
         const issues = await measureClearance(page);
-        ok(!issues.length, `${theme}/${light} ${vp.width}x${vp.height} (60 books): ${issues.slice(0, 4).join('; ')}`);
+        ok(!issues.length, `${theme}/${light} ${vp.width}x${vp.height} (${n} books): ${issues.slice(0, 4).join('; ')}`);
       }
     }
   });

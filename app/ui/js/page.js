@@ -107,9 +107,10 @@ const second = el => { const walk = document.createTreeWalker(el, NodeFilter.SHO
 
 /** All that a card in the margin says, also what it shows only once it is opened: two that say the same are the same. */
 export const said = (...words) => words.map(x => String(x ?? '').replace(/\s+/g, ' ').trim()).join('\n');
-/** An agent's words in the left margin: { kind, title, text, fullText, foot, inferred }. */
+/** An agent's words in the left margin: { kind, asked, title, text, fullText, foot, inferred }. */
 export function agentGloss(agent, opts) {
-  const gx = h('div', { class: 'gx', html: md(opts.text) });
+  const shortHtml = opts.html ?? md(opts.text);
+  const gx = h('div', { class: 'gx', html: shortHtml });
   let toggle = null;
   if (opts.fullText && opts.fullText !== opts.text) {
     let open = false;
@@ -119,7 +120,7 @@ export function agentGloss(agent, opts) {
       'aria-expanded': 'false',
       onclick: () => {
         open = !open;
-        gx.innerHTML = md(open ? opts.fullText : opts.text);
+        gx.innerHTML = open ? md(opts.fullText) : shortHtml;
         toggle.textContent = open ? 'Show less' : 'Read the rest';
         toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
         if (state.page) layoutMargins(state.page);
@@ -127,6 +128,7 @@ export function agentGloss(agent, opts) {
     }, 'Read the rest');
   }
   const el = h('div', { class: 'gloss mk-agent' + (opts.inferred !== false ? ' mk-inferred' : ''), 'data-agent': agent },
+    opts.asked ? h('div', { class: 'gq' }, opts.asked) : null,
     h('div', { class: 'who label' }, h('b', { class: 'mk-name' }, agentName(agent)), opts.kind === '' ? null : ' · ' + (opts.kind || 'reading')),
     opts.title ? h('div', { class: 'gt' }, opts.title) : null,
     gx,
@@ -140,5 +142,5 @@ export function agentGloss(agent, opts) {
     find(anchor) returns the block one belongs to, or null. */
 export function answersFor(find) {
   return A.summons.map(s => ({ s, target: s.anchor && find(s.anchor) })).filter(x => x.target)
-    .map(({ s, target }) => ({ agent: s.agent, id: s.id, target, quote: s.anchor.quote, el: glossOf(s) }));
+    .map(({ s, target }) => ({ agent: s.agent, id: s.id, target, quote: s.anchor.quote, ...(Number.isInteger(s.anchor?.start) ? { start: s.anchor.start } : {}), el: glossOf(s) }));
 }

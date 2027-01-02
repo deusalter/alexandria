@@ -295,15 +295,19 @@ function parseStyles(zip) {
       let em = undefined;
       let strong = undefined;
       let sc = undefined;
+      let u = undefined;
+      let strike = undefined;
       let rtl = undefined;
       if (rPr) {
         em = readOoxmlToggle(rPr, 'i');
         strong = readOoxmlToggle(rPr, 'b');
         sc = readOoxmlToggle(rPr, 'smallcaps');
+        u = readOoxmlToggle(rPr, 'u');
+        strike = readOoxmlToggle(rPr, 'strike') || readOoxmlToggle(rPr, 'dstrike');
         rtl = readOoxmlToggle(rPr, 'rtl');
       }
 
-      rawStyles.set(id, { id, type, name, basedOn, outlineLvl, bidi, numId, ilvl, em, strong, sc, rtl });
+      rawStyles.set(id, { id, type, name, basedOn, outlineLvl, bidi, numId, ilvl, em, strong, sc, u, strike, rtl });
     }
   }
 
@@ -324,6 +328,8 @@ function parseStyles(zip) {
         em: false,
         strong: false,
         sc: false,
+        u: false,
+        strike: false,
         rtl: false,
       };
       resolvedCache.set(id, fallback);
@@ -361,6 +367,8 @@ function parseStyles(zip) {
       em: raw.em !== undefined ? raw.em : Boolean(parent?.em),
       strong: raw.strong !== undefined ? raw.strong : Boolean(parent?.strong),
       sc: raw.sc !== undefined ? raw.sc : Boolean(parent?.sc),
+      u: raw.u !== undefined ? raw.u : Boolean(parent?.u),
+      strike: raw.strike !== undefined ? raw.strike : Boolean(parent?.strike),
       rtl: raw.rtl !== undefined ? raw.rtl : Boolean(parent?.rtl),
     };
     resolvedCache.set(id, res);
@@ -737,26 +745,28 @@ function formatOmmlNode(node, depth = 0) {
 
 // ---------- Rich Run Segment Normalization (Exact UTF-16 Offsets) ----------
 
+// The ways a stretch of a run can be set.
+const LOOKS = ['em', 'strong', 'sc', 'u', 'strike', 'sup', 'sub'];
+const looksOf = (from, and) => Object.fromEntries(LOOKS.map((k) => [k, Boolean(from[k] && (!and || and[k]))]));
+
 function normalizeDocxSegments(segments, { preserveBreaks = false } = {}) {
   if (!preserveBreaks) {
     let out = '';
-    const emRanges = [];
-    const strongRanges = [];
-    const scRanges = [];
+    const ranges = Object.fromEntries(LOOKS.map((k) => [k, []]));
+    const open = {};
     const refPoints = [];
-    let curEm = -1;
-    let curStrong = -1;
-    let curSc = -1;
+    const breakAt = []; // the spaces that were a line break typed inside the paragraph
     let seenNonSpace = false;
     let pendingSpace = false;
+    let pendingBreak = false;
     let pendingFlags = null;
 
     const pushChar = (ch, flags) => {
       const pos = out.length;
       out += ch;
-      if (flags.em) { if (curEm < 0) curEm = pos; } else if (curEm >= 0) { emRanges.push([curEm, pos]); curEm = -1; }
-      if (flags.strong) { if (curStrong < 0) curStrong = pos; } else if (curStrong >= 0) { strongRanges.push([curStrong, pos]); curStrong = -1; }
-      if (flags.sc) { if (curSc < 0) curSc = pos; } else if (curSc >= 0) { scRanges.push([curSc, pos]); curSc = -1; }
+      for (const k of LOOKS) {
+        if (flags[k]) { open[k] ??= pos; } else if (open[k] !== undefined) { ranges[k].push([open[k], pos]); delete open[k]; }
+      }
     };
 
     for (const seg of segments) {
@@ -768,7 +778,8 @@ function normalizeDocxSegments(segments, { preserveBreaks = false } = {}) {
       if (seg.lineBreak) {
         if (seenNonSpace) {
           pendingSpace = true;
-          pendingFlags = { em: false, strong: false, sc: false };
+          pendingBreak = true;
+          pendingFlags = looksOf({});
         }
         continue;
       }
@@ -778,18 +789,14 @@ function normalizeDocxSegments(segments, { preserveBreaks = false } = {}) {
         if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
           if (seenNonSpace) {
             pendingSpace = true;
-            pendingFlags = pendingFlags
-              ? { em: pendingFlags.em && seg.em, strong: pendingFlags.strong && seg.strong, sc: pendingFlags.sc && seg.sc }
-              : { em: seg.em, strong: seg.strong, sc: seg.sc };
+            pendingFlags = looksOf(seg, pendingFlags);
           }
         } else {
           if (pendingSpace) {
-            pushChar(' ', {
-              em: pendingFlags.em && seg.em,
-              strong: pendingFlags.strong && seg.strong,
-              sc: pendingFlags.sc && seg.sc,
-            });
+            if (pendingBreak) breakAt.push(out.length);
+            pushChar(' ', looksOf(seg, pendingFlags));
             pendingSpace = false;
+            pendingBreak = false;
             pendingFlags = null;
           }
           seenNonSpace = true;
@@ -799,15 +806,12 @@ function normalizeDocxSegments(segments, { preserveBreaks = false } = {}) {
     }
 
     const end = out.length;
-    if (curEm >= 0) emRanges.push([curEm, end]);
-    if (curStrong >= 0) strongRanges.push([curStrong, end]);
-    if (curSc >= 0) scRanges.push([curSc, end]);
+    for (const k of LOOKS) if (open[k] !== undefined) ranges[k].push([open[k], end]);
 
     return {
       text: out,
-      em: normalizeRanges(emRanges, end),
-      strong: normalizeRanges(strongRanges, end),
-      sc: normalizeRanges(scRanges, end),
+      ...Object.fromEntries(LOOKS.map((k) => [k, normalizeRanges(ranges[k], end)])),
+      breakAt,
       refPoints,
     };
   }
@@ -837,17 +841,13 @@ function normalizeDocxSegments(segments, { preserveBreaks = false } = {}) {
 
   let offset = 0;
   const textParts = [];
-  const allEm = [];
-  const allStrong = [];
-  const allSc = [];
+  const all = Object.fromEntries(LOOKS.map((k) => [k, []]));
   const allRefs = [];
   for (let i = 0; i < normLines.length; i++) {
     const l = normLines[i];
     if (i > 0) offset += 1;
     textParts.push(l.text);
-    for (const [s, e] of l.em) allEm.push([offset + s, offset + e]);
-    for (const [s, e] of l.strong) allStrong.push([offset + s, offset + e]);
-    for (const [s, e] of l.sc) allSc.push([offset + s, offset + e]);
+    for (const k of LOOKS) for (const [s, e] of l[k]) all[k].push([offset + s, offset + e]);
     for (const rp of l.refPoints) allRefs.push({ ...rp, at: offset + rp.at });
     offset += l.text.length;
   }
@@ -855,9 +855,8 @@ function normalizeDocxSegments(segments, { preserveBreaks = false } = {}) {
   return {
     text: fullText,
     lines: normLines.map((l) => ({ text: l.text, indent: 0 })),
-    em: normalizeRanges(allEm, fullText.length),
-    strong: normalizeRanges(allStrong, fullText.length),
-    sc: normalizeRanges(allSc, fullText.length),
+    ...Object.fromEntries(LOOKS.map((k) => [k, normalizeRanges(all[k], fullText.length)])),
+    breakAt: [],
     refPoints: allRefs,
   };
 }
@@ -957,6 +956,11 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
     let em = Boolean(rStyle?.em ?? pStyle?.em);
     let strong = Boolean(rStyle?.strong ?? pStyle?.strong);
     let sc = Boolean(rStyle?.sc ?? pStyle?.sc);
+    // A link is underlined by its style in Word; here a link is not a word somebody underlined.
+    let u = Boolean((/hyperlink/i.test(rStyle?.id || '') ? false : rStyle?.u) ?? pStyle?.u);
+    let strike = Boolean(rStyle?.strike ?? pStyle?.strike);
+    let sup = false;
+    let sub = false;
     let rtl = Boolean(rtlOverride || (rStyle?.rtl ?? pStyle?.rtl));
 
     if (rPr) {
@@ -966,6 +970,12 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
       if (bVal !== undefined) strong = bVal;
       const scVal = readOoxmlToggle(rPr, 'smallcaps');
       if (scVal !== undefined) sc = scVal;
+      const uVal = readOoxmlToggle(rPr, 'u');
+      if (uVal !== undefined) u = uVal;
+      const strikeVal = readOoxmlToggle(rPr, 'strike') || readOoxmlToggle(rPr, 'dstrike');
+      if (strikeVal !== undefined) strike = strikeVal;
+      const raised = String(getXmlAttr(findFirstChild(rPr, 'vertalign'), 'val') || '').toLowerCase();
+      if (raised) { sup = raised === 'superscript'; sub = raised === 'subscript'; }
       const rtlVal = readOoxmlToggle(rPr, 'rtl');
       if (rtlVal !== undefined) rtl = rtlVal;
     }
@@ -979,15 +989,15 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
         if (tag === 'deltext') continue;
         const txt = textContentRaw(ch);
         if (txt) {
-          segments.push({ text: txt, em, strong, sc });
+          segments.push({ text: txt, em, strong, sc, u, strike, sup, sub });
           const cleanLen = txt.trim().length;
           totalRunChars += cleanLen;
           if (rtl) rtlChars += cleanLen;
         }
       } else if (tag === 'tab') {
-        segments.push({ text: ' ', em, strong, sc });
+        segments.push({ text: ' ', em, strong, sc, u, strike, sup, sub });
       } else if (tag === 'nobreakhyphen') {
-        segments.push({ text: '-', em, strong, sc });
+        segments.push({ text: '-', em, strong, sc, u, strike, sup, sub });
       } else if (tag === 'softhyphen') {
         // Strip soft hyphens unconditionally
       } else if (tag === 'br' || tag === 'cr') {
@@ -1136,6 +1146,9 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
       normalized.em = normalized.em.map(([s, e]) => [s + shift, e + shift]);
       normalized.strong = normalized.strong.map(([s, e]) => [s + shift, e + shift]);
       normalized.sc = normalized.sc.map(([s, e]) => [s + shift, e + shift]);
+      normalized.u = normalized.u.map(([s, e]) => [s + shift, e + shift]);
+      for (const k of ['strike', 'sup', 'sub']) normalized[k] = normalized[k].map(([s, e]) => [s + shift, e + shift]);
+      normalized.breakAt = normalized.breakAt.map((at) => at + shift);
       normalized.refPoints = normalized.refPoints.map((rp) => ({ ...rp, at: rp.at + shift }));
     }
   }
@@ -1181,6 +1194,10 @@ function parseNotesXml(zip, xmlPath, keyPrefix, styles, numbering = null) {
     const emList = [];
     const strongList = [];
     const scList = [];
+    const uList = [];
+    const strikeList = [];
+    const supList = [];
+    const subList = [];
     const noteNumState = { counters: new Map(), appliedOverrides: new Set() };
 
     for (const p of childElements(noteEl, 'p')) {
@@ -1190,6 +1207,10 @@ function parseNotesXml(zip, xmlPath, keyPrefix, styles, numbering = null) {
         emList.push(pData.em);
         strongList.push(pData.strong);
         scList.push(pData.sc);
+        uList.push(pData.u);
+        strikeList.push(pData.strike);
+        supList.push(pData.sup);
+        subList.push(pData.sub);
       }
     }
 
@@ -1201,6 +1222,10 @@ function parseNotesXml(zip, xmlPath, keyPrefix, styles, numbering = null) {
         em: emList,
         strong: strongList,
         sc: scList,
+        u: uList,
+        strike: strikeList,
+        sup: supList,
+        sub: subList,
       });
     }
   }
@@ -1553,6 +1578,10 @@ export async function importDocxBuffer(archiveDir, buffer, filename = 'document.
           em: pd.em,
           strong: pd.strong,
           sc: pd.sc,
+          u: pd.u,
+          strike: pd.strike,
+          sup: pd.sup,
+          sub: pd.sub,
           resolvedRefSpecs,
           ...dirProp,
         });
@@ -1564,6 +1593,10 @@ export async function importDocxBuffer(archiveDir, buffer, filename = 'document.
           em: pd.em,
           strong: pd.strong,
           sc: pd.sc,
+          u: pd.u,
+          strike: pd.strike,
+          sup: pd.sup,
+          sub: pd.sub,
           resolvedRefSpecs,
           ...dirProp,
         });
@@ -1576,17 +1609,28 @@ export async function importDocxBuffer(archiveDir, buffer, filename = 'document.
           em: pd.em,
           strong: pd.strong,
           sc: pd.sc,
+          u: pd.u,
+          strike: pd.strike,
+          sup: pd.sup,
+          sub: pd.sub,
           resolvedRefSpecs,
           ...dirProp,
         });
       } else {
         seenBodyContent = true;
+        // A line break typed inside the paragraph stays one. It takes the place of one space, so nothing else moves.
+        const said = pd.breakAt.reduce((t, at) => t.slice(0, at) + '\n' + t.slice(at + 1), pd.text);
         items.push({
           kind: 'p',
-          text: pd.text,
+          ...(pd.breakAt.length ? { breaks: true } : {}),
+          text: said,
           em: pd.em,
           strong: pd.strong,
           sc: pd.sc,
+          u: pd.u,
+          strike: pd.strike,
+          sup: pd.sup,
+          sub: pd.sub,
           resolvedRefSpecs,
           ...dirProp,
         });

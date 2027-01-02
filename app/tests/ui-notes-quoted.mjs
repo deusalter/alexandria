@@ -145,6 +145,50 @@ try {
       await page.unroute(/\/api\/notes\/(passages|quoting)/, answer);
     }
   });
+  // A new library opens in Pages. Its own archive: what Pages save about the way you read stays out of the checks above.
+  const paged = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-quoted-pages-'));
+  fs.cpSync(path.join(dir, 'books', 'w-harbour'), path.join(paged, 'books', 'w-harbour'), { recursive: true });
+  fs.mkdirSync(path.join(paged, 'memory', 'notes'), { recursive: true }); fs.writeFileSync(path.join(paged, 'memory', 'notes', 'Reading.md'), NOTE);
+  const pages = await startRealServer({ archiveDir: paged, keepArchive: true });
+  const inPages = async (width, height) => {
+    const own = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
+    await authenticateContext(own, pages, { asNew: true });
+    const tab = await own.newPage();
+    tab.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+    tab.on('pageerror', (e) => errors.push(e.message));
+    await tab.goto(`${pages.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#reader/t-harbour-1`);
+    await tab.locator('.book.turned .quoting').first().waitFor({ state: 'attached' });
+    return { own, tab, words: tab.locator('.book.turned [data-block="t-harbour-1:1"]').first() };
+  };
+  try {
+    await runner.check('in Pages with no room for a margin a sign stands there, one press opens the note beside its words, and Escape closes it', async () => {
+      const { own, tab, words } = await inPages(1280, 800);
+      const sign = tab.locator('.quoting .edge-sign-btn'), leaf = tab.locator('.reference-leaf'), name = leaf.getByRole('link', { name: 'Reading' });
+      await sign.waitFor();
+      must(!(await tab.locator('.quoting .cf-from').isVisible()), 'the name stands in the page as well');
+      const text = await words.boundingBox(), mark = await sign.boundingBox();
+      must(mark.x + mark.width <= text.x && Math.abs(mark.y - text.y) < 30, 'the sign is not beside those words: ' + JSON.stringify([mark, text]));
+      await sign.click();
+      await name.waitFor();
+      const open = await leaf.boundingBox();
+      must(open.y < text.y + text.height && open.y + open.height > text.y, 'not level with those words: ' + JSON.stringify([open, text]));
+      must(open.x >= text.x + text.width, 'it lies over those words: ' + JSON.stringify([open, text]));
+      await tab.keyboard.press('Escape');
+      await leaf.waitFor({ state: 'detached' });
+      must(await sign.evaluate((el) => document.activeElement === el), 'you are not back at the sign');
+      await own.close();
+    });
+    await runner.check('in Pages with room for a margin the name stands there beside its words', async () => {
+      const { own, tab, words } = await inPages(1920, 1080);
+      const name = tab.locator('.quoting .cf-from');
+      await name.waitFor();
+      const text = await words.boundingBox(), said = await name.boundingBox();
+      must((await name.innerText()).trim() === 'Reading' && said.x + said.width <= text.x && Math.abs(said.y - text.y) < 30, 'not beside those words: ' + JSON.stringify([said, text]));
+      must(await tab.locator('.quoting .edge-sign-btn').count() === 0, 'a sign stands there too');
+      await own.close();
+    });
+  } finally { await pages.stop(false); fs.rmSync(paged, { recursive: true, force: true, maxRetries: 5 }); }
+
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   await browser?.close();

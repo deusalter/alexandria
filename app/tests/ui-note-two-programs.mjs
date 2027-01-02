@@ -57,6 +57,24 @@ try {
     must(is(yours('Gate')[0]) === 'High at noon. Last words.\n\nLow at six.\n', is(yours('Gate')[0])); must(yours('Gate').length === 1 && is('Gate') === 'Theirs.\n', 'theirs: ' + is('Gate'));
   });
 
+  await runner.check('reloading immediately after typing and an agent write keeps unsaved words beside it', async () => {
+    const page = await writingIn('ReloadRace'); page.on('dialog', (d) => d.accept());
+    await page.keyboard.type(' Unsaved words.');
+    const cur = await api('GET', '/api/notes/file?path=ReloadRace.md');
+    must(cur.status === 200, 'read ReloadRace');
+    const wrote = await api('PUT', '/api/notes/file', {
+      path: 'ReloadRace.md',
+      content: 'High at noon by agent.\n\nLow at six.\n',
+      expectedRev: cur.note.rev,
+    });
+    must(wrote.status === 200, 'agent wrote ReloadRace');
+    await page.reload({ waitUntil: 'load' });
+    await waitForCondition(() => yours('ReloadRace').length, 'unsaved words lost on immediate reload');
+    must(is(yours('ReloadRace')[0]) === 'High at noon. Unsaved words.\n\nLow at six.\n', 'copy: ' + JSON.stringify(is(yours('ReloadRace')[0])));
+    must(is('ReloadRace') === 'High at noon by agent.\n\nLow at six.\n', 'main: ' + JSON.stringify(is('ReloadRace')));
+    await page.close();
+  });
+
   await runner.check('closing the window just after you typed leaves one note, when nobody else wrote in it', async () => {
     for (let i = 0; i < 6; i++) {
       const page = await writingIn('Shut ' + i); page.on('dialog', (d) => d.accept());

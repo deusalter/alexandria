@@ -6,6 +6,8 @@ import { h } from './dom.js';
 import { pushBeside, releaseBeside } from './router.js';
 
 const PAUSE = 3200, GAP = 12;
+const WIKI_TEXT = /!?\[\[(?:[^\[\]\n|]*\|)?([^\[\]\n|]+)\]\]/g;
+const plainWiki = (text) => String(text || '').replace(WIKI_TEXT, (_, label) => label.slice(label.split('#')[0].lastIndexOf('/') + 1).replace(/#\^[\w-]+$/, ''));
 
 // Remember only the pair. A paragraph can move in its chapter, and a note can grow.
 async function digest(text) {
@@ -63,7 +65,7 @@ function followed({ excerpt, terms }, text = excerpt, offset = 0) {
 // The few words nearest the strongest cluster, cut only at word boundaries.
 export function shortMatch({ excerpt, terms }) {
   const { from, to } = followed({ excerpt, terms });
-  const plain = excerpt.slice(from, to).replace(/\s+/g, ' ').trim(), parts = plain.split(' ');
+  const plain = plainWiki(excerpt.slice(from, to)).replace(/\s+/g, ' ').trim(), parts = plain.split(' ');
   if (parts.length <= 17) return plain;
   const shared = new Set(terms.map(termOf)), hits = parts.map(s => shared.has(termOf(s.replace(/[^\p{L}\p{M}]/gu, ''))));
   let at = 0, best = -1;
@@ -169,7 +171,7 @@ export function nearbyNote({ api, store, toast }, root, source, space) {
       if (where < 0) return wait();
       const { from, to } = followed(item, note.content, where);
       page = h('article', { class: 'nearby-note nearby-open', tabindex: '0', 'aria-label': item.title },
-        h('span', { class: 'nearby-title' }, item.title), note.content.slice(0, from).replace(/^---\r?\n[^]*?\r?\n---\r?\n/, ''), h('mark', null, note.content.slice(from, to)), note.content.slice(to));
+        h('span', { class: 'nearby-title' }, item.title), plainWiki(note.content.slice(0, from).replace(/^---\r?\n[^]*?\r?\n---\r?\n/, '')), h('mark', null, plainWiki(note.content.slice(from, to))), plainWiki(note.content.slice(to)));
       button.hidden = true; button.after(page); place();
       if (page.hidden) return close();
       // Back closes just this reading, preserving the editor, its undo history, and Forward entries ahead.

@@ -125,7 +125,7 @@ try {
       await page.waitForSelector('.book.turned.spread');
     }
 
-    // 1. Unchosen Ask stands in the LEFT outer margin beside the left page whose words it takes.
+    // 1. Unchosen Ask at 1920 facing (<340px outer margin): stands at 340-420px on the facing page (or free space), never over the anchored left page.
     await page.keyboard.press('Alt+a');
     await page.waitForSelector('.dl-leaf .dl-line:focus');
     const unchosenPos = await page.evaluate(() => {
@@ -136,15 +136,17 @@ try {
       const asked = document.querySelector('.book .asked')?.getBoundingClientRect();
       return {
         side: leaf.dataset.side,
+        width: Math.round(lr.width),
         sendLabel: leaf.querySelector('.dl-send')?.textContent.trim(),
         askedOnLeft: asked ? (asked.left + asked.right) / 2 < mid : null,
-        leafOnLeft: (lr.left + lr.right) / 2 < mid,
+        leafOnRight: (lr.left + lr.right) / 2 >= mid,
         overlapsAsked: asked ? !(lr.right <= asked.left + 1 || lr.left >= asked.right - 1) : false,
       };
     });
-    assert.equal(unchosenPos.side, 'margin', `Unchosen Ask at 1920 facing must stand in outer margin: ${JSON.stringify(unchosenPos)}`);
+    assert.ok(['facing', 'clear'].includes(unchosenPos.side), `Unchosen Ask at 1920 facing must stand on facing page or free space: ${JSON.stringify(unchosenPos)}`);
+    assert.ok(unchosenPos.width >= 340 && unchosenPos.width <= 424, `Unchosen Ask at 1920 facing must be 340-420px wide: ${JSON.stringify(unchosenPos)}`);
     assert.equal(unchosenPos.askedOnLeft, true, 'Unchosen Ask anchors to the first visible left-page paragraph');
-    assert.equal(unchosenPos.leafOnLeft, true, `Unchosen Ask must stand beside the left page whose words it takes: ${JSON.stringify(unchosenPos)}`);
+    assert.equal(unchosenPos.leafOnRight, true, `Unchosen Ask at 1920 facing stands across from the left page being read: ${JSON.stringify(unchosenPos)}`);
     assert.equal(unchosenPos.overlapsAsked, false, 'Unchosen Ask must not overlap its anchored words');
     assert.equal(unchosenPos.sendLabel, 'Ask', 'New question button must say Ask, not Answer');
 
@@ -289,7 +291,7 @@ try {
     const state = await page.evaluate(() => {
       const form = document.querySelector('.dl-leaf .dl-form');
       const get = document.querySelector('.dl-leaf .dl-get');
-      const close = document.querySelector('.dl-leaf .dl-close');
+      const close = document.querySelector('.dl-leaf .lf-close');
       const gr = get.getBoundingClientRect();
       const cr = close.getBoundingClientRect();
       return {
@@ -343,7 +345,7 @@ try {
         await page.click('.read-foot button:text-is("Pages")');
         await page.waitForSelector('.reading-host.turning .book [data-block]');
       } else if (c.mode === 'scrolled' && isTurned) {
-        await page.click('.read-foot button:text-is("Scroll")');
+        await page.click('.read-foot button:text-is("Pages")');
         await page.waitForSelector('.reading-host:not(.turning) .book [data-block]');
       }
 
@@ -450,7 +452,7 @@ try {
     await page.goto(`${base}/ui/index.html?fresh&theme=legenda&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book [data-block]');
     if (await page.locator('.reading-host.turning').count()) {
-      await page.click('.read-foot button:text-is("Scroll")');
+      await page.click('.read-foot button:text-is("Pages")');
       await page.waitForSelector('.reading-host:not(.turning) .book [data-block]');
     }
     await selectSentence(1);

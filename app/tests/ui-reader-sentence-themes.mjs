@@ -5,7 +5,7 @@ import { until, press } from './helpers/reader-sentence.mjs';
 
 const t = await openReader();
 await t.runner.check('a line stands beside it from its first line to its last, in every theme, and the pointer takes over from it', async () => {
-  const p = await t.page('#reader/t-moby-dick-8'); await press(p, 'j'); await press(p, 'j');
+  const p = await t.page('#reader/t-moby-dick-8', { scroll: true }); await press(p, 'j'); await press(p, 'j');
   const beside = () => p.evaluate(async () => {
     const { selected, rangeOf } = await import('/ui/reader/offsets.js'), x = selected(document.querySelector('.page-run')).parts[0], q = [...rangeOf(x.el, x.start, x.end).getClientRects()].filter((r) => r.width), l = [...document.querySelectorAll('.passage-line')].map((e) => e.getBoundingClientRect());
     return { n: l.length, top: Math.abs(l[0].top - Math.min(...q.map((r) => r.top))) < 2, bottom: Math.abs(l[0].bottom - Math.max(...q.map((r) => r.bottom))) < 2, off: Math.round(x.el.getBoundingClientRect().left - l[0].right) };

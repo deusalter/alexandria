@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createSampleEpub, importEpubApi, startRealServer, launchBrowser, authenticateContext, createRunner, nav } from './ui-harness.mjs';
+import { createSampleEpub, importEpubApi, startRealServer, launchBrowser, authenticateContext, createRunner, nav, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const epubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-epub-'));
@@ -104,7 +104,54 @@ try {
     const got = (await shelf()).join(); if (got !== want) throw new Error('They stand as ' + got);
   });
 
-  // 6. Theme & state persistence across reload
+  // 6. Dropping a KOReader .sdr folder sends its relative path so highlights keep their book title
+  await runner.check('dropping a KOReader .sdr folder preserves its book title for waiting highlights', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.library', { timeout: 6000 });
+    const reqSent = page.waitForRequest((r) => r.url().includes('/api/import/queue') && r.url().includes('Moby%20Dick.sdr'), { timeout: 10000 });
+    await page.evaluate(() => {
+      const luaText = 'return { ["annotations"] = { [1] = { ["drawer"] = "lighten", ["text"] = "Call me Ishmael." } } }';
+      const luaFile = new File([luaText], 'metadata.epub.lua', { type: 'text/plain' });
+      const fileEntry = {
+        isFile: true,
+        isDirectory: false,
+        name: 'metadata.epub.lua',
+        fullPath: '/Moby Dick.sdr/metadata.epub.lua',
+        file: (cb) => cb(luaFile),
+      };
+      let readOnce = false;
+      const dirEntry = {
+        isFile: false,
+        isDirectory: true,
+        name: 'Moby Dick.sdr',
+        fullPath: '/Moby Dick.sdr',
+        createReader: () => ({
+          readEntries: (cb) => {
+            if (readOnce) return cb([]);
+            readOnce = true;
+            cb([fileEntry]);
+          },
+        }),
+      };
+      const ev = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, 'dataTransfer', {
+        value: {
+          types: ['Files'],
+          items: [{ kind: 'file', webkitGetAsEntry: () => dirEntry, getAsFile: () => null }],
+        },
+      });
+      document.querySelector('.page.library').dispatchEvent(ev);
+    });
+    await reqSent;
+    await waitForCondition(async () => {
+      const res = await fetch(`${srv.baseUrl}/api/import/highlights/waiting`, { headers: srv.headers });
+      if (!res.ok) return false;
+      const data = await res.json();
+      return data.books?.some((b) => b.title === 'Moby Dick');
+    }, 'expected Moby Dick waiting highlight from dropped .sdr folder');
+  });
+
+  // 7. Theme & state persistence across reload
   await runner.check('theme choice persists through /api/state across reload', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html#settings/look`, { waitUntil: 'load' });
     const saved = page.waitForResponse(r => r.url().includes('/api/state') && r.request().method() === 'PUT' && r.request().postData().includes('tacet'));

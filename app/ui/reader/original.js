@@ -61,7 +61,7 @@ export function makeOriginal(o) {
   }
   function size_(d) { zoom = d ? clamp(Math.round((zoom + d * .2) * 10) / 10, .6, 2.4) : 1; draw(null); }
 
-  function go(to, top = 0) { to = clamp(to, 1, count); if (to === n && sheet.firstChild) return; n = to; o.onPage(n); draw(top); }
+  function go(to, top = 0, { automatic = false } = {}) { to = clamp(to, 1, count); if (to === n && sheet.firstChild) return; n = to; o.onPage(n, !automatic); draw(top); }
   // The page goes with the reader, but only when the reader comes to another one: until then it stays where you turned it.
   function follow(to) { if (scan || !to || to === followed) return; followed = to; if (to !== n) { n = to; draw(); } }
   function show(to, by) { if (to) { n = clamp(to, 1, count); } if (!open) { from = by || null; open = true; el.hidden = false; shape(); o.onOpen(true); } draw(); }

@@ -289,10 +289,12 @@ const putDown = () => {
 // The card stands on the right and the line at the foot: what the graph shows you comes into the rest. By night its key is dark.
 const speaks = () => (G.ready ? G.api() : null);
 function openNode(hash, id, message = {}) {
+  const pre = G.api()?.beforeView?.();
   pendingOpenSnap = {
     gid: G.gid,
-    view: message.view !== undefined ? message.view : (G.api()?.view?.() ?? null),
-    away: message.away !== undefined ? !!message.away : !!G.api()?.away?.(),
+    view: message.view !== undefined ? message.view : (pre ? pre.view : (G.api()?.view?.() ?? null)),
+    away: message.away !== undefined ? !!message.away : (pre ? !!pre.away : !!G.api()?.away?.()),
+    size: message.size !== undefined ? message.size : (pre ? pre.size : (G.api()?.size?.() ?? null)),
     selected: null,
     flashId: id,
     day: days ? days.now() : null,
@@ -327,12 +329,16 @@ const cornerKeep = stage => {
 const room = gid => {
   const stage = document.querySelector('.graph-stage')?.getBoundingClientRect(),
     foot = document.querySelector('.gfoot')?.getBoundingClientRect();
+  const footOnStage = Boolean(foot?.height && stage && foot.right > stage.left + 2 && foot.left < stage.right - 2);
+  const r = card ? card.room() : 0;
+  const leftCard = card?.side?.() === 'left';
   G.post({
     type: 'graph.control',
     op: 'room',
-    right: card ? card.room() : 0,
-    bottom: foot?.height ? Math.ceil(stage.bottom - foot.top) + 4 : 64,
-    line: foot?.height ? Math.ceil(foot.right - stage.left) + 4 : 0,
+    left: leftCard ? r : 0,
+    right: leftCard ? 0 : r,
+    bottom: footOnStage ? Math.ceil(stage.bottom - foot.top) + 4 : 0,
+    line: footOnStage ? Math.ceil(foot.right - stage.left) + 4 : 0,
     night: isNight(),
     keep: cornerKeep(stage),
   }, gid);
@@ -389,15 +395,25 @@ window.addEventListener('message', ev => {
   }
   if (!G.shown || !card) return;
   if (m.type === 'graph.select') {
-    if (m.node) card.node(m.node);
-    else card.close();
+    if (m.node) {
+      let stageAt = null;
+      if (m.at && Number.isFinite(m.at.x) && Number.isFinite(m.at.y) && G.frame) {
+        const fb = G.frame.getBoundingClientRect();
+        const sb = document.querySelector('.graph-stage')?.getBoundingClientRect();
+        if (sb) stageAt = { x: fb.left - sb.left + m.at.x, y: fb.top - sb.top + m.at.y };
+      }
+      card.node(m.node, { refresh: Boolean(m.refresh), at: stageAt });
+    } else card.close();
     state.about = m.node ? { ref: m.node.id, title: m.node.title } : null; // Ask is about it
     if (m.node) days?.chose(m.node.id);
     else if (old && !askOpen() && !G.api()?.away?.()) scheduleChange(null);
   } else if (m.type === 'graph.link') {
     const { source, target } = m.link;
-    card.link(m.link);
+    card.link(m.link, { refresh: Boolean(m.refresh) });
     state.about = { refs: [source.id, target.id], title: `${source.title}, ${target.title}` };
+  } else if (m.type === 'graph.strait') {
+    card.strait(m.strait, { refresh: Boolean(m.refresh) });
+    state.about = { title: `${m.strait.a.name}, ${m.strait.b.name}` };
   }
   if (m.type === 'graph.found') find.found(m);
   else if (m.type === 'graph.open') {
@@ -410,7 +426,7 @@ function applyPendingRestore(gid) {
   if (!pendingRestore || (pendingRestore.gid && pendingRestore.gid !== gid)) return;
   const rs = pendingRestore;
   pendingRestore = null;
-  tell({ op: 'restore', view: rs.view, away: rs.away, selected: rs.selected || null, flashId: rs.flashId || null });
+  tell({ op: 'restore', view: rs.view, away: rs.away, size: rs.size || null, selected: rs.selected || null, flashId: rs.flashId || null });
 }
 // ---------- until it is drawn ----------
 /** The last picture of a plain graph, or your books in pencil the first time (mind/first-sight.js, fetched when the graph is opened). */
@@ -810,13 +826,14 @@ async function finishShadow(sh) {
   const postTo = (msg) => { try { sh.frame.contentWindow?.postMessage(msg, '*'); } catch {} };
   const stage = document.querySelector('.graph-stage')?.getBoundingClientRect();
   const ft = document.querySelector('.gfoot')?.getBoundingClientRect();
-  postTo({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: ft?.height ? Math.ceil(stage.bottom - ft.top) + 4 : 64, line: ft?.height ? Math.ceil(ft.right - stage.left) + 4 : 0, night: isNight() });
+  const ftOnStage = Boolean(ft?.height && stage && ft.right > stage.left + 2 && ft.left < stage.right - 2);
+  postTo({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: ftOnStage ? Math.ceil(stage.bottom - ft.top) + 4 : 0, line: ftOnStage ? Math.ceil(ft.right - stage.left) + 4 : 0, night: isNight() });
   if (sh.url !== GRAPHS[gid].url()) {
     postTo({ type: 'graph.control', op: 'late', on: isNight() });
     sh.url = GRAPHS[gid].url();
   }
   if (curView != null) {
-    postTo({ type: 'graph.control', op: 'restore', view: curView, away: curAway });
+    postTo({ type: 'graph.control', op: 'restore', view: curView, away: curAway, size: G.api()?.size?.() ?? null });
   }
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   if (sh.dead || shadows.get(gid) !== sh || !sh.frame.isConnected || G.gid !== gid) {
@@ -942,12 +959,18 @@ const anyNote = (fresh = false) => (!fresh && atlasPreload?.graphP
   : api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => null)); // null: nobody can say
 const onlyNotes = () => !A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length;
 heed('archive:changed', changed);
-heed('notes:changed', e => { if (!e?.words) changed(e); }); // a word mended in a note leaves the graph as you left it
+heed('notes:changed', e => {
+  if (!e?.words) changed(e);
+  if (G.shown) find?.replay?.();
+}); // a word mended in a note leaves the graph as you left it
 heed('elsewhere', ({ changes, own } = {}) => {
   if (own) return;
   if (changes && !changes.some(c => GRAPH_KINDS.has(c.kind))) return;
   scheduleChange(changes || null);
+  if (G.shown) find?.replay?.();
 });
+heed('rail:layout', () => { if (G.shown) room(); });
+heed('graph:foot', () => { if (G.shown) room(); });
 
 let left = null; // how far the days were when another theme came
 let pendingRestore = null; // saved camera & selection when returning to Graph via Back/Forward
@@ -1014,11 +1037,14 @@ export function mount(main, route, app) {
     openNode,
     index: () => (G.gid && G.frames[G.gid] && G.frames[G.gid].index) || [],
     onCloseFocus: () => graphRest()?.focus({ preventScroll: true }),
+    onSide: () => room(),
   });
   find = bare ? null : parts.graphFind(line, tell);
   let tall = 0; // the line is higher in a large window, and in some themes
   const grown = new ResizeObserver(() => line.offsetHeight !== tall && ((tall = line.offsetHeight), room()));
   grown.observe(line);
+  const onStageResize = () => { if (G.shown) room(); };
+  window.addEventListener('resize', onStageResize);
   foot = { bare, again: app.again };
   onKey(['f', 'F'], () => wide());
   onKey(['l', 'L'], () => readLegend());
@@ -1033,14 +1059,14 @@ export function mount(main, route, app) {
     onKey([' '], () => days.play());
   }
   const sameGraph = !rs?.gid || rs.gid === gid;
-  pendingRestore = rs && sameGraph && (rs.view != null || rs.selected || rs.flashId) ? { gid, view: rs.view ?? null, away: Boolean(rs.away), selected: rs.selected || null, flashId: rs.flashId || null } : null;
+  pendingRestore = rs && sameGraph && (rs.view != null || rs.selected || rs.flashId) ? { gid, view: rs.view ?? null, away: Boolean(rs.away), size: rs.size || null, selected: rs.selected || null, flashId: rs.flashId || null } : null;
   G.show(gid);
   if (G.ready) {
     if (!(G.frames[gid]?.index || []).length) tell({ op: 'index' });
     if (pendingRestore && pendingRestore.gid === gid) {
       const r0 = pendingRestore;
       pendingRestore = null;
-      requestAnimationFrame(() => { if (G.shown && G.gid === gid) tell({ op: 'restore', view: r0.view, away: r0.away, selected: r0.selected, flashId: r0.flashId }); });
+      requestAnimationFrame(() => { if (G.shown && G.gid === gid) tell({ op: 'restore', view: r0.view, away: r0.away, size: r0.size || null, selected: r0.selected, flashId: r0.flashId }); });
     }
   }
   const slash = slashTo(() => find);
@@ -1055,7 +1081,7 @@ export function mount(main, route, app) {
         return { state: snap };
       }
       const api = G.ready ? G.api() : null;
-      return { state: { gid, view: api?.view?.() ?? null, away: Boolean(api?.away?.()), selected: state.about?.ref || null, day: days ? days.now() : null } };
+      return { state: { gid, view: api?.view?.() ?? null, away: Boolean(api?.away?.()), size: api?.size?.() ?? null, selected: state.about?.ref || null, day: days ? days.now() : null } };
     },
     /** Day or night comes to the graph you are looking at: what you chose and the whole window stay. */
     again() {
@@ -1087,6 +1113,8 @@ export function mount(main, route, app) {
     },
     destroy() {
       grown.disconnect();
+      window.removeEventListener('resize', onStageResize);
+      line.remove();
       tell({ op: 'clear' });
       left = days && state.theme !== theme ? days.now() : null;
       days?.destroy();

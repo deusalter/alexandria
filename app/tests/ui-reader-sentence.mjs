@@ -46,17 +46,17 @@ await t.together([
     ok(await sheet() > was, 'turned'); ok(all.includes(c.text)); for (let i = 0; i < 3; i++) ok((await press(p, 'k')).seen, 'and back');
   }),
   () => check('what has been left behind is let go: no key acts on it, and a note is written on the page before you', async () => {
-    const p = await t.page('#reader/t-moby-dick-18'), sheet = () => p.evaluate(() => AX.state.page.flow.place().sheet), top = () => p.evaluate(() => document.querySelector('.page-run').scrollTop);
+    const p = await t.page('#reader/t-moby-dick-18', { scroll: true }), sheet = () => p.evaluate(() => AX.state.page.flow.place().sheet), top = () => p.evaluate(() => document.querySelector('.page-run').scrollTop);
     await press(p, 'j'); await press(p, 'j'); const from = await top(); for (let i = 0; i < 4; i++) { await p.keyboard.press(' '); await p.waitForTimeout(400); } await until(async () => await chosen(p) === null, 'let go when scrolled away'); const there = await top(); ok(there > from + 500, 'scrolled'); ok((await press(p, 'j')).seen); ok(await top() >= there - 5, 'J goes back ' + (there - await top()) + ' px'); await p.keyboard.press('Escape');
     await p.keyboard.press('Home'); await p.keyboard.press('y'); await p.click('.type-line [role=radio]:text-is("Turn")'); await p.keyboard.press('Escape'); await p.waitForSelector('.book.turned'); await press(p, 'j'); const was = await sheet(); await p.keyboard.press('PageDown'); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('Dear me, a note'); await p.keyboard.press('Escape');
     await until(() => kept(18)[0]?.note === 'Dear me, a note', 'the note is kept'); ok(await sheet() > was, 'still on the next page'); await press(p, 'j'); await p.keyboard.press('PageDown'); await until(async () => await chosen(p) === null, 'let go when turned'); const now = await sheet(); await p.keyboard.press('m'); await until(() => chosen(p), 'M chooses'); equal(kept(18).length, 1, 'M marks nothing out of sight'); equal(await sheet(), now, 'and stays on the page');
   }),
   () => check('a window made smaller does not take it from you: it comes back into sight', async () => {
-    const p = await t.page('#reader/t-moby-dick-19', { h: 900 }); let c; for (let i = 0; i < 40; i++) { c = await press(p, 'j'); if (await p.evaluate(() => getSelection().getRangeAt(0).getBoundingClientRect().top > 560)) break; }
+    const p = await t.page('#reader/t-moby-dick-19', { h: 900, scroll: true }); let c; for (let i = 0; i < 40; i++) { c = await press(p, 'j'); if (await p.evaluate(() => getSelection().getRangeAt(0).getBoundingClientRect().top > 560)) break; }
     await p.setViewportSize({ width: 1280, height: 480 }); await until(async () => { const x = await chosen(p); return x?.seen && x.text === c.text; }, 'the same sentence, in sight');
   }),
   () => check('a question asked low in the window comes into sight, and the answer does not fetch you back when you have read on', async () => {
-    const p = await t.page('#reader/t-moby-dick-20', { h: 420 }); let answer; const held = new Promise((r) => { answer = r; });
+    const p = await t.page('#reader/t-moby-dick-20', { h: 420, scroll: true }); let answer; const held = new Promise((r) => { answer = r; });
     await p.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true, version: '1' }] })); await p.route('**/api/summon', async (r) => { await held; await r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"No answer came."}' }); });
     for (let i = 0; i < 12; i++) { await press(p, 'j'); if (await p.evaluate(() => getSelection().getRangeAt(0).getBoundingClientRect().bottom > 250)) break; }
     await p.keyboard.press('a'); await p.waitForSelector('.dlg .dl-line:focus'); const line = () => p.evaluate(() => { const r = document.querySelector('.dlg .dl-line').getBoundingClientRect(), f = document.querySelector('.read-foot').getBoundingClientRect(); return r.top >= 0 && r.bottom <= f.top + 1; }); await until(line, 'the line to write on is in sight');
@@ -68,7 +68,7 @@ await t.together([
     equal(await p.locator('.dlg .dl-line').inputValue(), '', 'Space does not type into the off-screen Ask box');
   }),
   () => check('a face that comes as you read on does not fetch you back to the sentence you chose', async () => {
-    const p = await t.page('#reader/t-moby-dick-21'), run = (f) => p.evaluate(f);
+    const p = await t.page('#reader/t-moby-dick-21', { scroll: true }), run = (f) => p.evaluate(f);
     for (const first of ['face', 'you']) {
       await p.evaluate(() => AX.state.page.flow.go('t-moby-dick-21')); for (let i = 0; i < 3; i++) ok((await press(p, 'j')).seen, 'in view');
       const there = await p.evaluate((first) => { const s = document.querySelector('.page-run'), face = () => document.fonts.dispatchEvent(new Event('loadingdone')); if (first === 'face') face(); s.scrollBy({ top: 900, behavior: 'instant' }); window.eye = [...document.querySelectorAll('.book [data-block]')].find((b) => b.getBoundingClientRect().bottom > s.getBoundingClientRect().top + 200); const at = window.eye.getBoundingClientRect().top; if (first !== 'face') face(); return at; }, first);

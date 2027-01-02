@@ -31,6 +31,7 @@ import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { bringingBack, removedMarkName } from './sync/removed.mjs';
 import { isKeptFromObsidian } from './sync/pages.mjs';
+import { acknowledgeLocalFileChange } from './sync/identical-hold.mjs';
 import { wordsIn } from '../ui/studio/count.js';
 import { getExclusions, loadArchiveExclusionMap, matchExclusion, setExclusion, takenEntryIds } from './memory/privacy.mjs';
 import { areDeeds, laid } from '../ui/js/laid.js';
@@ -465,6 +466,7 @@ export async function createAnnotation(archiveDir, body) {
     if (beside) do annotation.id = idBeside(beside, crypto.randomUUID()); while (await findAnnotationFile(archiveDir, annotation.id));
     existingLines.push(JSON.stringify(annotation));
     await atomicWriteFile(notesPath, existingLines.join('\n') + '\n', 'utf8', { beforeRename: () => stillHolds(notesPath, raw) });
+    await acknowledgeLocalFileChange(archiveDir, `notes/${workId}.jsonl`).catch(() => {});
     if (madeKey) {
       madeNotes.set(madeKey, { id: annotation.id, note: annotation.note });
       if (madeNotes.size > MADE_NOTES_KEPT) madeNotes.delete(madeNotes.keys().next().value);
@@ -540,6 +542,7 @@ export async function updateAnnotation(archiveDir, id, body) {
       await safeUnlink(trashBackupPath);
       throw writeErr;
     }
+    await acknowledgeLocalFileChange(archiveDir, `notes/${workKey}.jsonl`).catch(() => {});
     const made = madeNotes.get(madeKeyOf(archiveDir, body));
     if (made?.id === id) made.note = String(updated.note ?? '');
 
@@ -598,6 +601,7 @@ export async function deleteAnnotation(archiveDir, id, opts = {}) {
       await safeUnlink(linePath);
       throw writeErr;
     }
+    await acknowledgeLocalFileChange(archiveDir, `notes/${workKey}.jsonl`).catch(() => {});
 
     return {
       ok: true,
@@ -699,6 +703,7 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
       await safeUnlink(said);
       throw writeErr;
     }
+    await acknowledgeLocalFileChange(archiveDir, `notes/${workKey}.jsonl`).catch(() => {});
     rememberRestore(restoredObj.id);
 
     return {
@@ -1142,6 +1147,8 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
       }
     }
 
+    await acknowledgeLocalFileChange(archiveDir, `manuscripts/${msId}`, { prefix: true }).catch(() => {});
+
     const paragraphs = splitParagraphs(body.text);
     return {
       chapter: {
@@ -1273,6 +1280,7 @@ export async function createMemoryEntry(archiveDir, body) {
 
     // Preserve the user's body verbatim.
     await atomicWriteFile(filePath, frontMatter + body.body, 'utf8');
+    await acknowledgeLocalFileChange(archiveDir, `memory/yours/${filename}`).catch(() => {});
     if (cKey) rememberClientKey(archiveDir, 'memory', cKey, { id, date, title, kind, filename, filePath });
 
     const paragraphs = splitParagraphs(body.body);
@@ -1531,6 +1539,7 @@ export async function putState(archiveDir, body) {
       await safeUnlink(corruptBackupPath);
       throw writeErr;
     }
+    await acknowledgeLocalFileChange(archiveDir, 'state.json').catch(() => {});
 
     return { state: plainState, ...(body.did && { seq: nextSeq }) };
   });
@@ -1575,6 +1584,7 @@ export async function updateStateKey(archiveDir, key, updater) {
       await safeUnlink(corruptBackupPath);
       throw writeErr;
     }
+    await acknowledgeLocalFileChange(archiveDir, 'state.json').catch(() => {});
     return { changed: true, state: plainState };
   });
 }

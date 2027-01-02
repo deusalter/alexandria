@@ -8,6 +8,7 @@ import { chosenModel, chosenModelLabel, closeModelPicker, openModelPicker } from
 import { knownAgentList } from '../js/yours.js';
 import { quoted } from './back.js';
 import { comingBack, NO_AGENT, toAgentsSettings } from '../js/no-agent.js';
+import { asksForWork } from './intent.js';
 import { makeChoices } from './read-picker.js';
 import { makeThread } from './thread.js';
 
@@ -25,21 +26,27 @@ export function makeAsking(o) {
   const url = `/api/manuscripts/${encodeURIComponent(o.id)}`; const wide = []; let plan, against = false, about = o.about, reads = o.reads || null, agent = o.by || o.after?.agent || null, team = o.by ? null : o.after?.agents || null, agents = null, busy = false, pick = '', dead = false, turn = 0, came = false, mends = o.mends;
   const thread = makeThread({ ...o, press() {} }), name = h('button', { type: 'button', class: 'thr-name', 'aria-expanded': 'false', onclick: () => choose('could') }, o.title), could = h('div', { class: 'thr-could', role: 'radiogroup', 'aria-label': 'What it is about', hidden: true });
   const both = !!o.answer && !o.after && !o.mends;
-  const key = 'askAction.' + o.place;
-  const preferWork = o.draft || o.store.get(key, o.place === 'studio' ? 'work' : 'answer') === 'work';
   const what = both ? 'Ask' : o.after && o.by ? 'Ask another' : o.after ? 'Answer' : 'What do you want done?', line = h('textarea', { class: 'thr-ask', rows: 1, 'aria-label': both ? 'Your question or request' : o.after && o.by ? what : o.after ? 'Your answer' : 'What you want done', placeholder: what, maxlength: 4000 }), go = h('button', { type: 'button', class: 'thr-go', onclick: () => send() }, both || o.draft ? 'Work' : 'Ask');
   const answer = h('button', { type: 'button', class: 'thr-go thr-answer', onclick: () => reply() }, 'Answer');
+  const wantWork = () => {
+    if (!both) return true;
+    if (source || o.draft || (plan && against)) return true;
+    if (plan === null) return false;
+    return asksForWork(withoutHandle(line.value, agents || []));
+  };
   function actions() {
     if (!both) return;
-    const onlyWork = source || plan && (team || against);
-    answer.hidden = !!onlyWork;
+    const onlyWork = Boolean(source || (plan && against));
+    const workMain = wantWork();
+    answer.hidden = onlyWork;
     go.hidden = !plan;
     for (const b of [answer, go]) {
-      const main = b === (onlyWork || (preferWork && plan !== null) ? go : answer);
+      const main = b === (workMain ? go : answer);
       b.classList.toggle('thr-primary', main);
       if (main) b.setAttribute('aria-keyshortcuts', 'Enter');
       else b.removeAttribute('aria-keyshortcuts');
     }
+    if (plan) showMode();
   }
   const who = h('div', { class: 'thr-who', role: 'radiogroup', 'aria-label': 'Who does it', hidden: true }), told = h('div', { class: 'thr-with' }), picker = h('div', { class: 'thr-pick', hidden: true }), notice = h('p', { class: 'thr-notice', role: 'status', hidden: true }), before = h('div', { class: 'thr-before', role: 'group', 'aria-label': 'Asked before' });
   const check = h('button', { type: 'button', class: 'thr-check-notes', hidden: true, onclick: () => send(true) }, 'Check this chapter against my notes');
@@ -53,13 +60,16 @@ export function makeAsking(o) {
       onclick: () => setMode(!!i),
     }, label)));
   function showMode() {
-    mode.hidden = against;
+    if (!plan) return;
+    const wasHidden = mode.hidden;
+    mode.hidden = against || (both && !wantWork());
     const first = choice ?? plan.novel.showFirst;
     for (const b of mode.children) {
       const on = b.classList.contains('thr-first') === first;
       b.setAttribute('aria-checked', String(on));
       b.tabIndex = on ? 0 : -1;
     }
+    if (mode.hidden !== wasHidden) o.grown();
   }
   function setMode(first) {
     if ((choice ?? plan.novel.showFirst) === first) return;
@@ -186,7 +196,7 @@ export function makeAsking(o) {
       agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null;
       if (!agents.length) say(NO_AGENT); else if (notice.querySelector('.no-agent-link')) say('');
       if (team) { team = team.filter((a) => agents.includes(a)); if (team.length < 2 || (both && plan === null)) { agent = team[0] || agent; team = null; } }
-      else if ((!both || (preferWork && plan !== null)) && !o.draft && !source && !o.after && !addressee(line.value, agents) && o.store.get('askedTogether', false) === true && agents.length > 1) team = [...agents];
+      else if (!both && !o.draft && !source && !o.after && !addressee(line.value, agents) && o.store.get('askedTogether', false) === true && agents.length > 1) team = [...agents];
       if (team) look(plan ? {} : begins);
       whom();
     })().finally(() => { finding = null; });
@@ -195,7 +205,7 @@ export function makeAsking(o) {
   // Chosen with the mouse, you write on in the line; by keyboard you stay among the names.
   /** One of them; or together, where they divide it and question one another. Then a name takes one in or leaves it out. */
   const pickWho = (id, by) => { closeModelPicker(false); if (team) { const next = team.includes(id) ? team.filter((x) => x !== id) : agents.filter((x) => x === id || team.includes(x)); if (next.length === 1) { agent = next[0]; team = null; } else team = next; look(); } else { agent = id; if (against) look(); } if (addressee(line.value, agents || [])) { line.value = withoutHandle(line.value, agents || []); grow(); } whom(); (by ? line : who.querySelector(`[data-agent=${team ? id : agent}]`)).focus({ preventScroll: true }); };
-  function joined(by) { closeModelPicker(false); team = team ? null : [...agents]; if (addressee(line.value, agents || [])) { line.value = withoutHandle(line.value, agents || []); grow(); } whom(); if (team || against) look(); (by ? line : who.querySelector('.thr-together')).focus({ preventScroll: true }); }
+  function joined(by) { closeModelPicker(false); team = team ? null : [...agents]; if (addressee(line.value, agents || [])) { line.value = withoutHandle(line.value, agents || []); grow(); } whom(); if (team || against) look(plan ? {} : begins); (by ? line : who.querySelector('.thr-together')).focus({ preventScroll: true }); }
   function whom() {
     const calls = (team ? plan?.agents?.join() === team.join() : against && plan?.against && !plan.agents) && plan?.calls, at = who.contains(document.activeElement) && (document.activeElement.dataset.agent || 'together');
     const agentList = knownAgentList() || [];
@@ -221,19 +231,19 @@ export function makeAsking(o) {
     if (at) who.querySelector(at === 'together' ? '.thr-together' : `[data-agent=${at}]`)?.focus({ preventScroll: true }); el.dataset.agent = (team ? team[0] : agent) || '';
     actions();
   }
-  line.addEventListener('input', () => { if (source && !line.value.trim()) { source = null; actions(); } showCheck(); grow(); const named = addressee(line.value, agents || []); if (named && agents?.includes(named) && (team || named !== agent)) { agent = named; team = null; whom(); } say(agents && !agents.length ? NO_AGENT : ''); });
+  line.addEventListener('input', () => { if (source && !line.value.trim()) source = null; actions(); showCheck(); grow(); const named = addressee(line.value, agents || []); if (named && agents?.includes(named) && (team || named !== agent)) { agent = named; team = null; whom(); } say(agents && !agents.length ? NO_AGENT : ''); });
   async function reply() {
     if (source) return;
     if (!line.value.trim()) return line.focus();
     if (busy || dead) return;
     start();
     if (!agent) await find();
-    if (dead || !agent || busy) return;
+    const chosen = agent || team?.[0] || agents?.[0];
+    if (dead || !chosen || busy) return;
     const words = line.value;
-    o.store.set(key, 'answer');
     o.store.set('askedTogether', false);
     line.value = '';
-    o.answer({ words, agent, about, reads });
+    o.answer({ words, agent: chosen, about, reads });
   }
   async function send(checkNotes = false) {
     // Enter while Studio saves the chapter still means Work. Never switch the request
@@ -255,7 +265,6 @@ export function makeAsking(o) {
     if (named && agents.includes(named)) agent = named;
     const ask = checkNotes ? 'Does this chapter contradict my notes?' : withoutHandle(line.value, agents || []) || (against ? WHOLE : ''); if (!ask) return line.focus(); if (busy) return;
     busy = go.disabled = line.readOnly = true; say(''); let wrote = false; const on = () => { wrote = true; }; o.back(); addEventListener('keydown', on, true);      // you write on at once: no letter falls into a line that has gone
-    if (o.place && !checkNotes && (both || o.draft)) o.store.set(key, 'work');
     if (!team) o.store.set('lastAgent', agent); o.store.set('askedTogether', !!team);
     const rawChosen = !team && agent ? chosenModel(agent, 'studio') : '';
     const chosen = rawChosen && rawChosen !== 'auto' ? rawChosen : '';
@@ -266,7 +275,7 @@ export function makeAsking(o) {
   });
   /** What you asked before and does not stand here. */
   function earlier(l, quiet = false) { before.replaceChildren(...l.slice(0, 4).map((r) => h('button', { type: 'button', 'data-agent': r.agent, onclick: () => o.open(r.id) }, r.ask))); before.hidden = !!line.value.trim() || !l.length; grownBefore = before.hidden; if (!quiet) o.grown(); }
-  if (o.words) line.value = o.words; const begins = { guess: !o.after && !o.words };
+  if (o.words) { line.value = o.words; actions(); } const begins = { guess: !o.after && !o.words };
   // Show the leaf first; fill in plan, sources, choices and agents after the first paint.
   startFrame = requestAnimationFrame(() => {
     startFrame = requestAnimationFrame(() => { startFrame = 0; start(); });

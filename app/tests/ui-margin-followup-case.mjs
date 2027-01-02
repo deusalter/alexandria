@@ -92,11 +92,12 @@ try {
     await runner.check(`${theme} (${light}): follow-up question in margin keeps the person's own letter case`, async () => {
       await page.setViewportSize({ width: w, height: h });
       await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#reader/${chId}`, { waitUntil: 'load' });
-      await page.waitForSelector('.book .margin .gloss .mk-asked');
+      await page.waitForSelector('.book .blk');
       if (await page.locator('.book.turned').count()) {
         await page.click('.read-foot button:text-is("Pages")');
         await page.waitForSelector('.book.scrolled .blk');
       }
+      await page.waitForSelector('.book .margin .gloss .mk-asked');
       await page.locator('.book .blk').first().scrollIntoViewIfNeeded();
       await page.waitForTimeout(120);
 

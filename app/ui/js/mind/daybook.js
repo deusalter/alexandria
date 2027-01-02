@@ -8,10 +8,11 @@ import { chapterNameAt } from '../found-headings.js';
 import { inSight, putBack } from '../in-sight.js';
 import { noteActions } from '../notes.js';
 import { nothing, toast } from '../pieces.js';
-import { go, hrefFor, redraw } from '../router.js';
+import { go, hrefFor, openTarget, redraw } from '../router.js';
 import { inDay, placeAfter, spotAt, writtenBase } from './embed.js';
 import { keeps, patience } from './keeping.js';
 import { counted, finder, light } from './marks.js';
+import { saveMarks } from './marks-file.js';
 import { ofNotes, toNote, wroteIn } from './folders.js';
 import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
@@ -257,7 +258,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
       if (a.date && (!book || a.workId === book) && (book || only === 'marks' ? a.note || a.quote : (a.note || '').trim())) days.push({ date: a.date, id: a.id, a });
   days.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : counted.compare(y.id, x.id)));
   if (only === 'marks') asRead(days);
-  const one = only === 'marks' && book && A.get(book); // the marks of one book: its name stands over them
+  const one = book && A.get(book); // notes or marks of one book: its name stands over them
   if (order === 'chronological') days.reverse();
   const heading = grouped(days, order);
 
@@ -308,18 +309,25 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
       from = here;
     }
   } };
+  const bookHeading = () => (one ? h('h1', { class: 'db-book' }, h('a', { href: '#library/' + book, ...runs(one.title) }, one.short || one.title)) : null);
+  // Your marks can be taken with you: those of this book, or all of them.
+  const take = only === 'marks' && days.length ? h('button', { type: 'button', class: 'db-take', onclick: () => saveMarks(book) }, 'Save as Markdown') : null,
+    headings = () => [bookHeading(), take].filter(Boolean);
   // Among your marks only those stay that have the words you look for in the column.
   const narrow = typed => {
     const yes = typed && finder(typed), some = yes ? days.filter(x => yes(x.a)) : days;
     head = last = from = '';
     at.length = 0;
-    scroll.replaceChildren(...(one ? [h('h1', { class: 'db-book' }, h('a', { href: '#library/' + book, ...runs(one.title) }, one.short || one.title))] : []));
+    scroll.replaceChildren(...headings());
     fill(some);
     if (typed && !some.length) scroll.append(h('div', { class: 'mind-empty' }, h('p', null, `No marks with “${typed}”`)));
     light(scroll.querySelectorAll('.db-quote q, .db-note > .mk-you'), typed);
   };
   if (only === 'marks' && days.length) narrow(P.find.value.trim());
-  else fill(days);
+  else {
+    scroll.append(...headings());
+    fill(days);
+  }
   const alone = writing && at.length === 1; // your first day is a page of its own, and the theme makes its number
   scroll.classList.toggle('is-first', alone);
   if (alone) {
@@ -332,8 +340,19 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     requestAnimationFrame(made);
     P.stop.push(on('theme', () => requestAnimationFrame(made)));
   }
-  if (!writing && !days.length)
-    P.page.append(nothing(only === 'marks' ? 'No marks yet' : 'No notes yet', h('a', { class: 'primary', href: '#library' }, 'Go to the Library')));
+  if (!writing && !days.length) {
+    const emptyEl = nothing(only === 'marks' ? 'No marks yet' : 'No notes yet', h('a', { class: 'primary', href: '#library' }, 'Go to the Library'));
+    P.page.append(emptyEl);
+    if (book) {
+      api('GET', '/api/history/page?path=' + encodeURIComponent(`notes/${book}.jsonl`))
+        .then(r => {
+          if (emptyEl.isConnected && (r?.versions?.length || r?.hasRemovedMarks)) {
+            (emptyEl.querySelector('.no-ways') || emptyEl).append(h('a', { class: 'mbt', href: daysHref(`notes/${book}.jsonl`) }, 'Earlier days'));
+          }
+        })
+        .catch(() => {});
+    }
+  }
   // A day two computers wrote on leads to both, and one that has not come whole says so.
   const marks = () => at.forEach(({ row }) => {
     const id = row.dataset.id === 'today' ? own && own.id : row.dataset.id, c = twoOfDay(id), says = row.querySelector('.db-two');
@@ -504,11 +523,20 @@ export function dayAt(target) {
 }
 export const toDay = m => '#human-memory/' + m.id;
 /** Opens the note a day links to. */
-async function follow(target) {
+async function follow(target, triggerEl = null) {
   const at = await api('GET', '/api/notes/resolve?' + new URLSearchParams({ target })).catch(() => null),
     day = dayAt(target);
   if (at && at.resolvedPath) go('#human-memory/n/' + enc(at.resolvedPath) + spotAt(placeAfter(target, at.resolvedPath)));
   else if (at?.chapter) go('#studio/' + at.chapter.id);
+  else if (at?.book) go(at.book.textId ? '#reader/' + at.book.textId + (at.book.blockId ? '?at=' + encodeURIComponent(at.book.blockId) : '') : openTarget(at.book.workId));
+  else if (at?.bookCandidates?.length) {
+    const items = at.bookCandidates.map(b => ({
+      label: [b.short || b.title, b.author, b.year || b.edition].filter(Boolean).join(' · '),
+      act: () => go(b.textId ? '#reader/' + b.textId + (b.blockId ? '?at=' + encodeURIComponent(b.blockId) : '') : openTarget(b.workId)),
+    }));
+    if (triggerEl?.isConnected) openMenu(triggerEl, items, { label: 'Choose a book' });
+    else if (location.hash.startsWith('#human-memory')) openMenu(null, items, { label: 'Choose a book' });
+  }
   else if (day) go(toDay(day));
   else toast(`There is no note called ${target.split('#')[0]}.`);
 }
@@ -520,7 +548,7 @@ const written = u => {
   return u.replace(/^(\.\.?\/)+/, '').replace(/\.md(?=#|$)/i, '');
 };
 export const plain = {
-  link: (t, s) => h('a', { class: 'wl', href: '#human-memory', onclick: e => (e.preventDefault(), follow(t)) }, s),
+  link: (t, s) => h('a', { class: 'wl', href: '#human-memory', onclick: e => (e.preventDefault(), follow(t, e.currentTarget)) }, s),
   tag: t => '#' + t,
   address: (u, kids) =>
     /^[a-z]+:/i.test(u) ? h('a', { href: u, target: '_blank', rel: 'noreferrer noopener' }, kids) : u.startsWith('#') ? h('span', null, kids) : plain.link(written(u), kids),

@@ -343,6 +343,78 @@ try {
     assert.equal(await isNoteAllowedForAgents(dir, 'Family/Mother.md'), false);
     closeAllNoteIndexes();
   });
+
+  await check('a failing link rewrite stops new workers, keeps the journal, and a restart finishes all 80 links (ENOSPC and transient EPERM)', async () => {
+    const { resetAtomicFsHooks, setAtomicFsHooks } = await import('../server/fs-atomic.mjs');
+    const { startServer } = await import('../server/index.mjs');
+    const total = 80;
+    const cases = [
+      {
+        name: 'enospc-after-10',
+        makeHook: (state) => async (from, to) => {
+          if (state.replied) state.renamesAfterReply += 1;
+          if (/[\\/]b\d{3}\.md$/.test(to)) {
+            if (state.rewritten >= 10) throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+            state.rewritten += 1;
+          }
+          await fs.rename(from, to);
+        },
+        expectErr: (err) => err?.code === 'ENOSPC' || err?.statusCode === 507,
+      },
+      {
+        name: 'eperm-one-note',
+        makeHook: (state) => async (from, to) => {
+          if (state.replied) state.renamesAfterReply += 1;
+          if (/[\\/]b005\.md$/.test(to)) {
+            throw Object.assign(new Error('permission denied'), { code: 'EPERM' });
+          }
+          await fs.rename(from, to);
+        },
+        expectErr: (err) => err?.code === 'EPERM' || err?.statusCode === 403 || err?.statusCode === 500,
+      },
+    ];
+
+    for (const c of cases) {
+      const dir = path.join(tmp, `move-mid-fail-${c.name}`);
+      await ensureArchiveLayout(dir);
+      await fs.mkdir(at(dir, ''), { recursive: true });
+      await fs.writeFile(at(dir, 'Target.md'), '# Target\n\nOriginal target note.\n');
+      for (let i = 1; i <= total; i++) {
+        const name = `b${String(i).padStart(3, '0')}.md`;
+        await fs.writeFile(at(dir, name), `Note ${i} links to [[Target]].\n`);
+      }
+      const state = { replied: false, renamesAfterReply: 0, rewritten: 0 };
+      setAtomicFsHooks({ rename: c.makeHook(state) });
+      let srv = null;
+      try {
+        await assert.rejects(moveNoteOrFolder(dir, 'Target.md', 'Moved.md'), c.expectErr);
+        state.replied = true;
+        await new Promise((r) => setTimeout(r, 150));
+
+        assert.equal(state.renamesAfterReply, 0, `${c.name}: no move worker may keep renaming after the error reply`);
+        await fs.stat(path.join(dir, '.alexandria', 'note-move.json'));
+
+        // Clear the fault and restart the server: startup recovery must finish all 80 of 80 links and remove the journal.
+        resetAtomicFsHooks();
+        closeAllNoteIndexes();
+        srv = await startServer({ archiveDir: dir, port: 0, host: '127.0.0.1' });
+        await srv.close();
+        srv = null;
+
+        await assert.rejects(fs.stat(path.join(dir, '.alexandria', 'note-move.json')), { code: 'ENOENT' });
+        let updated = 0;
+        for (let i = 1; i <= total; i++) {
+          const text = await fs.readFile(at(dir, `b${String(i).padStart(3, '0')}.md`), 'utf8');
+          if (text === `Note ${i} links to [[Moved]].\n`) updated += 1;
+        }
+        assert.equal(updated, total, `${c.name}: restart must finish all ${total} links, got ${updated}`);
+      } finally {
+        resetAtomicFsHooks();
+        if (srv) await srv.close().catch(() => {});
+        closeAllNoteIndexes();
+      }
+    }
+  });
 } finally {
   closeAllNoteIndexes();
   await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});

@@ -742,6 +742,44 @@ async function run() {
         await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
       }
     });
+    await check('Search goes on when a settings file is damaged while agent access stays closed', async () => {
+      const privDir = path.join(tmpArchive, 'privacy');
+      const privFile = path.join(privDir, 'exclusions.json');
+      const prev = await fs.readFile(privFile, 'utf8').catch(() => null);
+      try {
+        await fs.mkdir(privDir, { recursive: true });
+        await fs.writeFile(privFile, '{damaged settings', 'utf8');
+        const bookRes = await authFetch(`${base}/api/search?kind=passage&q=${encodeURIComponent('"white whale"')}`);
+        assert.equal(bookRes.status, 200, `Expected book search 200, got ${bookRes.status}`);
+        const bookData = await bookRes.json();
+        assert.ok(bookData.hits.length >= 1, 'Expected book passage hits while settings file is damaged');
+
+        const notesRes = await authFetch(`${base}/api/notes/list?q=whale&finder=notes`);
+        assert.equal(notesRes.status, 200, `Expected notes search 200, got ${notesRes.status}`);
+        const notesData = await notesRes.json();
+        assert.ok(Array.isArray(notesData.notes) && notesData.notes.length >= 1, 'Expected notes search matches while settings file is damaged');
+        assert.ok(notesData.notes.every((n) => n.allowAgents === false), `Expected every note to stay closed while settings file is damaged, got ${JSON.stringify(notesData.notes.map((n) => [n.path, n.allowAgents]))}`);
+
+        const allNotesRes = await authFetch(`${base}/api/notes/list?recursive=1`);
+        assert.equal(allNotesRes.status, 200, `Expected recursive notes list 200, got ${allNotesRes.status}`);
+        const allNotesData = await allNotesRes.json();
+        assert.ok(Array.isArray(allNotesData.notes) && allNotesData.notes.length >= 1, 'Expected recursive notes list');
+        assert.ok(allNotesData.notes.every((n) => n.allowAgents === false), 'Every note in recursive list must report allowAgents=false while settings file is damaged');
+
+        const { exclusionsForAgents, getExclusions } = await import('../server/memory/privacy.mjs');
+        await assert.rejects(() => getExclusions(tmpArchive), 'Reading damaged settings directly must still fail');
+        let agentRules = null;
+        let agentRejected = false;
+        try { agentRules = await exclusionsForAgents(tmpArchive); } catch { agentRejected = true; }
+        assert.ok(
+          agentRejected || (agentRules?.items?.some((x) => x.ref === 'all:archive') && (agentRules?.allow?.length || 0) === 0),
+          `Agent access must stay closed when settings file is damaged, got ${JSON.stringify(agentRules)}`
+        );
+      } finally {
+        if (prev === null) await fs.rm(privFile, { force: true }).catch(() => {});
+        else await fs.writeFile(privFile, prev, 'utf8');
+      }
+    });
   } finally {
     if (srv) await srv.close().catch(() => {});
     await fs.rm(tmpArchive, { recursive: true, force: true }).catch(() => {});

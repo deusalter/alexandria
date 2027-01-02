@@ -12,9 +12,9 @@ html[data-nav="left"] {
   --rail-w: min(42vw, max(calc(272 * var(--u)), 17rem));
   --bar-h: 0px;
 }
-/* Safe top band below macOS window buttons (x: 20..80, y: 26..40 -> 52px clears by 12px) when the left bar is folded or peeking. */
+/* Safe top band below macOS window buttons (x: 20..80, y: 26..40 -> clears #rail-corner at every zoom/type size) when the left bar is folded or peeking. */
 html.desktop-mac[data-nav="left"]:is([data-rail-folded="true"], [data-rail-peek="true"]):not(.desktop-fullscreen) {
-  --bar-h: 52px;
+  --bar-h: max(52px, calc(17px + 38 * var(--u)));
 }
 @media (min-width: 1600px) {
   html[data-nav="left"] {
@@ -407,22 +407,36 @@ html[data-nav="left"] body.in-pharos #rail-corner,
 html.desktop-focus-mode #rail-corner {
   display: none !important;
 }
-/* Give non-Mac (and Mac fullscreen) folded pages room at the top so headings, buttons, and columns clear the fixed
-   top-left corner (top: 20u..52u, left: 10u..98u) without moving #main.top. */
-html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen):not([data-surface="reader"]) #main:not(:has(.writing-page, .nts > .nt-col)) > .page:not(.morning):not(.book-sheet):not(.cd-page):not(.graph),
-html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > :is(.reader-place, .desk-host) > .page:not(.writing-page) {
+/* Give non-Mac (and Mac fullscreen) folded/overlay pages room at the top so headings, buttons, and columns clear the fixed
+   top-left corner (#rail-corner: "Show navigation", Back, Forward at top: 20u..52u, left: 10u..98u) without moving #main.top. */
+html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen):not([data-surface="reader"]) #main:not(:has(.writing-page, .nts > .nt-col)) > .page:not(.morning):not(.book-sheet):not(.cd-page):not(.graph),
+html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > :is(.reader-place, .desk-host) > .page:not(.writing-page) {
   padding-top: max(var(--s-5), calc(60 * var(--u)));
   box-sizing: border-box;
 }
-html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main .nts > .nt-col {
+html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main .nts > .nt-col,
+html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main .nts > .nt-leaf:has(> .pa) {
   padding-top: max(var(--s-5), calc(56 * var(--u)));
   box-sizing: border-box;
 }
-html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > .page.morning > .mn-sheet,
-html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > .page.library.book-sheet > .bs-head {
+@media (max-width: 53.6875em) {
+  html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main .nts > .nt-leaf {
+    margin-top: max(var(--s-5), calc(60 * var(--u)));
+  }
+}
+@media (max-width: 72em) {
+  html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) .writing-page .cm-line:first-child:is(.ed-opening, .ed-part) {
+    padding-top: max(calc(var(--line) * 1), calc(58 * var(--u)));
+  }
+}
+html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) .book:is(.turned, .leaf-turned) .text-head {
+  padding-top: max(calc(58 * var(--u)), calc(min(var(--line) * 3, var(--page-h) * .16) + var(--line) * var(--sink, 0)));
+}
+html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > .page.morning > .mn-sheet,
+html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > .page.library.book-sheet > .bs-head {
   padding-top: max(var(--s-5), calc(68 * var(--u)));
 }
-html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > .page.cd-page > .cd-head {
+html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > .page.cd-page > .cd-head {
   --cd-open-top: calc(max(14px, 1.8vh) + 14 * var(--u));
   --cd-fold-top: max(var(--cd-open-top), calc(82 * var(--u)));
   padding-top: var(--cd-fold-top);
@@ -431,10 +445,10 @@ html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-m
   z-index: 2;
   pointer-events: none;
 }
-html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > .page.cd-page > .cd-head > * {
+html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > .page.cd-page > .cd-head > * {
   pointer-events: auto;
 }
-html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #finder {
+html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #finder {
   padding-top: max(calc(60 * var(--u)), clamp(var(--s-5), 5vh, 7.5vh));
 }
 /* The live Graph runs all the way up to the top edge under the corner signs; names keep clear of them. */
@@ -473,21 +487,21 @@ html[data-nav="left"] #head .wordmark {
 }
 @container (max-width: 249px) {
   html[data-nav="left"] #head .wordmark {
-    margin: calc(40 * var(--u)) 0 0;
-    padding: 0 var(--rail-pad);
-    max-width: 100%;
-    min-height: 0;
-    line-height: 1.3;
-    font-size: min(var(--t-4), 7.2cqi);
+    margin: 0 0 0 calc(104 * var(--u));
+    padding: 0 var(--s-2) 0 0;
+    max-width: calc(100% - 104 * var(--u));
+    min-height: calc(32 * var(--u));
+    line-height: calc(32 * var(--u));
+    font-size: min(var(--t-3), 6cqi);
   }
 }
 html[data-nav="left"][data-rail-narrow="true"] #head .wordmark {
-  margin: calc(40 * var(--u)) 0 0;
-  padding: 0 var(--rail-pad);
-  max-width: 100%;
-  min-height: 0;
-  line-height: 1.3;
-  font-size: min(var(--t-3), 7cqi);
+  margin: 0 0 0 calc(104 * var(--u));
+  padding: 0 var(--s-2) 0 0;
+  max-width: calc(100% - 104 * var(--u));
+  min-height: calc(32 * var(--u));
+  line-height: calc(32 * var(--u));
+  font-size: min(var(--t-3), 6cqi);
 }
 html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #head .wordmark {
   margin: 0;
@@ -750,7 +764,9 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-book-
   padding: 3px 0;
   margin: 0;
   background: transparent;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
+  hyphens: none;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -764,7 +780,7 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-book-
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-drawer-foot {
   display: none;
 }
-html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-tabs {
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-tabs-row {
   margin: var(--s-1) 0 0;
   padding: 0;
 }
@@ -821,10 +837,10 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.p
   text-overflow: ellipsis;
   overflow-wrap: anywhere;
 }
-html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row .pp-more {
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row :is(.pp-cell, .pp-more) {
   display: none;
 }
-html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row:is(:hover, :focus-within) .pp-more {
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row:is(:hover, :focus-within) :is(.pp-cell, .pp-more) {
   display: inline-flex;
   opacity: 1;
   pointer-events: auto;
@@ -880,49 +896,58 @@ html[data-nav="left"] #rail-here.is-studio .rh-pinned {
   border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
   scrollbar-width: thin;
 }
+/* The chapters have the height of the bar: the project's own links and the other projects run on in lines, not one under another.
+   Their two headings are still read aloud; on screen the rule between them says as much. */
 html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-label {
-  margin-bottom: calc(2 * var(--u));
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-group + .rh-group {
   margin-top: var(--s-1);
   padding-top: var(--s-1);
 }
 html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-item {
-  min-height: calc(26 * var(--u));
-  line-height: calc(26 * var(--u));
+  min-height: max(24px, calc(24 * var(--u)));
+  line-height: max(24px, calc(24 * var(--u)));
   padding-block: 0;
 }
-html[data-nav="left"] #rail-here.is-studio .rh-tools-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-auto-rows: minmax(calc(26 * var(--u)), auto);
-  align-items: stretch;
-  gap: 0;
-}
-html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item {
+html[data-nav="left"] #rail-here.is-studio :is(.rh-tools-grid, .rh-proj-list) {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  column-gap: 0;
+  padding-inline-start: calc(var(--rail-pad) - var(--s-2) - var(--s-1));
+}
+html[data-nav="left"] #rail-here.is-studio :is(.rh-tools-grid, .rh-proj-list) .rh-item {
+  display: block;
   box-sizing: border-box;
-  height: 100%;
+  width: auto;
+  height: max(24px, calc(24 * var(--u)));
+  vertical-align: top;
+  max-width: 100%;
+  min-width: calc(24 * var(--u));
   margin: 0;
   border: 0;
-  padding-block: 0;
-  line-height: 1.25;
-  overflow: hidden;
-  padding-inline: calc(var(--rail-pad) - var(--s-2)) var(--s-1);
-}
-html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item:nth-child(even) {
-  padding-inline: var(--s-1) calc(var(--rail-pad) - var(--s-2));
-}
-html[data-nav="left"] #rail-here.is-studio .rh-proj-list {
-  display: flex;
-  flex-direction: column;
-}
-html[data-nav="left"] #rail-here.is-studio .rh-proj-list .rh-item {
-  display: block;
+  padding-inline: var(--s-1); /* the bar that marks the open one stands in this, clear of its first letter */
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* A button centres its words and a link does not: both are set the same way, so a line of them has one baseline. */
+html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item {
+  display: flex;
+  align-items: center;
+}
+html[data-nav="left"] #rail-here.is-studio :is(.rh-tools-grid, .rh-proj-list) .rh-item > .rh-name {
+  display: block;
+  margin: 0;
+  padding: 0;
+  line-height: max(24px, calc(24 * var(--u)));
 }
 html[data-nav="left"] .rh-group + .rh-group {
   margin-top: var(--s-4);
@@ -935,7 +960,7 @@ html[data-nav="left"] .rh-label {
   font: 400 var(--t-1)/1.4 var(--f-label);
   text-transform: var(--label-case, none);
   letter-spacing: var(--label-track, 0);
-  color: var(--soft);
+  color: color-mix(in srgb, var(--head-ink, var(--ground-ink)) 82%, var(--head-bg, var(--ground)));
 }
 html[data-nav="left"] .rh-item {
   position: relative;
@@ -1323,9 +1348,81 @@ html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-home .sh-conti
   white-space: nowrap;
 }
 
-/* Graph: the foot keeps Find (and a worn painting's name, or "Add a book" when bare) while docked */
-html[data-nav="left"]:not([data-rail-folded="true"]) .page.graph .gfoot > :is(a[href="#graph/pictures"], a[href="#graph/days"], a[href="#graph"]) {
+/* Graph: Find (and any worn painting control) lives inside #rail-here when docked so nothing floats alone on the map */
+html[data-nav="left"]:not([data-rail-folded="true"]) .page.graph .gfoot > :is(a[href="#graph/pictures"], a[href="#graph/days"], a[href="#graph"]),
+html[data-nav="left"] #rail-here .gfoot.in-rail > :is(a[href="#graph/pictures"], a[href="#graph/days"], a[href="#graph"]) {
   display: none;
+}
+html[data-nav="left"] #rail-here:has(> .rh-graph-foot) {
+  overflow: visible;
+}
+html[data-nav="left"] .rh-graph-foot {
+  flex: none;
+  position: relative;
+  z-index: 4;
+  padding: 0 var(--rail-pad) var(--s-3);
+}
+html[data-nav="left"] .rh-graph-foot:empty {
+  display: none;
+}
+html[data-nav="left"] #rail-here .gfoot.in-rail {
+  position: relative;
+  left: auto;
+  bottom: auto;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s-1);
+  background: transparent;
+  color: inherit;
+  --soft: var(--ground-soft);
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+}
+html[data-nav="left"] #rail-here .gfoot.in-rail .gfoot-which {
+  height: calc(32 * var(--u));
+  padding: 0;
+  justify-content: flex-start;
+}
+html[data-nav="left"] #rail-here .gfoot.in-rail .gfoot-find {
+  width: 100%;
+  height: calc(34 * var(--u));
+  padding: 0;
+  color: inherit;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  transition: border-color var(--m-1);
+}
+html[data-nav="left"] #rail-here .gfoot.in-rail .gfoot-find::placeholder {
+  color: var(--soft);
+  opacity: 1;
+}
+html[data-nav="left"] #rail-here .gfoot.in-rail .gfoot-find:hover {
+  background: transparent;
+  border-bottom-color: color-mix(in srgb, currentColor 42%, transparent);
+}
+html[data-nav="left"] #rail-here .gfoot.in-rail .gfoot-find:is(:focus, :focus-visible, :not(:placeholder-shown)) {
+  width: 100%;
+  box-shadow: inset 0 -2px 0 var(--focus, var(--accent));
+  border-bottom-color: transparent;
+}
+html[data-nav="left"] #rail-here .gfoot.in-rail .gfoot-hits {
+  position: absolute;
+  left: calc(-1 * var(--rail-pad));
+  right: calc(-1 * var(--rail-pad));
+  top: calc(100% + var(--s-1));
+  bottom: auto;
+  width: auto;
+  max-height: min(56vh, calc(460 * var(--u)));
+  background: var(--leaf);
+  color: var(--ink);
+  --soft: var(--ink-soft);
+  border: 0;
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  box-shadow: 0 calc(8 * var(--u)) calc(22 * var(--u)) color-mix(in srgb, #000 22%, transparent);
+  z-index: 20;
 }
 
 /* Row 4: Agent arrangement signature (#stamp) — floats at top-right whenever the left bar is folded so Step back stays in sight */
@@ -1444,9 +1541,6 @@ html[data-nav="left"] #win-drag {
   html[data-nav="left"] .rh-item { min-height: calc(25 * var(--u)); padding-block: calc(3 * var(--u)); }
   html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row { padding-block: calc(4 * var(--u)); }
   html[data-nav="left"] #rail-here.is-studio .rh-pinned { padding-block: var(--s-1); }
-  html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-item { min-height: max(26px, calc(26 * var(--u))); line-height: max(26px, calc(26 * var(--u))); }
-  html[data-nav="left"] #rail-here.is-studio .rh-tools-grid { grid-auto-rows: minmax(max(26px, calc(26 * var(--u))), auto); }
-  html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item { line-height: 1.25; }
   html[data-nav="left"] .rh-foot { padding: var(--s-1) var(--rail-pad); }
   html[data-nav="left"] #tools { padding-top: var(--s-2); }
 }

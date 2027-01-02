@@ -28,7 +28,14 @@ export async function stage(name) {
     const p = await c.newPage(); p.setDefaultTimeout(patient(15000)); p.on('pageerror', (e) => errors.push(e.message)); await p.route('**/api/agents', (r) => r.fulfill({ json: ['claude', 'codex'].map((id) => ({ id, installed: true })) }));
     const go = async (again) => { await (again ? p.reload() : p.goto(`${base}/ui/index.html?theme=mordant&nohint${at}`, { timeout: 45000 })); await ready(p); await p.evaluate(() => document.fonts.ready); }; await go();
     const a = { p, go, said, dir, text: (n) => { for (let i = 0; ; i++) try { return fs.readFileSync(path.join(ms, fs.readdirSync(ms).find((f) => f.startsWith('0' + n))), 'utf8'); } catch (e) { if (i > 4) throw e; } }, note: (f) => path.join(notes, f), ines: () => fs.readFileSync(path.join(notes, 'People', 'Ines.md'), 'utf8'), record: (n = 1) => JSON.parse(fs.readFileSync(path.join(ms, 'asked', `a-000${n}.json`), 'utf8')) };
-    a.ask = async (words) => { await p.keyboard.press('Alt+k'); await p.waitForSelector('.thr-with button'); await p.fill('.thr-ask', words); await p.press('.thr-ask', 'Enter'); }; return a;
+    a.ask = async (words) => {
+      await p.keyboard.press('Alt+k');
+      await p.waitForSelector('.thr-with button');
+      await p.fill('.thr-ask', words);
+      const work = p.locator('.thr-asking .thr-go:not(.thr-answer)');
+      if (await work.evaluate((b) => b.classList.contains('thr-primary'))) await p.press('.thr-ask', 'Enter');
+      else await work.click();
+    }; return a;
   }
   /** Two side by side; numbers after the name of the suite run only those. */
   async function run(checks) {

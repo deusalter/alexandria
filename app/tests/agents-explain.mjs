@@ -994,16 +994,22 @@ try {
       assert.ok(!serialized.includes('BIG_SPOILER_LATER_Q_'), 'no later question among 400');
       assert.ok(!serialized.includes('BIG_SPOILER_LATER_A_'), 'no later answer among 400');
 
-      // Quick mode on the same 300k-word + 400-question book.
-      const tq0 = performance.now();
-      const qCtx = await gatherContext(bigDir, {
-        mode: 'quick',
-        prompt: 'What is the obsidian compass?',
-        anchor: { workId: 'w-epic', textId: 't-epic-45', block: 't-epic-45:25', quote: 'obsidian compass' },
-        horizonHint: { pageEnd: { textId: 't-epic-45', block: 't-epic-45:26' } },
-      });
-      const qMs = Math.round((performance.now() - tq0) * 10) / 10;
-      console.log(`  300k-word + 400q quick gather time: ${qMs}ms`);
+      // Quick mode on the same 300k-word + 400-question book (median of 3 runs, matching explain above).
+      const qTimes = [];
+      let qCtx = null;
+      for (let run = 0; run < 3; run++) {
+        const tq0 = performance.now();
+        qCtx = await gatherContext(bigDir, {
+          mode: 'quick',
+          prompt: 'What is the obsidian compass?',
+          anchor: { workId: 'w-epic', textId: 't-epic-45', block: 't-epic-45:25', quote: 'obsidian compass' },
+          horizonHint: { pageEnd: { textId: 't-epic-45', block: 't-epic-45:26' } },
+        });
+        qTimes.push(performance.now() - tq0);
+      }
+      qTimes.sort((a, b) => a - b);
+      const qMs = Math.round(qTimes[1] * 10) / 10;
+      console.log(`  300k-word + 400q quick gather times: ${qTimes.map((x) => x.toFixed(1)).join('ms, ')}ms (median ${qMs}ms)`);
       assert.ok(qMs < 150, `Quick gather expected < 150 ms, got ${qMs} ms`);
       assert.equal(qCtx.sizes.c, 0);
       assert.equal(qCtx.sizes.d, 0);

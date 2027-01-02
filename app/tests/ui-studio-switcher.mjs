@@ -92,8 +92,8 @@ await check('project-name switcher, Alt+P from Home, only the page while you wri
   await p.waitForFunction(() => !document.body.classList.contains('only-page'));
   ok(p.url().includes(`#studio/${t.MS}`) && !p.url().includes('/projects'), 'the key leaves you where you write');
   await p.evaluate(() => { location.hash = '#studio/projects'; });
-  await p.waitForSelector('.page.studio.studio-projects .sp-hero');
-  await p.locator('.sp-proj-title:has-text("Glass Islands")').waitFor(); // it has notes only, and stands among the projects all the same
+  await p.waitForSelector('.page.studio.studio-projects .sp-desk .sp-folio');
+  await p.locator('.sp-folio-title:has-text("Glass Islands")').waitFor(); // it has notes only, and stands among the projects all the same
 
   await p.click('.sp-divider-thought');
   await p.waitForSelector('.sp-quick-form');
@@ -114,7 +114,7 @@ await check('project-name switcher, Alt+P from Home, only the page while you wri
   await p.click('.sp-quick-cancel');
 
   // 5. Open notes-only Glass Islands -> living folder before Old paper -> Write creates a bound manuscript
-  await p.click('.sp-proj-title:has-text("Glass Islands")');
+  await p.click('.sp-folio-title:has-text("Glass Islands")');
   await p.waitForSelector('.page.studio-home.is-notes-only .sh-solo-sheet');
   ok(ruleUrls.some((u) => u.includes('folder=Glass+Islands') || u.includes('folder=Glass%20Islands')), 'notes-only project passes { folder } to renderProjectRules');
   const glassFolders = await p.locator('.sh-folder-lines .sh-folder-name').allTextContents();

@@ -378,21 +378,23 @@ try {
     let freshCalls1 = 0;
 
     await page1.route('**/api/graph?shape=atlas', async (route) => {
-      if (new URL(route.request().url()).searchParams.get('stale') === '1') {
+      try {
+        if (new URL(route.request().url()).searchParams.get('stale') === '1') {
+          await route.continue();
+          return;
+        }
+        const callNo = ++freshCalls1;
+        if (callNo === 1) {
+          // Fetch the older snapshot BEFORE Live-Race-New exists, then hold it until after the live update.
+          const resp = await route.fetch();
+          const body = await resp.text();
+          firstFreshStarted();
+          await holdFirstFresh;
+          await route.fulfill({ status: resp.status(), headers: resp.headers(), body });
+          return;
+        }
         await route.continue();
-        return;
-      }
-      const callNo = ++freshCalls1;
-      if (callNo === 1) {
-        // Fetch the older snapshot BEFORE Live-Race-New exists, then hold it until after the live update.
-        const resp = await route.fetch();
-        const body = await resp.text();
-        firstFreshStarted();
-        await holdFirstFresh;
-        await route.fulfill({ status: resp.status(), headers: resp.headers(), body });
-        return;
-      }
-      await route.continue();
+      } catch {}
     });
 
     try {
@@ -429,6 +431,7 @@ try {
       assert.equal(afterLate1.updates, updatesBeforeLate, 'late fresh answer with nothing unseen must be skipped without extra apply');
     } finally {
       releaseFirstFresh();
+      await page1.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
       await ctx1.close();
     }
 
@@ -452,32 +455,34 @@ try {
     let freshCalls2 = 0;
 
     await page2.route('**/api/graph?shape=atlas', async (route) => {
-      if (new URL(route.request().url()).searchParams.get('stale') === '1') {
-        await route.continue();
-        return;
-      }
-      const callNo = ++freshCalls2;
-      const resp = await route.fetch();
-      const data = await resp.json();
-      if (callNo === 1) {
-        // Older snapshot: has Late-Missing-Offline, does NOT have Live-Partial-New.
-        first2Started();
-        await holdFirst2;
+      try {
+        if (new URL(route.request().url()).searchParams.get('stale') === '1') {
+          await route.continue();
+          return;
+        }
+        const callNo = ++freshCalls2;
+        const resp = await route.fetch();
+        const data = await resp.json();
+        if (callNo === 1) {
+          // Older snapshot: has Late-Missing-Offline, does NOT have Live-Partial-New.
+          first2Started();
+          await holdFirst2;
+          await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
+          return;
+        }
+        if (callNo === 2) {
+          // Simulate a live update that includes Live-Partial-New but left out Late-Missing-Offline.
+          const filtered = {
+            ...data,
+            nodes: data.nodes.filter((n) => !/Late[- ]Missing[- ]Offline/i.test(`${n.label || ''} ${n.id || ''}`)),
+            edges: [],
+          };
+          await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(filtered) });
+          return;
+        }
+        // Request #3 (the re-ask): return full live server truth with BOTH notes.
         await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
-        return;
-      }
-      if (callNo === 2) {
-        // Simulate a live update that includes Live-Partial-New but left out Late-Missing-Offline.
-        const filtered = {
-          ...data,
-          nodes: data.nodes.filter((n) => !/Late[- ]Missing[- ]Offline/i.test(`${n.label || ''} ${n.id || ''}`)),
-          edges: [],
-        };
-        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(filtered) });
-        return;
-      }
-      // Request #3 (the re-ask): return full live server truth with BOTH notes.
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
+      } catch {}
     });
 
     try {
@@ -513,6 +518,7 @@ try {
       assert.ok(freshCalls2 >= 3, `expected Atlas to ask again when late fresh graph had unseen nodes (calls=${freshCalls2})`);
     } finally {
       releaseFirst2();
+      await page2.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
       await ctx2.close();
     }
   });

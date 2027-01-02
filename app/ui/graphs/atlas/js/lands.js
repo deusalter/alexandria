@@ -125,7 +125,10 @@ export function layLands(nodes, lands, landOf, weight) {
   const place = new Float32Array(nodes.length * 2);
   for (let k = lands.length - 1; k >= 0; k--) {
     const l = lands[k];
-    const discs = l.kids.map(c => ({ r: lands[c].r, kid: c }));
+    const discs = l.kids
+      .slice()
+      .sort((a, b) => (lands[a].id < lands[b].id ? -1 : lands[a].id > lands[b].id ? 1 : a - b))
+      .map(c => ({ r: lands[c].r, kid: c }));
     // Its own notes lie together in one place of their own.
     let room = 0;
     for (const i of l.own) room += (1 + 0.9 * weight[i]) ** 2;
@@ -152,7 +155,10 @@ export function layLands(nodes, lands, landOf, weight) {
     l.ny += lift * 0.5 - l.em * 0.35;
     for (const d of discs) if (d.kid >= 0) lands[d.kid].hy += lift * 0.5;
   }
-  const top = lands.map((l, k) => k).filter(k => lands[k].parent < 0),
+  const top = lands
+      .map((l, k) => k)
+      .filter(k => lands[k].parent < 0)
+      .sort((a, b) => (lands[a].id < lands[b].id ? -1 : lands[a].id > lands[b].id ? 1 : a - b)),
     discs = top.map(k => ({ r: lands[k].r, k }));
   const reach = discs.length ? pack(discs, GAP[0], 1.5) : 0;
   for (const d of discs) (lands[d.k].hx = d.x), (lands[d.k].hy = d.y);

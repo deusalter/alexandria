@@ -83,6 +83,11 @@ await inLanes(runner.check, [/^(a page you are reading|files dropped|the keyboar
     await folder.setInputFiles(path.join(dir, 'Reader')); await waitForCondition(async () => /1 highlight placed in 1 book\.$/.test(await page.locator('#toast').innerText()), 'it is not said', 20000);
     ok((await queue()).length === 0 && await line.isHidden(), 'something was not added: ' + (await queue()).map((x) => x.filename)); const { id } = (await works()).find((w) => w.title === 'Zeal'); ok(/"note":"Aloud\."/.test(fs.readFileSync(path.join(srv.archiveDir, 'notes', id + '.jsonl'), 'utf8')), 'the note is not in the book');
   });
+  await check('the word after highlights says what was added and what was here already', async () => {
+    const mark = (n, text, extra) => `        [${n}] = { ["datetime"] = "2024-03-05 21:14:09", ["drawer"] = "lighten", ${extra}["text"] = "${text}" },\n`;
+    put('Again/A/metadata.md.lua', `return {\n    ["annotations"] = {\n${mark(1, 'The tide went out past the last marker, and Zeal was read aloud on the sand until the light was gone.', '["note"] = "Aloud.", ')}${mark(2, 'was read aloud on the sand until the light was gone', '')}    },\n    ["doc_props"] = { ["title"] = "Zeal" },\n}\n`);
+    await folder.setInputFiles(path.join(dir, 'Again')); await waitForCondition(async () => /1 highlight placed in 1 book\. 1 was here already\./.test(await page.locator('#toast').innerText()), 'it is not said', 20000);
+  });
   await check('Stop stops, and what was added stays', async () => {
     const before = (await works()).length; await files.setInputFiles(Array.from({ length: 40 }, (_, i) => put(`many/Paper ${i + 1}.md`, words(`Paper ${i + 1}`)))); await reads(/^Adding, \d+ left\s+Stop$/, 'the count'); await page.locator('.adding .word', { hasText: 'Stop' }).click();
     await waitForCondition(async () => !await line.isVisible() && (await queue()).length === 0, 'it goes on', 20000); const n = (await works()).length; await page.waitForTimeout(500); ok((await works()).length === n && n < before + 40, `${n - before} of 40 were added`);

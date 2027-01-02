@@ -2,7 +2,7 @@
    why it is as it is: docs/design/morning.md. Every word here is yours, a book's or an agent's, as it stands in the archive. */
 import { A, api, chapterOf, date, firstChapterOf } from './archive.js';
 import { sentences } from '../desk/sentences.js';
-import { closed, NOTES, struck } from '../desk/withheld.js';
+import { given as givenWords } from '../desk/withheld.js';
 import { FORMULA, read } from './formula.js';
 import { chapterNameAt } from './found-headings.js';
 import { through } from './read.js';
@@ -283,7 +283,7 @@ export function clause(s, most) {
 }
 /** A book, open at a chapter: its words come when they are asked for (load). */
 function open(kind, w, id, at = {}) {
-  const t = { kind, work: w, name: bookName(w.id), part: '', said: () => ({ before: '', next: [] }) };
+  const t = { kind, work: w, name: bookName(w.id), part: '', ref: at.block || id || w.id, said: () => ({ before: '', next: [] }) };
   t.load = async () => {
     const text = id && (await A.loadText(id).catch(() => null)), blocks = (text && text.blocks) || [];
     const title = chapterNameAt(w, { textId: id, block: at.block || blocks[0]?.id, book: at.book }, text);
@@ -419,9 +419,9 @@ function question(id, shown, said = '') {
 /** Where the words stand that an agent's question is about: { words, name, part, yours }, or null when they are no longer there as they were. */
 async function standsAt({ about: ref, words }) {
   const x = A.get(ref) || {}, w = workOf(ref), type = A.typeOf(ref), id = chapterOf(ref), body = s => String(s || '').replace(/\r\n?/g, '\n');
-  if (type === 'chapter') return closed(struck(bodyOf(x), NOTES)).includes(words) ? { words, name: w.title, part: partOf(x.title, w.title), yours: true } : null;
-  if (type === 'memory') return body([].concat(x.text || []).join('\n')).includes(words) ? { words, name: date(x.date), part: '', yours: true } : null;
-  if (type === 'annotation') return body(x.note).includes(words) ? { words, name: bookName(x.workId), part: date(x.date || x.created), yours: true } : null;
+  if (type === 'chapter') return givenWords(bodyOf(x)).includes(words) ? { words, name: w.title, part: partOf(x.title, w.title), yours: true } : null;
+  if (type === 'memory') return givenWords(body([].concat(x.text || []).join('\n'))).includes(words) ? { words, name: date(x.date), part: '', yours: true } : null;
+  if (type === 'annotation') return givenWords(body(x.note)).includes(words) ? { words, name: bookName(x.workId), part: date(x.date || x.created), yours: true } : null;
   if (!id) return null;
   const text = await A.loadText(id).catch(() => null), b = text && (text.blocks || []).find(b => b.id === ref);
   return b && String(b.text || '').includes(words) ? { words, name: bookName(w.id), part: partOf(text.title, w.title, w.short), yours: false } : null;
@@ -555,7 +555,7 @@ async function inEvening(made, now, by) {
   if (kept?.day !== day) store.set('evening', { day, laid }); else if (laid && laid !== kept.laid) return made;
   // The sentence you stopped at has not had its morning yet, also when the page of this day is only made now.
   if (morning?.page?.stood?.writing === wrote.mark) { const { writing: _, ...stood } = morning.page.stood; store.set('morning', { ...morning, page: { ...morning.page, stood } }); }
-  return { page: { ...made.page, lead: 'writing', side: 'l' }, things: [wrote, ...made.things.filter(t => !/^(writing|note)$/.test(t.kind) && !(t.kind === 'question' && t.id === wrote.from.day))].slice(0, FULL) }; // a question you asked that day stands among your words
+  return { page: { ...made.page, lead: 'writing', side: 'l' }, things: [wrote, ...made.things.filter(t => !/^(writing|note)$/.test(t.kind) && !(t.kind === 'question' && wrote.from.day && t.id === wrote.from.day))].slice(0, FULL) }; // a question you asked that day stands among your words
 }
 
 /** What stands on the page now, for an agent that is asked to change it: which things, and only of an agent's own what and which. Not a

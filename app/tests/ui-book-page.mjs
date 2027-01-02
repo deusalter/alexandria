@@ -527,6 +527,10 @@ try {
     await open(`reader/${ch2}`, 'proof', 'night');
     await page.waitForSelector('.page.reader .blk');
     await page.waitForFunction(id => AX.state.page?.id === id, ch2);
+    if (await page.locator('.book.turned').count()) {
+      await page.keyboard.press('p');
+      await page.waitForSelector('.book.scrolled .blk');
+    }
     await page.waitForSelector('.read-foot .read-book');
     await page.locator('.page-run').evaluate(el => { el.scrollTop += 950; });
     await page.waitForFunction(() => Boolean(AX.state.page?.flow?.place?.()?.block));

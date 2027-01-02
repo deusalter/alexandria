@@ -11,6 +11,7 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
 import { exportManuscriptDocx } from '../server/export/docx.mjs';
+import { importDraftBuffer } from '../server/export/draft-import.mjs';
 import { exportManuscriptEpub } from '../server/export/epub.mjs';
 import { buildBook } from '../server/export/pdf.mjs';
 import { exportManuscriptMarkdown, formatPassageCitation } from '../server/export/markdown.mjs';
@@ -848,7 +849,7 @@ try {
       text: 'And `[^0-9]` again.',
     });
 
-    const docx = await exportManuscriptDocx(tmpDir, edge.id, { preset: 'essay', sceneBreak: '***' });
+    const docx = await exportManuscriptDocx(tmpDir, edge.id, { preset: 'essay', sceneBreak: '***', smartTypography: true });
     const { xmlText } = validateDocxPackage(docx.buffer);
     const docXml = xmlText.get('word/document.xml');
     const docRels = xmlText.get('word/_rels/document.xml.rels');
@@ -1181,6 +1182,20 @@ try {
       assert.ok(cite.runs.map((r) => r.text).join('').endsWith('Inc.'));
       assert.equal(cite.trimTrailingPeriod, goes, 'after an abbreviation: ' + JSON.stringify(after));
     }
+  });
+
+  await check('a Word file holds the characters that were typed, and comes back as the same chapters', async () => {
+    const { manuscript: ms } = await createManuscript(tmpDir, { title: 'As "typed"', kind: 'novel' });
+    const one = '"Don\'t," she said -- and waited... \'Twas the \'90s.\n\n*"Wait"* -- **no**, <u>not "yet"</u>; ~~5--9~~ --- done.\n\n***\n\nA line "here"  \nand its second line...[^1]\n\n[^1]: The note\'s "own" words -- kept...';
+    const two = '> A "quoted" line -- whole.\n\n1. "first"\n2. second...';
+    await saveManuscriptChapter(tmpDir, ms.id, 1, { title: 'The "first" -- one...', text: one });
+    await saveManuscriptChapter(tmpDir, ms.id, 2, { title: "Keeper's", text: two });
+    const docx = await exportManuscriptDocx(tmpDir, ms.id, {});
+    const xml = validateDocxPackage(docx.buffer).xmlText.get('word/document.xml');
+    const said = xml.split('<w:body>')[1].replace(/<w:pPr>.*?<\/w:pPr>/g, '').replace(/<[^>]+>/g, '|').replace(/Chapter \d+ \u2014 /g, ''); // the dash in a chapter's label is the app's own
+    assert.deepEqual(said.match(/.{0,30}[\u2018\u2019\u201C\u201D\u2013\u2014\u2026].{0,30}/g), null);
+    const back = await importDraftBuffer(tmpDir, docx.buffer, docx.filename, { title: 'Back' });
+    assert.deepEqual(back.chapters.map((c) => [c.title, c.text.trim()]), [['The "first" -- one...', one], ["Keeper's", two]]);
   });
 
 } finally {

@@ -96,15 +96,14 @@ function calloutAt(doc, n) {
 
 // ---- drawing ----
 class Sign extends WidgetType {
-  constructor(cls, text, data, label = '') { super(); this.cls = cls; this.text = text; this.data = data; this.label = label; }
-  eq(o) { return o.cls === this.cls && o.text === this.text && o.data === this.data && o.label === this.label; }
+  constructor(cls, text, data, button = null) { super(); this.cls = cls; this.text = text; this.data = data; this.button = button; }
+  eq(o) { return o.cls === this.cls && o.text === this.text && o.data === this.data && o.button === this.button; }
   toDOM() {
-    const s = document.createElement('span'); s.className = this.cls; s.textContent = this.text;
-    if (this.data) s.dataset.id = this.data;
-    if (this.label) { s.tabIndex = 0; s.setAttribute('role', 'button'); s.setAttribute('aria-label', this.label); }
-    return s;
+    const s = document.createElement(this.button ? 'button' : 'span');
+    if (this.button) { s.type = 'button'; s.setAttribute('aria-label', this.button); s.setAttribute('aria-expanded', 'false'); }
+    s.className = this.cls; s.textContent = this.text; if (this.data) s.dataset.id = this.data; return s;
   }
-  ignoreEvent() { return false; }
+  ignoreEvent() { return Boolean(this.button); }
 }
 class Picture extends WidgetType {
   constructor(name, draw) { super(); this.name = name; this.draw = draw; }
@@ -169,6 +168,18 @@ export function setting(o = {}) {
     const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = directions(st, lines(st, from, to)), spread = woven(st.doc, all), others = st.facet(signs).flatMap((f) => f(st));
     const wordAnchor = (p) => p.kind === 'note' && /^ax-word-(start|end) \d+\b/.test(p.text);
     const wordStarts = new Map();
+    const scanTo = all[0]?.line.from ?? from;
+    if (scanTo > 0) {
+      const sFrom = section(st, indexAt(st, scanTo)), lo = Math.max(sFrom ? sFrom.body : 0, scanTo - 32768);
+      const above = scanTo > lo ? st.doc.sliceString(lo, scanTo) : '';
+      if (above.includes('ax-word-start')) {
+        const startAt = Math.max(scanTo, sFrom ? sFrom.body : 0);
+        for (const m of above.matchAll(/<!-- ax-word-(start|end) (\d+)(?: |-->)/g)) {
+          if (m[1] === 'start') wordStarts.set(m[2], startAt);
+          else wordStarts.delete(m[2]);
+        }
+      }
+    }
     let hang = [];                                   // how far in the last item stands: its class, and the room for its number
     let start = -1;                                  // the end of the last line that shows, while hidden ones follow it
     let fold = null, call = null;                    // the properties of the chapter we are in, the callout we are in
@@ -224,8 +235,14 @@ export function setting(o = {}) {
           if (began != null && began < p.from) deco.push(Decoration.mark({ class: 'ed-commented' }).range(began, p.from));
         }
         if ((p.kind === 'note' && !p.text.startsWith('ax-')) || p.kind === 'ref') atoms.add(p.from, p.to, WHOLE);   // the caret goes past it in one step
-        if (p.kind === 'note') { deco.push(Decoration.replace({ widget: new Sign('ed-mark', '', String(p.from), o.still ? 'Note to self' : '') }).range(p.from, p.to)); markSpace(p.to); }
-        else if (p.kind === 'ref') { const num = o.refs?.(p.id, p.from, st) || p.id; deco.push(Decoration.replace({ widget: new Sign('ed-ref' + (/\[\^[^\]\s]+\]$/.test(line.text.slice(0, p.from - line.from)) ? ' ed-and' : ''), num, p.id, o.still ? 'Footnote ' + num : '') }).range(p.from, p.to)); markSpace(p.to); }
+        if (p.kind === 'note') {
+          const button = o.still && !p.text.startsWith('ax-') ? (p.text.startsWith('Word') ? 'Comment' : 'Note to self') : null;
+          deco.push(Decoration.replace({ widget: new Sign('ed-mark', '', String(p.from), button) }).range(p.from, p.to)); markSpace(p.to);
+        }
+        else if (p.kind === 'ref') {
+          const num = o.refs?.(p.id, p.from, st) || p.id;
+          deco.push(Decoration.replace({ widget: new Sign('ed-ref' + (/\[\^[^\]\s]+\]$/.test(line.text.slice(0, p.from - line.from)) ? ' ed-and' : ''), num, p.id, o.still ? 'Footnote ' + num : null) }).range(p.from, p.to)); markSpace(p.to);
+        }
         else if (p.kind === 'cite') { if (!touch(p.from, p.to)) { const s = o.cite?.(p.text, st); if (s) { deco.push(Decoration.replace({ widget: new Sign('ed-cite', s, p.text) }).range(p.from, p.to)); markSpace(p.to); } } }
         else if (p.kind === 'esc') { if (!placed(p.from, p.to)) deco.push(HIDE.range(p.from, p.from + 1)); }
         else if (p.kind === 'link') {
@@ -246,6 +263,15 @@ export function setting(o = {}) {
           }
           if (p.a) deco.push(sign.range(p.from, a));
           if (p.b) { deco.push(sign.range(b, p.to)); if (!on) markSpace(p.to); }
+        }
+      }
+    }
+    if (wordStarts.size && to < st.doc.length) {
+      for (const [id, began] of wordStarts) {
+        const sEnd = section(st, indexAt(st, began)), hi = Math.min(sEnd ? sEnd.end : st.doc.length, to + 32768);
+        const cap = Math.min(to, sEnd ? sEnd.end : to);
+        if (began < cap && hi > to && st.doc.sliceString(to, hi).includes(`<!-- ax-word-end ${id} `)) {
+          deco.push(Decoration.mark({ class: 'ed-commented' }).range(began, cap));
         }
       }
     }

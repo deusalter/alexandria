@@ -86,8 +86,8 @@ await check('in code every sign stays', async () => {
     ['Write [[x]] ==y== %%z%% ~~q~~ <!-- r --> so.', '[[x]] ==y==\n%%z%%\n<!-- r -->\n[a]: https://b.c']);
 });
 
-await check('properties may have names in any language and of several words', async () => {
-  const { meta, blocks } = await bringIn('---\ntitle: "Caf\\u00e9 notes"\ngelesen am: 2024-05-01\ngröße: 3\n上映年: 1954\nauthor: "[[Nora Lind]]"\n---\nThe text.\n');
+await check('properties with a known key may include names in any language and with spaces', async () => {
+  const { meta, blocks } = await bringIn('---\ntitle: "Caf\\u00e9 notes"\ndate created: 2024-05-01\ngelesen am: 2024-05-01\ngröße: 3\n上映年: 1954\nauthor: "[[Nora Lind]]"\n---\nThe text.\n');
   assert.equal(meta.title, 'Café notes');
   assert.equal(meta.author, 'Nora Lind');
   assert.deepEqual(blocks.map((b) => b.text), ['The text.']);
@@ -101,15 +101,40 @@ await check('a scene between two rules is not taken for properties', async () =>
   assert.match(all, /They rowed on\./);
 });
 
-await check('what is written between two rules stays in the book when no name in it is known', async () => {
-  for (const top of ['Nora Lind: the keeper of the bridge\nOld Tom: a boatman', 'The Winter Boats: A Novel', 'For my mother: always', '- Flour: 200 g\n- Water: 1 dl', '1. Morning: fishing', 'Old Tom: Nora?\nNora Lind: Yes, Tom.\nOld Tom: Good night —', 'Tom: Yes.\nNora: No.']) {
+await check('what is written between two rules stays in the book when it is not plainly metadata', async () => {
+  for (const top of [
+    'Nora Lind: the keeper of the bridge\nOld Tom: a boatman',
+    'The Winter Boats: A Novel',
+    'For my mother: always',
+    'for my mother: always',
+    'Date: the winter rain began at noon.',
+    'Epigraph: nobody remembers the tide',
+    'note: this epigraph stays in the book.',
+    'Alice: Where are you\nBob: Home',
+    'mom: where are you going?\ndad: down to the harbour.',
+    'mom: where are you\ndad: home',
+    'mom: Call me at 5\ndad: I will.',
+    'he: did you lock the gate\nshe: before the rain started',
+    'he: A well-known fact.\nshe: Indeed.',
+    'he: ready?\nshe: yes',
+    'Маша: Где ты была\nИван: Дома, с мамой',
+    'маша: где ты была\nиван: дома, с мамой',
+    'Zoë: Where are you\nAndré: Here',
+    '太郎: 行こう。\n花子: まだ早い。',
+    '민수: 오늘 어때\n지영: 좋아',
+    'gelesen am: 2024\nbewertung: Ein sehr gutes Buch.',
+    '- Flour: 200 g\n- Water: 1 dl',
+    '1. Morning: fishing',
+    'Old Tom: Nora?\nNora Lind: Yes, Tom.\nOld Tom: Good night —',
+    'Tom: Yes.\nNora: No.',
+  ]) {
     const all = (await bringIn(`---\n${top}\n---\n\n# Act One\n\nThe rain fell on the town.\n`)).chapters.flatMap((c) => [c.title, ...c.blocks.map((b) => b.text)]).join(' ').replace(/\s+/g, ' ');
-    for (const word of top.match(/\p{L}{3,}/gu)) assert.ok(all.includes(word), `${word} of ${JSON.stringify(top)}: ${all}`);
+    for (const word of top.match(/\p{L}{2,}/gu)) assert.ok(all.includes(word), `${word} of ${JSON.stringify(top)}: ${all}`);
   }
 });
 
-await check('properties without a known name are not shown, a sentence among them neither', async () => {
-  for (const top of ['status: draft\nsummary: A tale of the sea.\nrating: 4', 'gelesen am: 2024\nbewertung: Ein sehr gutes Buch.']) {
+await check('lowercase ASCII single-word properties without a known name are not shown', async () => {
+  for (const top of ['status: draft\nmood: calm', 'status: draft\nsummary: A tale of the sea.\nrating: 4', 'gelesen: 2024\nbewertung: Ein sehr gutes Buch.']) {
     assert.deepEqual((await bringIn(`---\n${top}\n---\nThe text.\n`)).blocks.map((b) => b.text), ['The text.'], top);
   }
 });

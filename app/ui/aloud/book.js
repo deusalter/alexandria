@@ -2,7 +2,7 @@
 // no block is the name of the chapter. Notes and the numbers that point to them, pictures and tables are passed over.
 import { nameOf } from '../reader/book.js';
 import { rangeOf } from '../reader/offsets.js';
-import { kindOf, spacedCapitals, textOf } from '../reader/set.js';
+import { dropSkip, kindOf, spacedCapitals, textOf } from '../reader/set.js';
 import { sentences } from './words.js';
 
 export function bookText(book, store) {
@@ -50,7 +50,12 @@ export function bookPage(o) {
   return {
     show(now) {
       const P = o.flow().pageOf(now.place.textId), el = elementOf(P, now.place), w = now.word; if (!P) return null; if (!now.place.block) { const head = P.col.querySelector('.text-head'), said = document.createRange(); if (!head) return null; said.selectNodeContents(head); return { said, seen: sees(P, head.querySelector('.text-title')) }; }
-      if (!el) return null; const word = rangeOf(el, w ? w.start : now.from, w ? w.end : now.from + 1); return { said: rangeOf(el, now.sentence.start, now.sentence.end), word: w && word, seen: sees(P, word), first: now.sentence.start ? null : el };
+      if (!el) return null;
+      const skip = el.classList.contains('own-letter') ? dropSkip(el) : 0;
+      const word = rangeOf(el, w ? w.start : now.from, w ? w.end : now.from + 1);
+      const s0 = Math.max(now.sentence.start, skip), s1 = now.sentence.end;
+      const w0 = w ? Math.max(w.start, skip) : 0, w1 = w ? w.end : 0;
+      return { said: s1 > s0 ? rangeOf(el, s0, s1) : null, word: w && w1 > w0 ? rangeOf(el, w0, w1) : null, seen: sees(P, word), first: now.sentence.start ? null : el };
     },
     follow(now) {
       const flow = o.flow(), P = flow.pageOf(now.place.textId), el = elementOf(P, now.place), at = now.word?.start ?? now.from; if (P && !now.place.block && flow.active === P && flow.place()?.block == null) return; if (el && flow.active === P) return flow.reveal(P, rangeOf(el, at, now.word?.end ?? at + 1));

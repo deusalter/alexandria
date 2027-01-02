@@ -24,3 +24,11 @@
 .adding-url[hidden] { display: none; }
 .adding-url-in { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0 !important; box-shadow: none !important; background: none; color: inherit; caret-color: var(--accent); font: normal 400 var(--t-4)/var(--l-4) var(--f-text); }
 .adding-url-in::placeholder { color: var(--ground-soft); opacity: 1; }
+
+/* A folder of Markdown files added in the Library: two plain choices, one key each. */
+.adding-choice { position: absolute; z-index: 35; top: var(--s-2); left: 50%; --ov-base: translateX(-50%); transform: translateX(-50%); width: max-content; max-width: calc(100% - 2 * var(--edge)); display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-5); padding: var(--s-2) var(--s-4); background: var(--ground) var(--paper, none); color: var(--ground-ink); border: 1px solid color-mix(in srgb, currentColor 45%, transparent); }
+.adding-choice-what { font: normal 400 var(--t-3)/var(--l-3) var(--f-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: calc(360 * var(--u)); }
+.adding-choice-acts { display: flex; align-items: center; gap: var(--s-4); flex-wrap: wrap; }
+.adding-choice-acts button { display: inline-flex; align-items: center; gap: var(--s-2); white-space: nowrap; }
+.adding-choice-acts kbd { font: normal 400 var(--t-1)/1 var(--f-label); opacity: .72; padding: 2px 5px; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); }
+.adding-choice .ov-close { margin-inline-start: auto; }

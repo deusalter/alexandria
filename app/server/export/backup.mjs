@@ -20,6 +20,7 @@ import { getActiveArchiveIndex, closeArchiveIndex, retainArchiveIndex } from '..
 import { flushAndCloseNoteIndex } from '../notes/index-db.mjs';
 import { attachArchiveEvents } from '../events.mjs';
 import { withExclusiveArchiveAccess } from '../archive-gate.mjs';
+import { detectCloudPlaceholder } from '../sync/names.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 import { recoverInterruptedReplaces } from '../import/common.mjs';
 
@@ -48,6 +49,11 @@ const PRECOMPRESSED_EXTS = new Set([
 // and legacy untagged backups (alexandria-backup-YYYY-MM-DD[-HHMMSS][-N].zip).
 export const BACKUP_FILENAME_RE =
   /^alexandria-backup-(?:([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)-)?(\d{4}-\d{2}-\d{2})(?:-(\d{6}))?(?:-(\d+))?\.zip$/;
+
+// Matches only hidden temp files left behind by a cut-off streamZipToDisk write.
+const BACKUP_TMP_RE =
+  /^\.alexandria-backup-(?:([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)-)?(\d{4}-\d{2}-\d{2})(?:-(\d{6}))?(?:-(\d+))?\.zip\.(\d+)\.[0-9a-f]{12}\.tmp$/;
+const STALE_BACKUP_TMP_MS = 10 * 60 * 1000;
 
 const ARCHIVE_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,54}[a-z0-9])?$/;
 
@@ -618,7 +624,7 @@ function buildZipTrailers(entryCount, centralSize, cdOffset) {
  * Captures each file's bytes once and writes `backup-manifest.json` last from the exact
  * sizes and SHA-256 digests written, so concurrent live writes (e.g. `state.json`) never fail the backup.
  */
-async function buildZipBufferFromFiles(files, now, { maxBytes, includeHistory = true }) {
+async function buildZipBufferFromFiles(files, now, { maxBytes, includeHistory = true, folders = [], archiveName = null, computer = null }) {
   const localParts = [];
   const centralParts = [];
   const { dosTime, dosDate } = toDosTimeDate(now);
@@ -682,14 +688,21 @@ async function buildZipBufferFromFiles(files, now, { maxBytes, includeHistory = 
     });
   }
 
+  for (const relDir of folders) {
+    appendInMemoryEntry(`archive/${relDir}/`, Buffer.alloc(0));
+  }
+
   const counts = await computeManifestCounts(writtenFiles);
   const manifest = {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     createdAt: now.toISOString(),
+    ...(archiveName ? { archiveName } : {}),
+    ...(computer ? { computer } : {}),
     includeHistory: Boolean(includeHistory),
     counts,
     files: writtenFiles.map((f) => ({ path: f.path, size: f.size, sha256: f.sha256 })),
+    ...(folders.length ? { folders } : {}),
   };
   const manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
   if (manifestBuf.length + totalBytes > maxBytes) {
@@ -709,7 +722,7 @@ async function buildZipBufferFromFiles(files, now, { maxBytes, includeHistory = 
  * Writes `backup-manifest.json` last from the exact bytes written so concurrent updates
  * to live files (like `state.json`) never cause false failures.
  */
-async function streamZipToDisk(destPath, files, now, { maxBytes, includeHistory = true }) {
+async function streamZipToDisk(destPath, files, now, { maxBytes, includeHistory = true, folders = [], archiveName = null, computer = null }) {
   const dir = path.dirname(destPath);
   await ensureDir(dir);
   const tmpName = `.${path.basename(destPath)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
@@ -928,14 +941,21 @@ async function streamZipToDisk(destPath, files, now, { maxBytes, includeHistory 
       }
     }
 
+    for (const relDir of folders) {
+      await writeBufferedEntry(`archive/${relDir}/`, Buffer.alloc(0));
+    }
+
     const counts = await computeManifestCounts(writtenFiles);
     const manifest = {
       format: BACKUP_FORMAT,
       version: BACKUP_VERSION,
       createdAt: now.toISOString(),
+      ...(archiveName ? { archiveName } : {}),
+      ...(computer ? { computer } : {}),
       includeHistory: Boolean(includeHistory),
       counts,
       files: writtenFiles.map((f) => ({ path: f.path, size: f.size, sha256: f.sha256 })),
+      ...(folders.length ? { folders } : {}),
     };
     const manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
     if (manifestBuf.length + totalBytes > maxBytes) {
@@ -1408,9 +1428,129 @@ async function streamZipEntry(
 }
 
 /**
+ * Whether a file inside `.trash/` is a removed manuscript chapter or chapter plan
+ * moved there by `moveToTrash` (preserving removed chapters even when `includeTrash` is false).
+ */
+function isRemovedChapterTrashFile(fileName, manuscriptIds) {
+  const m = /^[^-]+-[^-]+-(.+)$/.exec(fileName);
+  if (!m) return false;
+  const tail = m[1];
+  if (tail.startsWith('manuscripts__')) return true;
+  const hashed = /^([0-9a-f]{10})-(.+\.md)$/i.exec(tail);
+  if (!hashed || !manuscriptIds.length) return false;
+  const hashOf = (rel) => crypto.createHash('sha256').update(rel, 'utf8').digest('hex').slice(0, 10);
+  for (const msId of manuscriptIds) {
+    if (['/', '\\'].some((sep) => hashOf(['manuscripts', msId, hashed[2]].join(sep)) === hashed[1])) return true;
+    if (['/', '\\'].some((sep) => hashOf(['manuscripts', msId, 'plans', hashed[2]].join(sep)) === hashed[1])) return true;
+  }
+  return false;
+}
+
+/**
+ * Tidy hidden `.alexandria-backup-*.tmp` files left behind when a previous backup of this same
+ * archive was cut off (e.g. closing the app). Only removes its own tag and only when old.
+ */
+async function tidyStaleBackupTemps(dir, { archiveId = null, nowMs = Date.now(), staleMs = STALE_BACKUP_TMP_MS } = {}) {
+  let entries;
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  const threshold = Number.isFinite(staleMs) && staleMs >= 0 ? staleMs : STALE_BACKUP_TMP_MS;
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const match = BACKUP_TMP_RE.exec(entry.name);
+    if (!match) continue;
+    const tmpArchiveId = match[1] || null;
+    if (archiveId ? tmpArchiveId !== archiveId : tmpArchiveId !== null) continue;
+    const full = path.join(dir, entry.name);
+    try {
+      const st = await fs.stat(full);
+      if (nowMs - st.mtimeMs < threshold) continue;
+      await fs.unlink(full);
+      removed += 1;
+    } catch {
+      // Ignore files that disappeared or are held by another process.
+    }
+  }
+  return removed;
+}
+
+const ARCHIVE_SCAFFOLD_ENTRIES = new Set([
+  '.alexandria',
+  '.trash',
+  BACKUP_SETTINGS_FILE,
+  'state.json',
+  'history',
+  'privacy',
+  'sync',
+  '.git',
+  '.DS_Store',
+  'Thumbs.db',
+  'desktop.ini',
+]);
+
+/**
+ * True when an archive has no user content yet (no books, manuscripts, marks, days, notes,
+ * conversations, templates, trashed notes, removed chapters, or custom user files).
+ */
+export async function isArchiveEmpty(archiveDir) {
+  const base = path.resolve(archiveDir);
+  let top;
+  try {
+    top = await fs.readdir(base, { withFileTypes: true });
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return true;
+    throw err;
+  }
+
+  async function hasAnyUserFile(dir, { ignoreHidden = false } = {}) {
+    const queue = [dir];
+    while (queue.length) {
+      const cur = queue.shift();
+      const ents = await fs.readdir(cur, { withFileTypes: true }).catch(() => []);
+      for (const ent of ents) {
+        if (ent.name.endsWith('.tmp')) continue;
+        if (ignoreHidden && ent.name.startsWith('.')) continue;
+        if (ent.name === '.DS_Store' || ent.name === 'Thumbs.db' || ent.name === 'desktop.ini') continue;
+        const full = path.join(cur, ent.name);
+        if (ent.isDirectory()) queue.push(full);
+        else if (ent.isFile() || ent.isSymbolicLink()) return true;
+      }
+    }
+    return false;
+  }
+
+  for (const ent of top) {
+    if (ent.name.endsWith('.tmp')) continue;
+    if (ARCHIVE_SCAFFOLD_ENTRIES.has(ent.name)) continue;
+    const full = path.join(base, ent.name);
+    if (ent.isFile()) return false;
+    if (!ent.isDirectory() && !ent.isSymbolicLink()) continue;
+    if (ent.name === 'memory') {
+      const memEnts = await fs.readdir(full, { withFileTypes: true }).catch(() => []);
+      for (const me of memEnts) {
+        if (me.name.endsWith('.tmp')) continue;
+        const mFull = path.join(full, me.name);
+        if (me.isFile()) return false;
+        if (me.isDirectory() || me.isSymbolicLink()) {
+          if (await hasAnyUserFile(mFull, { ignoreHidden: me.name === 'notes' })) return false;
+        }
+      }
+      continue;
+    }
+    if (await hasAnyUserFile(full)) return false;
+  }
+  return true;
+}
+
+/**
  * Recursively collect metadata and streaming SHA-256 hashes of all real archive files
+ * (plus leaf empty folders and removed manuscript chapters in `.trash/`)
  * without modifying anything and without holding file bodies in RAM.
- * Excludes transient `.tmp` files, `.trash/` (by default), and local `backup-settings.json`.
+ * Excludes transient `.tmp` files, `.trash/` restore artifacts, and local `backup-settings.json`.
  * Follows directory/file symlinks and Windows junctions with a realpath cycle guard.
  */
 async function collectArchiveFileEntries(
@@ -1440,8 +1580,23 @@ async function collectArchiveFileEntries(
   const rootReal = await fs.realpath(base);
   const activeRealpaths = new Set([process.platform === 'win32' ? rootReal.toLowerCase() : rootReal]);
   const collected = [];
+  const emptyFolders = new Set();
   const listed = new Map(); // by the name in small letters: the files that are called so
   let runningBytes = 0;
+
+  const manuscriptIds = (await fs.readdir(path.join(base, 'manuscripts'), { withFileTypes: true }).catch(() => []))
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name);
+
+  function checkEntryLimit() {
+    // Reserve 1 ZIP entry slot for backup-manifest.json so create and inspect limits match.
+    if (collected.length + emptyFolders.size + 1 >= maxEntries) {
+      throw httpError(
+        400,
+        `Archive has too many files to back up (exceeds limit of ${maxEntries} ZIP entries).`
+      );
+    }
+  }
 
   async function addRegularFile(fullPath, relPosix) {
     const alike = listed.get(relPosix.toLowerCase()) || [];
@@ -1451,13 +1606,7 @@ async function collectArchiveFileEntries(
       const [was, is] = await Promise.all([fs.stat(named.fullPath, { bigint: true }), fs.stat(fullPath, { bigint: true })]);
       if (was.ino === is.ino && was.dev === is.dev) return;
     }
-    // Reserve 1 ZIP entry slot for backup-manifest.json so create and inspect limits match.
-    if (collected.length + 1 >= maxEntries) {
-      throw httpError(
-        400,
-        `Archive has too many files to back up (exceeds limit of ${maxEntries} ZIP entries).`
-      );
-    }
+    checkEntryLimit();
     const { size, sha256 } = await hashFileStreaming(fullPath);
     runningBytes += size;
     if (runningBytes > maxBytes) {
@@ -1467,9 +1616,22 @@ async function collectArchiveFileEntries(
     listed.set(relPosix.toLowerCase(), [...alike, { path: relPosix, fullPath }]);
   }
 
-  async function walk(currentDir, relPrefix) {
+  async function walkRemovedChapters(trashDir) {
+    const dirEntries = await fs.readdir(trashDir, { withFileTypes: true }).catch(() => []);
+    dirEntries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const entry of dirEntries) {
+      if (!entry.isFile() || entry.name.endsWith('.tmp')) continue;
+      if (entry.name === RESTORE_MARKER_FILE) continue;
+      if (!isRemovedChapterTrashFile(entry.name, manuscriptIds)) continue;
+      await addRegularFile(path.join(trashDir, entry.name), `.trash/${entry.name}`);
+    }
+  }
+
+  async function walk(currentDir, relPrefix, { recordEmpty = true } = {}) {
     const dirEntries = await fs.readdir(currentDir, { withFileTypes: true });
     dirEntries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+
+    let hasChildEntry = false;
 
     for (const entry of dirEntries) {
       const relPosix = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
@@ -1480,8 +1642,14 @@ async function collectArchiveFileEntries(
       // Keep backup-settings.json local and skip rebuildable .alexandria/ caches.
       if (!relPrefix && (entry.name === BACKUP_SETTINGS_FILE || entry.name === CACHE_DIR_NAME)) continue;
 
-      // Skip .trash/ safety snapshots by default, history/ when opted out, and always skip internal restore artifacts.
-      if (!relPrefix && entry.name === '.trash' && !includeTrash) continue;
+      // Skip .trash/ safety snapshots by default (except removed manuscript chapters),
+      // history/ when opted out, and always skip internal restore artifacts.
+      if (!relPrefix && entry.name === '.trash' && !includeTrash) {
+        if (entry.isDirectory()) {
+          await walkRemovedChapters(path.join(currentDir, entry.name));
+        }
+        continue;
+      }
       if (!relPrefix && entry.name === 'history' && !includeHistory) continue;
       if (
         relPosix.startsWith('.trash/.staging-restore-') ||
@@ -1510,13 +1678,14 @@ async function collectArchiveFileEntries(
         }
 
         if (targetStat.isDirectory()) {
+          hasChildEntry = true;
           const realKey = process.platform === 'win32' ? targetReal.toLowerCase() : targetReal;
           if (activeRealpaths.has(realKey)) {
             continue;
           }
           activeRealpaths.add(realKey);
           try {
-            await walk(fullPath, relPosix);
+            await walk(fullPath, relPosix, { recordEmpty });
           } finally {
             activeRealpaths.delete(realKey);
           }
@@ -1524,37 +1693,54 @@ async function collectArchiveFileEntries(
         }
 
         if (targetStat.isFile()) {
+          hasChildEntry = true;
           await addRegularFile(fullPath, relPosix);
         }
         continue;
       }
 
       if (entry.isDirectory()) {
+        hasChildEntry = true;
         const dirReal = await fs.realpath(fullPath);
         const realKey = process.platform === 'win32' ? dirReal.toLowerCase() : dirReal;
         if (activeRealpaths.has(realKey)) continue;
         activeRealpaths.add(realKey);
         try {
-          await walk(fullPath, relPosix);
+          await walk(fullPath, relPosix, { recordEmpty });
         } finally {
           activeRealpaths.delete(realKey);
         }
       } else if (entry.isFile()) {
+        hasChildEntry = true;
         await addRegularFile(fullPath, relPosix);
+      }
+    }
+
+    if (recordEmpty && relPrefix && !hasChildEntry && !relPrefix.startsWith('.trash')) {
+      if (!emptyFolders.has(relPrefix)) {
+        checkEntryLimit();
+        emptyFolders.add(relPrefix);
       }
     }
   }
 
-  await walk(base, '');
+  await walk(base, '', { recordEmpty: true });
   // And once more for what arrived meanwhile: a file moved into a folder already listed, out of one not yet
   // listed, is seen nowhere the first time. Where it was, if that was listed, reading it fails and all starts again.
-  await walk(base, '');
+  await walk(base, '', { recordEmpty: false });
   collected.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  // Drop any empty folder that received a file on the second pass or is an ancestor of a file.
+  const fileDirs = new Set();
+  for (const f of collected) {
+    const parts = f.path.split('/');
+    for (let i = 1; i < parts.length; i++) fileDirs.add(parts.slice(0, i).join('/'));
+  }
+  const folders = [...emptyFolders].filter((d) => !fileDirs.has(d)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   assertNoPathCollisions(
     collected.map((f) => f.path),
     'Archive file path'
   );
-  return collected;
+  return { files: collected, folders };
 }
 
 /**
@@ -1731,12 +1917,17 @@ export async function createArchiveBackup(archiveDir, options = {}) {
     let buffer = null;
     let zipSize = 0;
 
+    const archiveName = path.basename(base) || null;
+    const computer = typeof options.computer === 'string'
+      ? (options.computer.trim() || null)
+      : (os.hostname().trim() || null);
+
     // Retry on vanished/renamed files (ENOENT) or transient OS busy/lock errors so a fresh listing
     // captures moved files instead of silently omitting them; in-place atomic updates succeed in one pass.
     const maxAttempts = 5;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        const files = await collectArchiveFileEntries(base, {
+        const { files, folders } = await collectArchiveFileEntries(base, {
           includeTrash,
           includeHistory,
           maxEntries,
@@ -1752,10 +1943,19 @@ export async function createArchiveBackup(archiveDir, options = {}) {
         if (options.destPath || options.destDir) {
           if (options.destPath) {
             writtenPath = path.resolve(options.destPath);
+            const matchTag = BACKUP_FILENAME_RE.exec(path.basename(writtenPath))?.[1] || null;
+            await tidyStaleBackupTemps(path.dirname(writtenPath), {
+              archiveId: matchTag,
+              staleMs: options.staleTmpMs,
+            });
           } else {
             const resolvedDir = path.resolve(options.destDir);
             await ensureBackupFolder(resolvedDir);
             archiveId = await resolveBackupTag(base, options.archiveId);
+            await tidyStaleBackupTemps(resolvedDir, {
+              archiveId,
+              staleMs: options.staleTmpMs,
+            });
             const dateStr = formatUtcDate(now);
             const timeStr = formatUtcTimeCompact(now);
             const prefix = archiveId
@@ -1768,7 +1968,13 @@ export async function createArchiveBackup(archiveDir, options = {}) {
             });
           }
 
-          const streamed = await streamZipToDisk(writtenPath, files, now, { maxBytes, includeHistory });
+          const streamed = await streamZipToDisk(writtenPath, files, now, {
+            maxBytes,
+            includeHistory,
+            folders,
+            archiveName,
+            computer,
+          });
           zipSize = streamed.size;
           manifest = streamed.manifest;
           fileCount = streamed.fileCount;
@@ -1777,7 +1983,13 @@ export async function createArchiveBackup(archiveDir, options = {}) {
             buffer = await fs.readFile(writtenPath);
           }
         } else {
-          const built = await buildZipBufferFromFiles(files, now, { maxBytes, includeHistory });
+          const built = await buildZipBufferFromFiles(files, now, {
+            maxBytes,
+            includeHistory,
+            folders,
+            archiveName,
+            computer,
+          });
           buffer = built.buffer;
           zipSize = built.size;
           manifest = built.manifest;
@@ -1822,6 +2034,15 @@ function validateManifestSchema(manifest, { maxEntries = MAX_BACKUP_ENTRIES } = 
     throw httpError(400, `Unsupported backup format: ${String(manifest.format ?? 'missing')}.`);
   }
   if (manifest.version !== BACKUP_VERSION) {
+    if (typeof manifest.version === 'number' && manifest.version > BACKUP_VERSION) {
+      const err = httpError(
+        400,
+        'This backup was made by a newer version of Alexandria. Update Alexandria before restoring it.'
+      );
+      err.code = 'NEWER_BACKUP_VERSION';
+      err.backupVersion = manifest.version;
+      throw err;
+    }
     throw httpError(400, `Unsupported backup version: ${String(manifest.version ?? 'missing')}.`);
   }
   if (typeof manifest.createdAt !== 'string' || Number.isNaN(Date.parse(manifest.createdAt))) {
@@ -1862,6 +2083,15 @@ function validateManifestSchema(manifest, { maxEntries = MAX_BACKUP_ENTRIES } = 
     manifest.files.map((item) => item.path),
     'Manifest file path'
   );
+
+  if (manifest.folders !== undefined) {
+    if (!Array.isArray(manifest.folders)) {
+      throw httpError(400, 'Backup manifest folders list must be an array.');
+    }
+    for (const relDir of manifest.folders) {
+      assertSafeRelativePosixPath(relDir, 'Manifest folder path', { allowTrailingSlash: false });
+    }
+  }
 }
 
 /**
@@ -1873,6 +2103,7 @@ async function inspectBackupSource(source, { maxEntries, maxBytes }) {
 
   let manifestEntry = null;
   const archiveEntryMap = new Map();
+  const archiveFolders = new Set();
 
   for (const entry of zipEntries) {
     if (entry.name === 'backup-manifest.json') {
@@ -1887,6 +2118,11 @@ async function inspectBackupSource(source, { maxEntries, maxBytes }) {
       throw httpError(400, `Unexpected file outside archive/ prefix: ${entry.name}`);
     }
     if (entry.isDirectory) {
+      const relDir = entry.name.slice('archive/'.length).replace(/\/+$/, '');
+      if (relDir) {
+        assertSafeRelativePosixPath(relDir, 'Archived folder path', { allowTrailingSlash: false });
+        archiveFolders.add(relDir);
+      }
       continue;
     }
 
@@ -1914,6 +2150,10 @@ async function inspectBackupSource(source, { maxEntries, maxBytes }) {
   }
 
   validateManifestSchema(manifest, { maxEntries });
+
+  if (Array.isArray(manifest.folders)) {
+    for (const relDir of manifest.folders) archiveFolders.add(relDir);
+  }
 
   if (archiveEntryMap.size !== manifest.files.length) {
     throw httpError(
@@ -1965,6 +2205,7 @@ async function inspectBackupSource(source, { maxEntries, maxBytes }) {
     fileCount: verifiedDescriptors.length,
     totalBytes: totalFileBytes,
     descriptors: verifiedDescriptors,
+    folders: [...archiveFolders].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   };
 }
 
@@ -2335,17 +2576,124 @@ export async function recoverInterruptedRestore(archiveDir, options = {}) {
  * verifies extracted files by streaming, never overwrites files saved during restore, and
  * rolls back safely on failure without ever deleting preserved or concurrently written files.
  */
+/**
+ * Check whether `dirPath` does not exist yet or is a completely empty directory.
+ */
+export async function isDirEmptyOrMissing(dirPath) {
+  const base = path.resolve(String(dirPath || ''));
+  try {
+    const entries = await fs.readdir(base);
+    return { empty: entries.length === 0, exists: true, entryCount: entries.length };
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return { empty: true, exists: false, entryCount: 0 };
+    if (err && err.code === 'ENOTDIR') return { empty: false, exists: true, isFile: true, entryCount: 1 };
+    throw err;
+  }
+}
+
+function sanitizeFolderLeaf(name, fallback = 'Alexandria') {
+  const clean = String(name || '')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.\s]+|[.\s]+$/g, '')
+    .slice(0, 60)
+    .trim();
+  if (!clean || clean === '.' || clean === '..') return fallback;
+  return clean;
+}
+
+async function looksLikeArchiveDir(dirPath) {
+  try {
+    const entries = await fs.readdir(dirPath);
+    const set = new Set(entries.map((n) => n.toLowerCase()));
+    return (
+      set.has('books') ||
+      set.has('memory') ||
+      set.has('manuscripts') ||
+      set.has('state.json') ||
+      set.has('backup-settings.json')
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Offer a free (missing or empty) folder path beside or inside `targetDir` so a restore from
+ * the welcome window can continue with one press without touching anything in `targetDir`.
+ */
+export async function suggestFreeRestoreDir(targetDir, preferredName = '') {
+  const base = path.resolve(String(targetDir || ''));
+  const parent = path.dirname(base);
+  const baseLeaf = sanitizeFolderLeaf(path.basename(base), 'Alexandria');
+  const preferred = preferredName ? sanitizeFolderLeaf(preferredName, '') : '';
+  const state = await isDirEmptyOrMissing(base).catch(() => ({ empty: false, exists: true }));
+  if (state.empty) return base;
+
+  const isArchive = !state.isFile && (await looksLikeArchiveDir(base));
+  const candidates = [];
+  if (!isArchive && !state.isFile) {
+    // Ordinary non-empty folder (e.g. Documents): offer a fresh subfolder inside it first.
+    const leaf = preferred || 'Alexandria';
+    candidates.push(path.join(base, leaf));
+    for (let i = 2; i <= 50; i++) candidates.push(path.join(base, `${leaf} ${i}`));
+  }
+  // Existing library (or fallback): offer a free sibling folder beside it.
+  if (parent && parent !== base) {
+    if (preferred && preferred.toLowerCase() !== baseLeaf.toLowerCase()) {
+      candidates.push(path.join(parent, preferred));
+    }
+    const sibLeaf = preferred || baseLeaf;
+    candidates.push(path.join(parent, `${sibLeaf} (restored)`));
+    for (let i = 2; i <= 50; i++) candidates.push(path.join(parent, `${sibLeaf} ${i}`));
+  }
+
+  for (const cand of candidates) {
+    const cState = await isDirEmptyOrMissing(cand).catch(() => null);
+    if (cState && cState.empty) return cand;
+  }
+  return path.join(parent && parent !== base ? parent : base, `${preferred || 'Alexandria'}-${Date.now()}`);
+}
+
+async function assertEmptyRestoreTarget(base, preferredName = '') {
+  const state = await isDirEmptyOrMissing(base);
+  if (state.empty) return;
+  const err = httpError(409, 'This folder already has files. Choose an empty or new folder to restore into.');
+  err.code = 'RESTORE_TARGET_NOT_EMPTY';
+  err.suggestedPath = await suggestFreeRestoreDir(base, preferredName);
+  throw err;
+}
+
+/**
+ * Restore an Alexandria archive from a backup zip (file path or Buffer).
+ * Validates the entire backup first, preserves all current archive contents (leaving local
+ * `backup-settings.json` untouched), stages and verifies extracted files by streaming, never
+ * overwrites files saved during restore, and rolls back safely on failure without ever deleting
+ * preserved or concurrently written files.
+ * Pass `{ requireEmpty: true }` to refuse restoring into any non-empty folder without moving
+ * or creating a single file in it.
+ */
 export async function restoreArchiveBackup(archiveDir, backupInput, options = {}) {
   const { maxEntries, maxBytes } = normalizeLimits(options);
   const base = path.resolve(archiveDir);
   const now = normalizeNow(options.now);
+  const requireEmpty = Boolean(options && options.requireEmpty);
+  const preferredName = typeof options?.preferredName === 'string' ? options.preferredName : '';
+
+  if (requireEmpty) {
+    await assertEmptyRestoreTarget(base, preferredName);
+  }
 
   // 1. Validate thoroughly BEFORE touching archiveDir at all.
   const source = await openZipSource(backupInput, maxBytes);
   try {
     const inspected = await inspectBackupSource(source, { maxEntries, maxBytes });
+    const restorePreferred = preferredName || inspected.manifest?.archiveName || '';
 
     const done = await withArchiveLock(base, async () => withClosedArchiveIndexes(base, async () => {
+      if (requireEmpty) {
+        await assertEmptyRestoreTarget(base, restorePreferred);
+      }
       await ensureDir(base);
 
       const trashRoot = safeResolve(base, '.trash');
@@ -2399,6 +2747,20 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
             throw httpError(500, `Staged file failed verification: ${desc.path}`);
           }
           stagedShaMap.set(desc.path, desc.sha256);
+        }
+        for (const relDir of inspected.folders || []) {
+          if (
+            relDir === CACHE_DIR_NAME ||
+            relDir.startsWith(`${CACHE_DIR_NAME}/`) ||
+            relDir === '.trash' ||
+            relDir.startsWith('.trash/')
+          ) {
+            continue;
+          }
+          const stagedDir = safeResolve(stagingDir, ...relDir.split('/'));
+          if (!(await pathExists(stagedDir))) {
+            await ensureDir(stagedDir);
+          }
         }
       } catch (err) {
         try { await fs.rm(stagingDir, { recursive: true, force: true }); } catch {}
@@ -2810,22 +3172,187 @@ export async function updateBackupSettings(archiveDir, settings) {
   });
 }
 
+function labelFromArchiveTag(archiveId) {
+  if (!archiveId || typeof archiveId !== 'string') return '';
+  let base = archiveId.replace(/-[0-9a-f]{6}$/i, '');
+  base = base.replace(/-[0-9a-f]{6}$/i, '');
+  if (!base || /^[0-9a-f]{6}$/i.test(base)) return '';
+  const spaced = base.replace(/-/g, ' ').trim();
+  return spaced ? spaced[0].toUpperCase() + spaced.slice(1) : '';
+}
+
+const PEEK_META_CACHE = new Map();
+const MAX_PEEK_CACHE_ENTRIES = 512;
+const DEFAULT_MAX_PEEK_BACKUPS = 12;
+const DEFAULT_PEEK_TIMEOUT_MS = 1500;
+
+function createdAtFromFilename(date, time) {
+  if (!date) return null;
+  const hh = time && time.length === 6 ? time.slice(0, 2) : '00';
+  const mm = time && time.length === 6 ? time.slice(2, 4) : '00';
+  const ss = time && time.length === 6 ? time.slice(4, 6) : '00';
+  const d = new Date(`${date}T${hh}:${mm}:${ss}`);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+/**
+ * Fast metadata read of a backup zip's `backup-manifest.json` without hashing every file.
+ * Returns `{ whole: true, archiveName, computer, createdAt, counts, needsNewerApp, backupVersion }`
+ * for a whole Alexandria backup zip (including backups made by a newer Alexandria version),
+ * `{ whole: true, timedOut: true }` if reading stalls past `timeoutMs`, or `{ whole: false }` for
+ * truncated, corrupt, or non-Alexandria zips.
+ */
+async function peekBackupMeta(zipPath, stat = null, { timeoutMs = DEFAULT_PEEK_TIMEOUT_MS } = {}) {
+  if (stat && stat.size < 22) return { whole: false };
+  const cacheKey = stat ? `${zipPath}|${stat.size}|${stat.mtimeMs}` : null;
+  if (cacheKey && PEEK_META_CACHE.has(cacheKey)) {
+    return PEEK_META_CACHE.get(cacheKey);
+  }
+  const cachePut = (val) => {
+    if (cacheKey) {
+      if (PEEK_META_CACHE.size >= MAX_PEEK_CACHE_ENTRIES) {
+        const firstKey = PEEK_META_CACHE.keys().next().value;
+        if (firstKey !== undefined) PEEK_META_CACHE.delete(firstKey);
+      }
+      PEEK_META_CACHE.set(cacheKey, val);
+    }
+    return val;
+  };
+
+  let source = null;
+  let timedOut = false;
+  let timer = null;
+  const work = (async () => {
+    try {
+      source = await openZipSource(zipPath, MAX_BACKUP_UNCOMPRESSED_BYTES);
+      if (timedOut) return { whole: true, timedOut: true };
+      const entries = await parseZipIndex(source, {
+        maxEntries: MAX_BACKUP_ENTRIES,
+        maxBytes: MAX_BACKUP_UNCOMPRESSED_BYTES,
+        only: (name) => name === 'backup-manifest.json',
+      });
+      if (timedOut) return { whole: true, timedOut: true };
+      const manifestEntry = entries.find((e) => e.name === 'backup-manifest.json' && !e.isDirectory);
+      if (!manifestEntry) return cachePut({ whole: false });
+      const res = await streamZipEntry(source, manifestEntry, {
+        remainingBudget: Math.min(MAX_BACKUP_UNCOMPRESSED_BYTES, 128 * 1024 * 1024),
+        maxBytes: MAX_BACKUP_UNCOMPRESSED_BYTES,
+        collectBuffer: true,
+      });
+      if (timedOut) return { whole: true, timedOut: true };
+      const manifest = JSON.parse(res.buffer.toString('utf8'));
+      if (!manifest || manifest.format !== BACKUP_FORMAT || !Array.isArray(manifest.files)) {
+        return cachePut({ whole: false });
+      }
+      const archiveName = typeof manifest.archiveName === 'string' && manifest.archiveName.trim() ? manifest.archiveName.trim() : null;
+      const computer = typeof manifest.computer === 'string' && manifest.computer.trim() ? manifest.computer.trim() : null;
+      const createdAt = typeof manifest.createdAt === 'string' && !Number.isNaN(Date.parse(manifest.createdAt)) ? manifest.createdAt : null;
+      if (typeof manifest.version === 'number' && manifest.version > BACKUP_VERSION) {
+        return cachePut({
+          whole: true,
+          needsNewerApp: true,
+          backupVersion: manifest.version,
+          archiveName,
+          computer,
+          createdAt,
+          counts: manifest.counts || null,
+        });
+      }
+      if (manifest.version !== BACKUP_VERSION) {
+        return cachePut({ whole: false });
+      }
+      return cachePut({
+        whole: true,
+        needsNewerApp: false,
+        backupVersion: manifest.version,
+        archiveName,
+        computer,
+        createdAt,
+        counts: manifest.counts || null,
+      });
+    } catch {
+      return timedOut ? { whole: true, timedOut: true } : cachePut({ whole: false });
+    } finally {
+      if (source) await source.close().catch(() => {});
+    }
+  })();
+
+  if (!(timeoutMs > 0)) return work;
+  const timeoutPromise = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      if (source) source.close().catch(() => {});
+      resolve({ whole: true, timedOut: true });
+    }, timeoutMs);
+    if (typeof timer.unref === 'function') timer.unref();
+  });
+  try {
+    return await Promise.race([work, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function selectCandidatesToPeek(candidates, maxPeek) {
+  const peekSet = new Set();
+  if (maxPeek <= 0) return peekSet;
+  const groups = new Map();
+  for (const cand of candidates) {
+    if (cand._onlineOnly) continue;
+    const key = cand.archiveId || '__legacy__';
+    let arr = groups.get(key);
+    if (!arr) {
+      arr = [];
+      groups.set(key, arr);
+    }
+    arr.push(cand);
+  }
+  const queues = [...groups.values()];
+  for (let round = 0; peekSet.size < maxPeek; round++) {
+    let added = false;
+    for (const q of queues) {
+      if (round < q.length) {
+        peekSet.add(q[round]);
+        added = true;
+        if (peekSet.size >= maxPeek) break;
+      }
+    }
+    if (!added) break;
+  }
+  return peekSet;
+}
+
 /**
  * List Alexandria backup files in `folder`, newest first.
- * Optionally filter to a single `options.archiveId`.
- * Ignores all non-Alexandria files and subdirectories.
+ * Optionally filter to a single `options.archiveId`, or pass `includeOthers: true` to list
+ * every whole backup in the folder (this library's own first, then others) with library name
+ * and computer when known.
+ * Sorts by filename, size, and time first and reads at most a few manifests round-robin across
+ * libraries with a short per-manifest time limit, skipping detected cloud placeholders so listing
+ * never stalls or triggers bulk downloads.
  */
 export async function listBackups(folder, options = {}) {
   if (typeof folder !== 'string' || !folder.trim()) {
     throw httpError(400, 'Backup folder must be a non-empty path.');
   }
-  let filterArchiveId =
+  const includeOthers = Boolean(options && options.includeOthers);
+  const maxPeek =
+    Number.isInteger(options?.maxPeek) && options.maxPeek >= 0
+      ? options.maxPeek
+      : DEFAULT_MAX_PEEK_BACKUPS;
+  const peekTimeoutMs =
+    typeof options?.peekTimeoutMs === 'number' && options.peekTimeoutMs >= 0
+      ? options.peekTimeoutMs
+      : DEFAULT_PEEK_TIMEOUT_MS;
+  const isOnlineOnlyHook = typeof options?.isOnlineOnly === 'function' ? options.isOnlineOnly : null;
+  let ownArchiveId =
     options && typeof options.archiveId === 'string' && options.archiveId
       ? options.archiveId
       : null;
-  if (!filterArchiveId && options && typeof options.archiveDir === 'string' && options.archiveDir.trim()) {
-    filterArchiveId = await resolveBackupTag(path.resolve(options.archiveDir));
+  if (!ownArchiveId && options && typeof options.archiveDir === 'string' && options.archiveDir.trim()) {
+    ownArchiveId = await resolveBackupTag(path.resolve(options.archiveDir));
   }
+  const filterArchiveId = includeOthers ? null : ownArchiveId;
 
   const absFolder = path.resolve(folder);
   let dirEntries;
@@ -2836,7 +3363,8 @@ export async function listBackups(folder, options = {}) {
     throw err;
   }
 
-  const items = [];
+  // First pass: collect and sort by filename, own tag, date, time, and stat without opening any zip.
+  const candidates = [];
   for (const entry of dirEntries) {
     if (!entry.isFile()) continue;
     const match = BACKUP_FILENAME_RE.exec(entry.name);
@@ -2857,20 +3385,25 @@ export async function listBackups(folder, options = {}) {
       continue;
     }
 
-    items.push({
+    const own = Boolean(ownArchiveId && archiveId === ownArchiveId);
+    candidates.push({
       filename: entry.name,
       path: fullPath,
       date,
       archiveId,
       size: stat.size,
       mtime: stat.mtime.toISOString(),
+      own,
+      stat,
       _time: time,
       _seq: seq,
       _mtimeMs: stat.mtimeMs,
+      _onlineOnly: false,
     });
   }
 
-  items.sort((a, b) => {
+  candidates.sort((a, b) => {
+    if (includeOthers && Boolean(a.own) !== Boolean(b.own)) return a.own ? -1 : 1;
     if (a.date !== b.date) return a.date > b.date ? -1 : 1;
     if (a._time !== b._time) return a._time > b._time ? -1 : 1;
     if (a._seq !== b._seq) return b._seq - a._seq;
@@ -2878,14 +3411,84 @@ export async function listBackups(folder, options = {}) {
     return a.filename > b.filename ? -1 : a.filename < b.filename ? 1 : 0;
   });
 
-  return items.map(({ filename, path: filePath, date, archiveId, size, mtime }) => ({
-    filename,
-    path: filePath,
-    date,
-    archiveId,
-    size,
-    mtime,
-  }));
+  if (includeOthers) {
+    for (const cand of candidates) {
+      cand._onlineOnly =
+        Boolean(detectCloudPlaceholder(cand.filename, cand.stat)) ||
+        Boolean(isOnlineOnlyHook && (await isOnlineOnlyHook(cand.path, cand.stat, cand.filename)));
+    }
+  }
+  const peekSet = includeOthers ? selectCandidatesToPeek(candidates, maxPeek) : new Set();
+
+  const items = [];
+  for (const cand of candidates) {
+    if (!includeOthers) {
+      items.push({
+        filename: cand.filename,
+        path: cand.path,
+        date: cand.date,
+        archiveId: cand.archiveId,
+        size: cand.size,
+        mtime: cand.mtime,
+        _rank: 0,
+        _time: cand._time,
+        _seq: cand._seq,
+        _mtimeMs: cand._mtimeMs,
+      });
+      continue;
+    }
+
+    let onlineOnly = cand._onlineOnly;
+    let meta = null;
+    if (!onlineOnly && peekSet.has(cand)) {
+      meta = await peekBackupMeta(cand.path, cand.stat, { timeoutMs: peekTimeoutMs });
+      if (meta.timedOut) {
+        onlineOnly = true;
+      } else if (!meta.whole && !cand.own) {
+        continue;
+      }
+    }
+
+    const whole = onlineOnly || !meta ? true : Boolean(meta.whole);
+    const needsNewerApp = Boolean(meta && meta.needsNewerApp);
+    // Rank: 0 own valid, 1 other valid, 2 newer-version (own), 3 newer-version (other), 4 cut-off own.
+    const rank = !whole
+      ? 4
+      : needsNewerApp
+        ? (cand.own ? 2 : 3)
+        : (cand.own ? 0 : 1);
+
+    items.push({
+      filename: cand.filename,
+      path: cand.path,
+      date: cand.date,
+      archiveId: cand.archiveId,
+      size: cand.size,
+      mtime: cand.mtime,
+      own: cand.own,
+      whole,
+      ...(needsNewerApp ? { needsNewerApp: true, backupVersion: meta.backupVersion } : {}),
+      ...(onlineOnly ? { onlineOnly: true } : {}),
+      library: meta?.archiveName || labelFromArchiveTag(cand.archiveId) || 'Library',
+      computer: meta?.computer || null,
+      createdAt: meta?.createdAt || createdAtFromFilename(cand.date, cand._time) || cand.mtime,
+      _rank: rank,
+      _time: cand._time,
+      _seq: cand._seq,
+      _mtimeMs: cand._mtimeMs,
+    });
+  }
+
+  items.sort((a, b) => {
+    if (a._rank !== b._rank) return a._rank - b._rank;
+    if (a.date !== b.date) return a.date > b.date ? -1 : 1;
+    if (a._time !== b._time) return a._time > b._time ? -1 : 1;
+    if (a._seq !== b._seq) return b._seq - a._seq;
+    if (a._mtimeMs !== b._mtimeMs) return b._mtimeMs - a._mtimeMs;
+    return a.filename > b.filename ? -1 : a.filename < b.filename ? 1 : 0;
+  });
+
+  return items.map(({ _rank, _time, _seq, _mtimeMs, ...rest }) => rest);
 }
 
 function selectKeepSetForGroup(groupBackups, { keepDaily, keepWeekly, keepMonthly, nowDateStr }) {
@@ -3038,6 +3641,10 @@ export async function runScheduledBackupIfDue(archiveDir, { now = new Date() } =
   const markerPath = safeResolve(base, '.trash', RESTORE_MARKER_FILE);
   if (await pathExists(markerPath)) {
     return { ran: false, reason: 'restore-in-progress', settings };
+  }
+
+  if (await isArchiveEmpty(base)) {
+    return { ran: false, reason: 'empty', settings };
   }
 
   const archiveId = await resolveBackupTag(base);
