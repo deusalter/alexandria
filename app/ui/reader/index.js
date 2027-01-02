@@ -226,8 +226,12 @@ export function mount(host, route, ctx) {
       }
     }
   };
+  let lastActiveAt = 0;
+  const USER_QUIET_MS = 1800;
+  let notes = null;
+  const isReaderBusy = () => specimen !== undefined || flow?.leafBusy || ctx.voice?.now?.on || (performance.now() - lastActiveAt < USER_QUIET_MS) || notes?.showing || Boolean(root.contains(document.activeElement) && document.activeElement.matches(EDITING));
   const flow = makeFlow(scroller, {
-    said: ctx.announce, beside: Boolean(ctx.quote),
+    said: ctx.announce, beside: Boolean(ctx.quote), isBusy: isReaderBusy,
     chapters: book.chapters, load: book.load, book: ctx.quote || scan ? null : book.work, bookHref, onBookOpen: openBookPage, scan, type: tuned(), scale: ctx.scale, asset: ctx.asset && ((src) => ctx.asset(book.work.id, src)), colophon, endsAt: ctx.quote || scan || book.work.guide ? null : book.chapters[endsWith(book.chapters)]?.id, end: () => ctx.end?.(book.work), keys: book.work.guide ? keyLabel : null,
     notesUnder: () => ctx.notesUnder?.(), foldLeft: () => ctx.foldLeft?.(),
     items(P) { notes.items(P); voices(P); },
@@ -284,8 +288,6 @@ export function mount(host, route, ctx) {
     onSet(gone) { notes.leaf.resize(); notes.reposition(); bookPages?.pause(false); panel.resize(); look?.resize(); passage.set(gone); if (aloud?.active) aloud.draw(); if (atPlace && looking) highlight(looking, lookingAt, { keep: true }); lastFootFit.ok = false; fitFoot(); },   // a face that came late moves the margin the panel stands on
     onOverlays() { if (dead || suspended) return; notes.reposition(); notes.leaf.resize(); look?.resize(); if (passage.on) passage.set(false); if (aloud?.active) aloud.draw(); if (atPlace && looking) highlight(looking, lookingAt, { keep: true }); panel.resize(); lastFootFit.ok = false; fitFoot(); },
   });
-  let lastActiveAt = 0;
-  const USER_QUIET_MS = 1800;
   const noteActivity = () => { lastActiveAt = performance.now(); bookPages?.pause(true); };
   const onBookScroll = () => noteActivity();
   const onOcrScrollMove = () => { if (!flow.type.turned) onOcrUserMove(false); };
@@ -301,7 +303,7 @@ export function mount(host, route, ctx) {
   bookPages = makeBookPages({
     book, flow, faceId,
     isPreviewing: () => specimen !== undefined,
-    isBusy: () => specimen !== undefined || flow.leafBusy || ctx.voice?.now?.on || (performance.now() - lastActiveAt < USER_QUIET_MS) || notes.showing || Boolean(root.contains(document.activeElement) && document.activeElement.matches(EDITING)),
+    isBusy: isReaderBusy,
     onUpdate: () => {
       if (!dead && !suspended) {
         tellPlace(null, { counted: true });
@@ -326,7 +328,8 @@ export function mount(host, route, ctx) {
   });
   syncPrintPages();
   const notesCtx = { ...ctx, remember: (action, a) => { ctx.remember?.(action, a); if (action === 'add' && !dead) bookPages?.capture(flow.pageOf(a?.textId) || flow.active); } };
-  const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx: notesCtx, byKey: () => passage.on, say, hush, lookUp: ctx.api && ((sel) => lookUp(sel)), explain: !ctx.quote && ctx.explain ? ((sel) => explainPassage(sel)) : null }), returns = import('./returns.js').then((m) => dead ? null : m.makeReturns({ ctx, flow: () => flow, book, say }), () => null), quoting = import('./quoting.js').then((m) => dead || !ctx.api ? null : m.makeQuoting({ ctx, flow: () => flow }), () => null);   // they come a while after the chapter does
+  notes = makeNotes({ host: root, scroller, flow: () => flow, ctx: notesCtx, byKey: () => passage.on, say, hush, lookUp: ctx.api && ((sel) => lookUp(sel)), explain: !ctx.quote && ctx.explain ? ((sel) => explainPassage(sel)) : null });
+  const returns = import('./returns.js').then((m) => dead ? null : m.makeReturns({ ctx, flow: () => flow, book, say }), () => null), quoting = import('./quoting.js').then((m) => dead || !ctx.api ? null : m.makeQuoting({ ctx, flow: () => flow }), () => null);   // they come a while after the chapter does
   const passage = makePassage({ root, scroller, foot, flow: () => flow, notes: () => notes, go, announce: ctx.announce });
   // What the agents say, at the left. When the archive was read again, what is new comes in, what is gone goes, and what says
   // something else now says it in the same place. The rest is not touched. True if anything changed.

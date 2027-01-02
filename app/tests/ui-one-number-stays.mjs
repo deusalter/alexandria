@@ -492,11 +492,27 @@ try {
             return P?.id === target && (!P._chunked || P._chunksComplete);
           }, cid, { timeout: 30000 });
           await page.waitForTimeout(40);
-          const now = await page.evaluate(() => ({
-            total: window.AX.state.page.bookPages.total,
-            certain: window.AX.state.page.bookPages.certain,
-          }));
-          if (now.total !== counted.total) drifts.push({ cid, before: counted.total, after: now.total });
+          const now = await page.evaluate(() => {
+            const P = window.AX.state.page;
+            const head = P.col?.querySelector(':scope > .text-head');
+            const goes = [...(P.col?.querySelectorAll('.stanza.goes') || [])].map((e) => e.dataset.block);
+            return {
+              total: P.bookPages.total,
+              certain: P.bookPages.certain,
+              lead: P.lead || 0,
+              wordPages: P.wordPages,
+              pages: P.pages,
+              scrollW: P.col?.scrollWidth,
+              one: (P.flow?.geo?.measure || 0) + (P.flow?.geo?.fold || 0),
+              verse: P.page?.style?.getPropertyValue('--verse'),
+              sink: P.page?.style?.getPropertyValue('--sink'),
+              headH: head ? Math.round(head.getBoundingClientRect().height * 10) / 10 : 0,
+              headMb: head?.style?.marginBottom || '',
+              goes,
+              reMeasure: P.flow?.measureChapter?.(P.chapter)?.count ?? null,
+            };
+          });
+          if (now.total !== counted.total) drifts.push({ cid, before: counted.total, after: now.total, diag: now });
           assert.equal(now.certain, true, `${label} ${id} ${cid}: lost certainty`);
         }
         assert.deepEqual(drifts, [], `${label} ${id}: live layout drifted from offscreen count: ${JSON.stringify(drifts)}`);

@@ -480,6 +480,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
   let measureBox = null;
   let refining = false;
   let refineGen = 0;
+  let currentLongJob = null;
   let measuredSinceSave = 0;
   let estimatedInIdle = new Set();
   let seenPrintPages = Boolean(book.work.pageCount) || chapters.some((c) => c.page || c.pageLabel);
@@ -637,6 +638,10 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
       if (idleUsingRic && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleHandle);
       else clearTimeout(idleHandle);
       idleHandle = 0;
+    }
+    if (currentLongJob) {
+      currentLongJob.stepper?.abort?.();
+      currentLongJob = null;
     }
     refining = false;
     if (deferCleanup) {
@@ -1161,13 +1166,8 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
     let activeJob = null;
 
     const scheduleStep = (fn) => {
-      if (typeof window.requestIdleCallback === 'function') {
-        idleUsingRic = true;
-        idleHandle = window.requestIdleCallback(fn, { timeout: 60 });
-      } else {
-        idleUsingRic = false;
-        idleHandle = setTimeout(() => fn({ timeRemaining: () => SLICE_BUDGET_MS }), 16);
-      }
+      idleUsingRic = false;
+      idleHandle = setTimeout(() => fn({ timeRemaining: () => SLICE_BUDGET_MS }), 0);
     };
 
     const recordIdleResult = (idx, res) => {
@@ -1187,11 +1187,13 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
     const runSlice = (deadline) => {
       idleHandle = 0;
       if (myGen !== refineGen || dead || runKey !== currentKey || runKey !== layoutKey() || !scrollerReady()) {
-        if (myGen === refineGen) { activeJob = null; longJob = null; refining = false; removeMeasureBox(); }
+        if (myGen === refineGen) { longJob?.stepper?.abort?.(); currentLongJob = null; activeJob = null; longJob = null; refining = false; removeMeasureBox(); }
         return;
       }
       if (isBusy?.()) {
         // Never measure while a leaf is turning or the person is interacting.
+        longJob?.stepper?.abort?.();
+        currentLongJob = null;
         activeJob = null;
         longJob = null;
         refining = false;
@@ -1213,6 +1215,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
             }
             if (stepRes.exact && stepRes.count >= 1) recordIdleResult(longJob.idx, { count: stepRes.count, exact: true });
             longJob = null;
+            currentLongJob = null;
           }
           if (performance.now() - sliceStart >= SLICE_BUDGET_MS) break;
           continue;
@@ -1253,6 +1256,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
                   res = { count: job.count, exact: job.exact };
                 } else {
                   longJob = { idx, chId: ch.id, stepper: job };
+                  currentLongJob = longJob;
                   didAny = true;
                   continue;
                 }
@@ -1272,6 +1276,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
                   res = { count: job.count, exact: job.exact };
                 } else {
                   longJob = { idx, chId: ch.id, stepper: job };
+                  currentLongJob = longJob;
                   didAny = true;
                   continue;
                 }
