@@ -479,7 +479,7 @@ html[data-theme=proof] .st-book.offered:not([aria-selected=true], :hover) .p-cov
     linear-gradient(var(--s-claude), var(--s-claude)) right calc(100% - var(--pf-rise)) / 2px 9px no-repeat;
 }
 
-.p-words { min-width: 0; flex: 1; box-sizing: border-box; padding-bottom: calc(5 * var(--u)); overflow: hidden; }
+.p-words { min-width: 0; flex: 1; }
 .p-title {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -491,7 +491,7 @@ html[data-theme=proof] .st-book.offered:not([aria-selected=true], :hover) .p-cov
   hyphens: auto;
   overflow-wrap: break-word;
 }
-.p-author { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: calc(5 * var(--u)); font: 400 var(--t-1)/1.22 var(--f-label); font-size-adjust: .47; color: var(--ground-soft); overflow-wrap: break-word; }
+.p-author { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: calc(4 * var(--u)); font: 400 var(--t-1)/1.18 var(--f-label); font-size-adjust: .47; color: var(--ground-soft); overflow-wrap: break-word; }
 .p-title[dir=rtl], .p-author[dir=rtl] { text-align: right; }
 .p-author:is(:lang(ar), :lang(fa), :lang(ur), :lang(ps), :lang(he), :lang(yi)) { font-family: var(--f-text); }
 

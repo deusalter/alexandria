@@ -333,9 +333,13 @@ kit.registerTheme({
         least: few ? 220 : 176, most: few ? 660 : 560, across: few ? 36 : 22, down: few ? 22 : 8, head: few ? 10 : 2, grow: few ? 1.25 : 1.75,
         tall: few ? (w => Math.min(w * .66, 390)) : (w => (w - beside) * 1.2),
         good: plate, // the larger pictures, then the wider words
-        title: (w, high) => few
-          ? { wide: w - plate(w, high) - 24, high: high * .78, leading: 1.08, lines: 5, sizes: [44, 38, 34, 30, 26, 22, 20, 18], breakLong: true, each: true }
-          : { wide: w - plate(w, high) - 16, high: high * .78, leading: 1.1, lines: 4, breakLong: true, keepSize: true, cssClamp: true },
+        title: (w, high) => {
+          if (few) return { wide: w - plate(w, high) - 24, high: high * .78, leading: 1.08, lines: 5, sizes: [44, 38, 34, 30, 26, 22, 20, 18], breakLong: true, each: true };
+          const wide = Math.max(80, w - plate(w, high) - 16);
+          const cap = Math.round(Math.max(14, Math.min(22, wide / 6.8, high / 5.5)));
+          const sizes = Array.from({ length: Math.max(1, cap - 13 + 1) }, (_, i) => cap - i);
+          return { wide, high: high * .78, leading: 1.1, lines: 4, sizes, breakLong: true, keepSize: true, cssClamp: true };
+        },
         row(at, { floor, wide, runs: segs, u }) {
           if (bare || coverOnly || !wide) return;
           const foot = Math.round(4 * u);
