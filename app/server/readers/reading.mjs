@@ -23,8 +23,9 @@ export function jsonIn(text) {
 /**
  * Where a quotation stands: { p, from, to } with the number of the paragraph, or null. An editor's copy may differ in its
  * quotation marks, dashes, emphasis signs or capitals, may leave words out with "…", and may name the wrong paragraph.
+ * start: where in paragraph p the looking begins.
  */
-export function placeOf(paragraphs, quote, p = null) {
+export function placeOf(paragraphs, quote, p = null, start = 0) {
   const parts = String(quote || '').replace(/^["“”'‘’\s]+|["“”'‘’\s]+$/g, '').split(/\s*(?:…|\.\.\.|\[[^\]]*\])\s*/).map((x) => x.trim()).filter((x) => x.length > 2);
   if (!parts.length) return null;
   const order = [...paragraphs].sort((a, b) => Math.abs(a.n - (p ?? a.n)) - Math.abs(b.n - (p ?? b.n)));
@@ -36,9 +37,9 @@ export function placeOf(paragraphs, quote, p = null) {
       // Emphasis is left out of both in the second round; `at` leads back to the places in the text as it stands.
       const at = []; let text = '';
       for (let i = 0; i < it.text.length; i++) if (!bare || !/[*_]/.test(it.text[i])) { at.push(i); text += it.text[i]; }
-      const hay = flat(text); let from = -1, next = 0, ok = true;
+      const hay = flat(text); let from = -1, next = it.n === p && start ? at.findIndex((i) => i >= start) : 0, ok = next >= 0;
       for (const part of its) {
-        const i = hay.indexOf(flat(part), next);
+        const i = ok ? hay.indexOf(flat(part), next) : -1;
         if (i < 0) { ok = false; break; }
         if (from < 0) from = i;
         next = i + part.length;
@@ -56,7 +57,7 @@ export function byWords(text, paragraphs) {
   const own = (found) => paragraphs.some((x) => x.text.includes(found));   // the pages say it themselves
   const first = (n) => {
     const t = paragraphs.find((x) => x.n === Number(n))?.text.replace(/<[^>]*>|[*_#>“”„"«»]/g, ' ').replace(/\s+/g, ' ').trim(); if (!t) return null;
-    const words = t.split(' '), some = words.length > 2 ? words.slice(0, 5).join(' ') : t.slice(0, 24);
+    const words = t.split(' '), five = words.slice(0, 5).join(' '), some = words.length > 2 && five.length <= 80 ? five : t.slice(0, 24);
     return `“${some.replace(/[\s,;:.–—-]+$/, '')}${some.length < t.length ? ' …' : ''}”`;
   };
   return text.replace(PARAGRAPHS, (found, the, word, n, more) => {
@@ -66,9 +67,15 @@ export function byWords(text, paragraphs) {
   }).replace(OTHERWISE, (found, word, n) => (own(found) || !first(n) ? found : `${word} ${first(n)}`)).replace(/\[(\d+)\]/g, (found, n) => (own(found) ? found : first(n) ?? found));
 }
 
-/** The words a reader would have taken out, from the first of them to the last, over one paragraph or several: { p, from, q, to, first, last }, or null. */
+/** Where words stand that may stand in a paragraph more than once: as near as can be to what the remark is about. */
+function nearest(paragraphs, quote, near) {
+  const its = paragraphs.filter((x) => x.n === near.p); let best = null;
+  for (let at = 0, x; (x = placeOf(its, quote, near.p, at)); at = x.from + 1) if (!best || Math.abs(x.from - near.from) < Math.abs(best.from - near.from)) best = x;
+  return best || placeOf(paragraphs, quote, near.p);
+}
+/** The words a reader would have taken out, from the first of them to the last, over one paragraph or several: { p, from, q, to, first, last }, or null. near: the place of the remark. */
 function takeOf(t, paragraphs, near) {
-  const a = typeof t?.from === 'string' && placeOf(paragraphs, t.from, near), b = a && typeof t.to === 'string' && placeOf(paragraphs.filter((x) => x.n >= a.p), t.to, a.p);
+  const a = typeof t?.from === 'string' && nearest(paragraphs, t.from, near), b = a && typeof t.to === 'string' && placeOf(paragraphs.filter((x) => x.n >= a.p), t.to, a.p, a.from);
   return b && (b.p > a.p || b.to > a.from) ? { p: a.p, from: a.from, q: b.p, to: b.to, first: line(t.from, 200), last: line(t.to, 200) } : null;
 }
 
@@ -76,7 +83,7 @@ function remark(r, paragraphs) {
   const line = spoken(paragraphs), says = line(r.says, 1400), place = placeOf(paragraphs, r.quote, Number(r.p) || null);
   if (!says || !place || !KINDS.includes(r.kind)) return null;
   const text = paragraphs.find((x) => x.n === place.p).text;
-  return { ...place, quote: text.slice(place.from, place.to), kind: r.kind, says, ...(line(r.against, 700) && { against: line(r.against, 700) }), rests: RESTS.includes(r.rests_on) ? r.rests_on : 'guess', ...(taking(r.kind) && takeOf(r.take, paragraphs, place.p) && { take: takeOf(r.take, paragraphs, place.p) }) };
+  return { ...place, quote: text.slice(place.from, place.to), kind: r.kind, says, ...(line(r.against, 700) && { against: line(r.against, 700) }), rests: RESTS.includes(r.rests_on) ? r.rests_on : 'guess', ...(taking(r.kind) && takeOf(r.take, paragraphs, place) && { take: takeOf(r.take, paragraphs, place) }) };
 }
 const taking = (kind) => kind === 'fails' || kind === 'less';
 
@@ -121,7 +128,7 @@ export function settled(reading, raw, paragraphs) {
     const v = by.get(i + 1);
     if (v?.verdict === 'dropped') dropped.push({ p: r.p, quote: r.quote, kind: r.kind, says: r.says, why: line(v.why, 500) });
     else {
-      const take = v && taking(r.kind) && takeOf(v.take, paragraphs, r.p);
+      const take = v && taking(r.kind) && takeOf(v.take, paragraphs, r);
       remarks.push({ ...r, ...(v?.verdict === 'sharper' && line(v.says, 10) && { says: says(v.says, 1400) }), ...(take && { take }) });
     }
   });
@@ -130,12 +137,13 @@ export function settled(reading, raw, paragraphs) {
   let { possibility, kin } = reading;
   const p = d.possibility;
   if (['sharper', 'other'].includes(p?.verdict) && line(p.says, 10)) possibility = { says: says(p.says, 1600), cost: says(p.cost, 500) || (p.verdict === 'sharper' && possibility?.cost) || '' };
-  else if (p?.verdict === 'dropped') possibility = null;
   if (d.kin === 'dropped') kin = null;
   return { ...reading, ...(line(d.bet, 10) && { bet: says(d.bet, 1200) }), ...(line(d.standing, 10) && { standing: says(d.standing, 1200) }), possibility, kin, remarks, dropped };
 }
 
-const ENDS = /[.!?…]["'”’»)*_]*$/, AWAY = /^[\s,;:.–—-]+/;
+const ENDS = /[.!?…]["'”’»)*_]*$/, FULL = /[。！？][」』”’）)*_]*$/, CLOSING = /^[。！？」』”’）)*_]/, AWAY = /^[\s,;:.–—、，；：-]+/;
+/** Whether a sentence has ended before this place. Where no spaces are written the sign alone ends it. */
+const ended = (all, at, from = 0) => (/\s/.test(all[at] ?? ' ') && ENDS.test(all.slice(Math.max(from, at - 8), at))) || (FULL.test(all.slice(Math.max(from, at - 8), at)) && !CLOSING.test(all.slice(at)));
 /**
  * What is tried before it is asked for: each place that words would go from, whole sentences of it, with them and without them.
  * { pages: the paragraphs with a sign where the places were, places: [{ ids, longer, shorter }] }. ids: which remarks it is about.
@@ -146,8 +154,8 @@ export function trials(reading, paragraphs) {
   const cuts = reading.remarks.map((r, id) => r.take && { id, from: at.get(r.take.p) + r.take.from, to: at.get(r.take.q) + r.take.to }).filter(Boolean).sort((a, b) => a.from - b.from);
   for (const c of cuts) {
     let from = c.from, to = c.to;
-    while (from > 0 && all[from - 1] !== '\n' && !(/\s/.test(all[from - 1]) && ENDS.test(all.slice(Math.max(0, from - 8), from).trimEnd()))) from--;
-    while (to < all.length && all[to] !== '\n' && !(/\s/.test(all[to]) && ENDS.test(all.slice(Math.max(from, to - 8), to)))) to++;
+    while (from > 0 && all[from - 1] !== '\n' && !(/\s/.test(all[from - 1]) && ENDS.test(all.slice(Math.max(0, from - 8), from).trimEnd())) && !(FULL.test(all.slice(Math.max(0, from - 8), from)) && !CLOSING.test(all.slice(from)))) from--;
+    while (to < all.length && all[to] !== '\n' && !ended(all, to, from)) to++;
     const last = groups.at(-1);
     if (last && from < last.to) { last.to = Math.max(last.to, to); last.cuts.push(c); } else groups.push({ from, to, cuts: [c] });
   }
@@ -156,7 +164,7 @@ export function trials(reading, paragraphs) {
     let shorter = '', next = g.from;
     for (const c of g.cuts) { if (c.from > next) shorter += all.slice(next, c.from); next = Math.max(next, c.to); }
     const rest = all.slice(next, g.to);
-    shorter = `${shorter.trimEnd()}${/^[\s]/.test(rest) && shorter.trim() ? ' ' : ''}${shorter.trim() ? rest.trimStart() : rest.replace(AWAY, '')}`.replace(/\s*,\s*,/g, '').replace(/[,;:]\s*(?=[.!?;:])/g, '').trim();
+    shorter = `${shorter.trimEnd()}${/^[\s]/.test(rest) && shorter.trim() ? ' ' : ''}${shorter.trim() ? rest.trimStart() : rest.replace(AWAY, '')}`.replace(/\s*,\s*,/g, '').replace(/[,;:]\s*(?=[.!?;:])/g, '').replace(/[，、]+(?=[，、。！？])/g, '').trim();
     text += `${all.slice(done, g.from)}[place ${i + 1}]`; done = g.to;
     return { ids: g.cuts.map((c) => c.id), longer: all.slice(g.from, g.to), shorter };
   });
@@ -212,7 +220,7 @@ export function corrected(letter, raw, paragraphs = [], before = '') {
   const o = typeof raw === 'string' ? jsonIn(raw) : raw, changed = [];
   let text = String(letter);
   for (const c of list(o?.places).slice(0, 8)) {
-    const words = typeof c.words === 'string' ? c.words.trim() : '', instead = typeof c.instead === 'string' ? c.instead.trim() : null;
+    const words = typeof c.words === 'string' ? c.words.trim() : '', instead = typeof c.instead === 'string' ? byWords(c.instead.trim(), paragraphs) : null;
     if (words.length < 8 || instead === null || instead.length > words.length * 2 + 200) continue;
     const from = flat(text).indexOf(flat(words));
     if (from < 0 || flat(text).indexOf(flat(words), from + 1) >= 0) continue;

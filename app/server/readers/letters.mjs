@@ -24,9 +24,9 @@ import { settingsPending, SETTINGS_ARRIVING_MESSAGE } from '../sync/archive-meta
 import { getDraft } from '../manuscripts/draft.mjs';
 import { formatChapterKey } from '../manuscripts/paths.mjs';
 import { gather, placeIn, standsNow, versionsOf, yoursIn } from './material.mjs';
-import { inWords, measure } from './measure.mjs';
+import { countOf, inWords, measure } from './measure.mjs';
 import { checkPrompt, doubterPrompt, editorPrompt, letterPrompt, strangerPrompt, trialPrompt } from './prompts.mjs';
-import { accountFrom, corrected, notInPages, readingFrom, settled, sides, trials, tried } from './reading.mjs';
+import { accountFrom, byWords, corrected, notInPages, readingFrom, settled, sides, trials, tried } from './reading.mjs';
 import { lookAgain, numbersOf, ofChapter, ofMark, ofNote, restsOf, sameNumbers, together as allOf } from './rests.mjs';
 import { changeLetter, getLetter, listLetters, newLetter } from './store.mjs';
 import { touchstonesFor } from './touchstones.mjs';
@@ -34,7 +34,7 @@ import { touchstonesFor } from './touchstones.mjs';
 const MOST_ASKED = 2000, PATIENCE = 15 * 60_000, AT_ONCE = 2;
 // The pages of one call, in signs. Antigravity may take its prompt on the command line, which ends at 32,767.
 export const ROOM = { claude: 90_000, codex: 90_000, antigravity: 14_000 }, MOST_CALLS = 40;
-const now = () => new Date().toISOString(), count = (t) => (t.match(/[\p{L}\p{N}]+/gu) || []).length, sum = (l) => l.reduce((a, b) => a + b, 0);
+const now = () => new Date().toISOString(), count = countOf, sum = (l) => l.reduce((a, b) => a + b, 0);
 const SHUT = 'Something that was read for this is no longer open to agents.', shut = () => Object.assign(httpError(409, SHUT), { shut: true });
 
 // ---------- who is at work ----------
@@ -263,7 +263,7 @@ async function run(archiveDir, ms, id, signal) {
   let letter = took.letter;
   if (!letter) {
     await keep('writing');
-    letter = await readable(() => call(pages, letterPrompt({ name, paragraphs: pages, reading: notes, title: material.title, words: lettersWords(paragraphs), poetics: told.poetics, earlier: told.earlier, since: told.since, stranger, ask: it.ask }), { ask: it.ask, derived: [told.earlier, told.since, derived].filter(Boolean).join('\n\n'), rules: true }), (t) => (count(t) > 40 ? t.trim() : null), name);
+    letter = await readable(() => call(pages, letterPrompt({ name, paragraphs: pages, reading: notes, title: material.title, words: lettersWords(paragraphs), poetics: told.poetics, earlier: told.earlier, since: told.since, stranger, ask: it.ask }), { ask: it.ask, derived: [told.earlier, told.since, derived].filter(Boolean).join('\n\n'), rules: true }), (t) => (count(t) > 40 ? byWords(t.trim(), paragraphs) : null), name);
     await keep('checking', (x) => { x.took.letter = letter; });
   }
   const last = corrected(letter, await call(pages, checkPrompt({ paragraphs: pages, letter, poetics: told.poetics }), { derived: [told.poetics, letter].filter(Boolean).join('\n\n') }), pages, (await listLetters(archiveDir, ms)).map((l) => l.letter || '').join('\n'));

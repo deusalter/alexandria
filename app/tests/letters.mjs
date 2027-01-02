@@ -5,7 +5,7 @@ import path from 'node:path';
 import { deepStrictEqual as equal, ok } from 'node:assert';
 import { setExclusion } from '../server/memory/index.mjs';
 import { bothPoetics, oneLetter } from '../server/readers/both.mjs';
-import { inWords, measure } from '../server/readers/measure.mjs';
+import { countOf, inWords, measure } from '../server/readers/measure.mjs';
 import { answerFrom, byWords, corrected, notInPages, placeOf, readingFrom, settled, sides, trials, tried } from '../server/readers/reading.mjs';
 import { nearAndFar, OLD_ONES } from '../server/readers/touchstones.mjs';
 import { ONE, LOVED, READING, check, until, open, standIn, steps, end } from './helpers/letters.mjs';
@@ -18,10 +18,10 @@ await check('a quotation is found whatever its marks, and one that is not there 
   const r = readingFrom('Here it is:\n```json\n' + JSON.stringify({ ...READING, remarks: [{ p: 1, quote: 'sea was', kind: 'works', says: 'x y', rests_on: 'heaven' }, { p: 1, quote: 'sea was', kind: 'bad', says: 'z' }] }) + '\n```', P);
   equal([r.remarks.length, r.remarks[0].rests, readingFrom('No.', P), readingFrom({ bet: 'x' }, P)], [1, 'guess', null, null]);
 });
-await check('what the doubter drops is gone, and what it missed is added', () => {
+await check('what the doubter drops is gone, what it missed is added, and what a letter proposes it cannot strike', () => {
   const P = [{ n: 1, text: 'One two three four five six.' }], r = { remarks: [{ p: 1, from: 0, to: 3, quote: 'One', kind: 'works', says: 'a' }, { p: 1, from: 4, to: 7, quote: 'two', kind: 'less', says: 'b' }], possibility: { says: 'p', cost: 'c' }, kin: { work: 'w', says: 's' }, bet: 'old', standing: 'old' };
   const s = settled(r, { remarks: [{ id: 1, verdict: 'dropped', why: 'no' }, { id: 2, verdict: 'sharper', says: 'B' }], possibility: { verdict: 'dropped' }, kin: 'dropped', bet: 'new', missed: { p: 1, quote: 'five six', kind: 'more', says: 'd' } }, P);
-  equal([s.remarks.map((x) => x.says), s.dropped.map((x) => x.why), s.possibility, s.kin, s.bet, s.standing], [['B', 'd'], ['no'], null, null, 'new', 'old']);
+  equal([s.remarks.map((x) => x.says), s.dropped.map((x) => x.why), s.possibility, s.kin, s.bet, s.standing], [['B', 'd'], ['no'], { says: 'p', cost: 'c' }, null, 'new', 'old']);
 });
 await check('the letter is put right only where its words stand once, and what it quotes is looked up', () => {
   const c = corrected('The sea is red. The sea is wide.\n\nIt is over now.', { places: [{ words: 'The sea is red.', instead: 'The sea is grey.', why: 'w' }, { words: 'The sea is', instead: 'x', why: 'twice' }, { words: 'It is over now.', instead: '', why: 'gone' }] });
@@ -33,6 +33,7 @@ await check('what an editor calls by a number is called by its first words, unle
   equal([byWords('Paragraph 1 opens late; [2] is short. In paragraphs 1 and 2 nothing moves.', P), byWords('See paragraph 2, and [4], and paragraph 9.', P)],
     ['The paragraph “The sea was there, and …” opens late; “Seven” is short. In the paragraphs “The sea was there, and …” and “Seven” nothing moves.', 'See paragraph 2, and [4], and paragraph 9.']);
   equal(answerFrom({ says: 'Paragraph 2 holds.' }, P).says, 'The paragraph “Seven” holds.');
+  equal(corrected('It all holds here.', { places: [{ words: 'It all holds here.', instead: 'Only paragraph 2 holds.', why: 'w' }] }, P).letter, 'Only the paragraph “Seven” holds.');
 });
 await check('a plain slip follows the letter in a P.S., only when both places say it and no letter has named it', () => {
   const P = [{ n: 1, text: 'There are two long windows in the hall.' }, { n: 2, text: 'I pulled down the blinds of the three long windows. Nothing else was done.' }], ps = 'You have “two long windows” early on, and later “the three long windows”.';
@@ -75,6 +76,18 @@ await check('a cut is tried in its place: whole sentences with the words and wit
   const end = (better) => tried(one.r, { places: [{ n: 1, longer_has: 'the grey', better: better[0] }, { n: 2, longer_has: 'nothing', better: better[1] }] }, one.places);
   equal([end('AA'), end('BB'), end('A '), tried(one.r, 'Hm.', one.places)].map((x) => [x.remarks.map((r) => Boolean(r.take)), x.dropped.length]), [[[true], 1], [[true], 1], [[false], 1], [[false, false], 0]]);
   equal(end('AA').dropped[0].why.endsWith('better with them: the grey'), true);
+  // Words that stand twice: the ones at the remark are meant, and the end is looked for behind the beginning.
+  const bell = [{ n: 1, text: 'The bell rang twice. He waited by the iron stove. The bell rang twice, like a forgotten coin in eternity.' }, { n: 2, text: 'She said nothing at all when he arrived, and then she added a grand hollow speech about time that said nothing at all' }];
+  const twice = (p, quote, from, to) => trials(readingFrom({ bet: 'Something given up.', standing: 'It is won.', remarks: [{ p, quote, kind: 'less', says: 'Too long.', rests_on: 'page', take: { from, to } }] }, bell), bell).places.map((x) => [x.longer, x.shorter]);
+  equal(twice(1, 'like a forgotten coin in eternity', 'The bell rang twice', 'coin in eternity.'), [['The bell rang twice, like a forgotten coin in eternity.', '']]);
+  equal(twice(2, 'a grand hollow speech', 'and then she added', 'said nothing at all'), [[bell[1].text, 'She said nothing at all when he arrived,']]);
+  // Where no spaces are written, a sentence ends at its sign.
+  const moon = [{ n: 1, text: '彼は来た。海は灰色で、悲しみのように果てしなく、横たわっていた。「もう遅い。」彼は座った。' }], night = trials(readingFrom({ bet: 'Something given up.', standing: 'It is won.', remarks: [{ p: 1, quote: '悲しみのように', kind: 'less', says: 'Too long.', rests_on: 'page', take: { from: '悲しみのように', to: '果てしなく、' } }] }, moon), moon);
+  equal([night.places.map((x) => [x.longer, x.shorter]), night.pages[0].text], [[['海は灰色で、悲しみのように果てしなく、横たわっていた。', '海は灰色で、横たわっていた。']], '彼は来た。[place 1]「もう遅い。」彼は座った。']);
+});
+
+await check('words are counted where none are parted by spaces', () => {
+  equal([countOf('He came in, twice.'), countOf(''), countOf('彼は来た。海は灰色で、果てしなく横たわっていた。') > 8, countOf('海'.repeat(3) + ' and two') >= 3], [4, 0, true, true]);
 });
 
 // ---------- a whole reading ----------
