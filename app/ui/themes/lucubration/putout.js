@@ -89,7 +89,7 @@ function* draw(el, { w, h, u, night, rows, say }) {
   } else {
     kept = null; const at = stand(some.length, { w, h, u }); set = some.map((r, i) => ({ ...r, ...at[i], i, h: at[i].tall * left(r.days) }));
     const pen = sheet(el, { w, h }), next = { room, pen, set, most: set.length, w, h, u, night, table: Math.min(...set.map((q) => q.foot - q.w * .5)) - 26 * u, many: set.filter((q) => q.days === 0).length };
-    yield* paint(pen, set, next); kept = next;
+    pen.canvas.dataset.kept = ''; yield* paint(pen, set, next); kept = next;
   }
   say.stand = set.map((q) => [Math.round(q.h / q.tall * 100), Math.round(glow(q.days) * 100), q.days === 0 ? 1 : 0].join(' ')).join(',');
 }

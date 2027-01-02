@@ -4,8 +4,8 @@
 import { directionOf } from '../js/script.js';
 import { h } from '../reader/set.js';
 import { pictureIn } from './picture.js';
-import { pieces, shownName } from './setting.js';
-import { markOf } from './text.js';
+import { pieces, shownName } from './inline.js';
+import { markOf } from './basics.js';
 
 export const WIDE = 58, LONG = 31, SUNK = 7, TALL = 1.44;   // letters in a line, lines on a page, lines above a chapter's name, how much higher than wide
 const LOOSE = [92, 78, 66, 56, 47, 40], GATHERED = [78, 66, 56, 50, 44, 40], SMALL = [34, 29, 24, 20], EDGES = [9, 7, 5, 4, 3], OPEN = 13;   // how wide a page may be, and in a very long text; how much of the next one looks out from under it, and in a gathering that is open

@@ -5,7 +5,7 @@ import { h, shape } from '../js/dom.js';
 import { mountTable } from './table.js';
 import { mountFolderHome } from './home.js';
 import { makeQuickThoughtBar } from './thought.js';
-import { nn, UNTITLED } from './text.js';
+import { nn, UNTITLED } from './basics.js';
 
 const projHomeHref = (p) => (p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${p.leadWork.id}/home`);
 const projWriteHref = (p, w = p.leadWork) => (p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${w.id}/${nn(w.stoppedN)}`);

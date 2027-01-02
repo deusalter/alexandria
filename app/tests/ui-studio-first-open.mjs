@@ -98,6 +98,46 @@ try {
     assert.ok(requests.includes('/ui/reader/index.js'), 'opening a book in Beside should load reader/index.js on demand');
   });
 
+  await runner.check('opening the Studio Dashboard skips CodeMirror, editor and desk modules until Write is pressed', async () => {
+    const dashCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await authenticateContext(dashCtx, srv);
+    const dashPage = await dashCtx.newPage();
+    await dashPage.addInitScript(() => { window.requestIdleCallback = () => 0; });
+    const dashReqs = [];
+    dashPage.on('request', req => {
+      const url = req.url();
+      if (url.startsWith(srv.baseUrl)) dashReqs.push(url.slice(srv.baseUrl.length).split('?')[0]);
+    });
+
+    await dashPage.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&fresh=1#studio/${encodeURIComponent(ms.id)}/home`, { waitUntil: 'domcontentloaded' });
+    await dashPage.waitForSelector('.page.studio-table .tb-sheet', { timeout: 10000 });
+
+    const editorMods = dashReqs.filter(r => /\/ui\/(vendor\/codemirror\/|studio\/(?:index|editor|setting|text|sheet)\.js$|desk\/(?:index|near|copy-quote)\.js$|js\/aloud\.js$)/.test(r));
+    assert.deepEqual(editorMods, [], `Studio Dashboard pulled editor/CodeMirror modules before Write: ${editorMods.join(', ')}`);
+
+    await dashPage.click('.tb-write-btn');
+    await dashPage.waitForSelector('.writing-page .cm-content', { timeout: 10000 });
+    assert.ok(dashReqs.includes('/ui/studio/index.js'), 'pressing Write should load studio/index.js on demand');
+    await dashCtx.close();
+  });
+
+  for (const [name, press] of [['pressed', (row) => row.click()], ['opened with Enter', async (row, page) => { await row.focus(); await page.keyboard.press('Enter'); }]]) await runner.check(`a chapter ${name} in the left bar right after the Dashboard came takes what you type`, async () => {
+    const own = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await authenticateContext(own, srv);
+    const page = await own.newPage();
+    await page.addInitScript(() => { window.requestIdleCallback = () => 0; });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nav=left&light=day&fresh=1#studio/${encodeURIComponent(ms.id)}/home`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.page.studio-table');
+    const row = page.locator('#rail-here a[data-ch="2"]');
+    await row.waitFor();
+    await press(row, page);
+    await page.waitForSelector('.writing-page .cm-content');
+    await page.waitForFunction(() => document.activeElement?.closest('.writing-page .cm-content'), null, { timeout: 4000 }).catch(() => {});
+    await page.keyboard.type('Zebra');
+    assert.ok(await page.evaluate(() => window.AX.state.page.view.state.doc.toString().includes('Zebra')), `the words went to ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 120))}`);
+    await own.close();
+  });
+
   await ctx.close();
 } finally {
   if (browser) await browser.close();

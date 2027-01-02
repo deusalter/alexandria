@@ -6,8 +6,8 @@ import { folderTier, isOldPaper } from './living.js';
 import { planKeeper } from './plan-keeper.js';
 import { projectHref } from './switcher.js';
 import { makeQuickThoughtBar } from './thought.js';
-import { UNTITLED } from './text.js';
-import { pieces, spoken } from './setting.js';
+import { UNTITLED } from './basics.js';
+import { pieces, spoken } from './inline.js';
 
 const num = (n) => Number(n || 0).toLocaleString('en');
 const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;

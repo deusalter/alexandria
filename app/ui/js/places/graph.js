@@ -606,7 +606,10 @@ G.show = function (gid) {
     going.then(() => { if (G.frame === rec.frame && !rec.dead && !rec.dressing) host.dataset.state = 'ready'; });
   }
   requestAnimationFrame(place); place();
-  if (G.ready) room(gid);
+  if (G.ready) {
+    room(gid);
+    if (gid === 'atlas') G.post({ type: 'graph.control', op: 'shown' }, gid);
+  }
 };
 G.hide = function () {
   if (!host || !G.shown) return;
