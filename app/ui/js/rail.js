@@ -15,7 +15,7 @@ import { hand } from './hand.js';
 import { menuOpen } from './menu.js';
 import { announce } from './pieces.js';
 import { readLegend } from './places/graph.js';
-import { invalidateLastNote, lastOpenedNote, peekLastNote, resolveLastNote, stem, toNote } from './mind/folders.js';
+import { invalidateLastNote, lastNoteKnown, lastOpenedNote, peekLastNote, resolveLastNote, stem, toNote } from './mind/folders.js';
 import { go, goPlace, lastChapterOf, lastText, openTarget, readerTarget, redraw, studioTarget } from './router.js';
 import { textZoom } from './scale.js';
 import { state } from './state.js';
@@ -42,6 +42,9 @@ let readerRailOpen = false;
 let wasReader = false;
 let peeking = false;
 let peekHold = false;
+// Back or Forward was pressed with the pointer, and it is still in the bar: a page that folds the bar away (the Reader, a
+// chapter) leaves it out until the pointer goes, so the next press is on the same button and not on nothing.
+let onWays = false;
 let edgeGuard = false;
 let peekOrigin = null;
 let swallowHeadClick = false;
@@ -72,10 +75,12 @@ let studioExtraCache = new Map(); // msId -> { people, folders, at }
 let notesVerifySeq = 0;
 
 function verifyNotesResume(force = false) {
+  // A note that is gone is an answer too. Drawing asks again, so without this the page would never come to rest.
+  if (!force && lastNoteKnown()) return;
   const seq = ++notesVerifySeq;
   resolveLastNote({ force, prune: false })
-    .then(() => {
-      if (seq !== notesVerifySeq || !isLeft()) return;
+    .then(({ status }) => {
+      if (seq !== notesVerifySeq || !isLeft() || status === 'error') return;
       syncPlaceResumes({ verifyNotes: false });
       if (state.route?.surface === 'morning') drawRailContext({ background: true });
     })
@@ -171,6 +176,7 @@ export function syncPlaceResumes({ verifyNotes = true, forceNotes = false } = {}
     : '';
   if (!lastPath || lastPath === curNotePath) {
     setPlaceResume(bar, 'human-memory', null);
+    if (isRailOpen()) queueRailFace();
     return;
   }
   const verified = forceNotes ? null : peekLastNote();
@@ -181,9 +187,11 @@ export function syncPlaceResumes({ verifyNotes = true, forceNotes = false } = {}
       label,
       title: verified.folder ? `${label} — ${verified.folder}` : label,
     });
+    if (isRailOpen()) queueRailFace();
     return;
   }
   setPlaceResume(bar, 'human-memory', null);
+  if (isRailOpen()) queueRailFace();
   if (verifyNotes) verifyNotesResume(forceNotes);
 }
 
@@ -203,8 +211,16 @@ export const navMode = () => {
 
 export const isLeft = () => navMode() === 'left';
 
-const isStudioWriting = () =>
-  state.route?.surface === 'studio' && !!document.querySelector('#main .writing-page');
+const isStudioWriting = () => {
+  if (state.route?.surface !== 'studio') return false;
+  if (document.querySelector('#main .writing-page')) return true;
+  const arg = String(state.route.arg || '');
+  if (!arg) {
+    const id = studioTarget()?.ms?.id || '';
+    return Boolean(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
+  }
+  return arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/home') && !arg.endsWith('/table');
+};
 const isReaderSurface = () => state.route?.surface === 'reader';
 
 let cachedZoom = 1;
@@ -319,6 +335,19 @@ function drawRailFace() {
   const rr = hereEl?.getBoundingClientRect();
   const tr = toolsEl?.getBoundingClientRect();
   let active = null;
+  const resumeLeftOf = (placeEl) => {
+    const nxt = placeEl?.nextElementSibling;
+    if (!nxt || !nxt.classList?.contains('rail-resume') || nxt.hidden) return null;
+    const label = nxt.firstElementChild || nxt;
+    if (!label.textContent?.trim()) return null;
+    const nr = label.getBoundingClientRect();
+    if (nr.width <= 0 || nr.height <= 0) return null;
+    const rg = document.createRange();
+    rg.selectNodeContents(label);
+    const tr = rg.getBoundingClientRect();
+    const x = tr.width > 0 ? Math.max(nr.left, tr.left) : nr.left;
+    return Math.round(x - hr.left);
+  };
   if (activeEl) {
     const ar = activeEl.getBoundingClientRect();
     if (ar.height > 0) {
@@ -334,10 +363,14 @@ function drawRailFace() {
         height: Math.round(ar.height),
         textLeft: tx.width > 0 ? Math.round(tx.left - hr.left) : Math.round(ar.left - hr.left + 20),
         textRight: tx.width > 0 ? Math.round(tx.right - hr.left) : Math.round(ar.left - hr.left + 90),
+        resumeLeft: resumeLeftOf(activeEl),
         text: activeEl.textContent?.trim() || '',
       };
     }
   }
+  const resumesSig = placesEl
+    ? [...placesEl.querySelectorAll('.place')].map((p) => resumeLeftOf(p) ?? '').join(',')
+    : '';
   const places = { top: pr ? Math.round(pr.top - hr.top) : 56, bottom: pr ? Math.round(pr.bottom - hr.top) : 230 };
   const here = { top: rr ? Math.round(rr.top - hr.top) : places.bottom, bottom: rr ? Math.round(rr.bottom - hr.top) : h - 56 };
   const tools = { top: tr ? Math.round(tr.top - hr.top) : h - 56 };
@@ -358,7 +391,7 @@ function drawRailFace() {
 
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const surface = state.route?.surface || '';
-  const sig = `${themeId}|${light}|${surface}|${w}|${h}|${u.toFixed(2)}|${active ? `${active.top}:${active.bottom}:${active.textLeft}:${active.textRight}` : ''}|${places.bottom}|${tools.top}|${reducedMotion ? 1 : 0}`;
+  const sig = `${themeId}|${light}|${surface}|${w}|${h}|${u.toFixed(2)}|${active ? `${active.top}:${active.bottom}:${active.textLeft}:${active.textRight}:${active.resumeLeft ?? ''}` : ''}|${resumesSig}|${places.bottom}|${tools.top}|${reducedMotion ? 1 : 0}`;
   if (sig === lastFaceSig) return;
 
   let face = document.getElementById('rail-face');
@@ -605,6 +638,7 @@ export function syncRailState() {
       peeking = true;
     }
   }
+  if (folded && !peeking && wasOpen && onWays) peeking = true;
   const instantUnfold = Boolean(nearRoute && wasFolded && !folded && head);
   if (instantUnfold) html.classList.add('rail-instant');
   html.dataset.rail = over ? 'over' : 'dock';
@@ -1796,6 +1830,7 @@ export function initRail() {
     if (lastMouseX >= 0 && Math.abs(e.clientX - lastMouseX) + Math.abs(e.clientY - lastMouseY) <= 3) return;
     lastMouseX = e.clientX;
     lastMouseY = e.clientY;
+    if (onWays && !head.contains(e.target)) onWays = false;
     if (!isLeft() || !isFolded()) { restAfterTurn = null; return; }
     if (peeking && edgeGuard) {
       const edgeOut = Math.max(14, Math.round(14 * currentZoom()));
@@ -1842,6 +1877,7 @@ export function initRail() {
   // Track pointer drags, page turns, and word marking so hover-peek never interrupts them.
   document.addEventListener('pointerdown', (e) => {
     pointerDown = true;
+    onWays = Boolean(e.button === 0 && e.pointerType !== 'touch' && e.target?.closest?.('#back, #forward'));
     cancelEdgeWait();
     railDismissedClick = false;
     swallowHeadClick = false;
@@ -1862,7 +1898,7 @@ export function initRail() {
     if (e.target?.closest?.('.leaf-stage, .reading-body, .page.reading')) lastTurnAt = Date.now();
     if (!isLeft() || !peeking) return;
     if (head.contains(e.target) || e.target === edgeBtn) {
-      const onBarButton = Boolean(e.target?.closest?.('#ways, #back, #rail-fold, #tools button, #tools a'));
+      const onBarButton = Boolean(e.target?.closest?.('#ways, #back, #rail-fold, #places a, #places button, #tools button, #tools a'));
       const atEdge = e.clientX <= Math.max(12, Math.round(12 * currentZoom())) && !onBarButton;
       if (e.button === 0 && !peekHold && !onBarButton && (edgeGuard || atEdge)) {
         swallowHeadClick = true;
@@ -1949,7 +1985,7 @@ export function initRail() {
 
   // Whenever the bar is peeking over the page, anything inside #main (or a dialog/Explain card) taking focus dismisses peek so the bar never covers it.
   document.addEventListener('focusin', (e) => {
-    if (!isLeft() || !peeking) return;
+    if (!isLeft() || !peeking || onWays) return;
     const main = document.getElementById('main');
     if ((e.target && e.target !== main && main?.contains(e.target)) || e.target?.closest?.('.dlg, .dl-dock, .ex-card, .at-leaf')) {
       setPeek(false);
@@ -1969,6 +2005,13 @@ export function initRail() {
       }
     });
   });
+
+  // The bar waits under the pointer after Back or Forward only until you go on by keyboard. What you write in the page is never under it.
+  document.addEventListener('keydown', (e) => {
+    if (!onWays || /^(Shift|Control|Alt|Meta|AltGraph)$/.test(e.key)) return;
+    onWays = false;
+    if (peeking && isLeft() && isFolded() && e.key !== 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey && !head.contains(e.target)) setPeek(false);
+  }, true);
 
   // Escape dismisses a peeking bar before underlying page handlers (e.g. Reader book-away) consume it.
   document.addEventListener('keydown', (e) => {

@@ -25,7 +25,10 @@ try {
   }),
 
   () => check('a new note that is in sight moves nothing', async () => {
-    const p = await t.page('#reader/t-keeper-2', { w: 800, h: 1300 }), was = (await place(p)).at; await note(p); const now = await place(p); ok(now.seen, 'in sight'); equal(now.at, was, 'where the page stands');
+    const p = await t.page('#reader/t-keeper-2', { w: 800, h: 1300 });
+    // The chapter before may still come in above: what counts is where the first paragraph in sight stands.
+    const stands = () => p.evaluate(() => { const top = document.querySelector('.page-run').getBoundingClientRect().top; window.mark ??= [...document.querySelectorAll('.blk')].find((x) => x.getBoundingClientRect().bottom > top).dataset.block; return Math.round(document.querySelector(`.blk[data-block="${window.mark}"]`).getBoundingClientRect().top); });
+    const was = await stands(); await note(p); ok((await place(p)).seen, 'in sight'); equal(await stands(), was, 'where the page stands');
   }),
 
   () => check('a note taken out is brought back by Tab and Enter, which is said, and the keyboard stays in the text', async () => {
