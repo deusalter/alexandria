@@ -1,7 +1,9 @@
 /* One floating leaf at the chosen words: under them or above them, on their page, never over them.
    Shared by word lookup, quick questions, and Explain. Styled in css/pieces.css. */
+import { on } from './bus.js';
 import { keyed } from './commands.js';
 import { h } from './dom.js';
+import { headSpace } from './head-space.js';
 
 const GAP = 10;
 const EDGE = 12;
@@ -11,6 +13,7 @@ const MIN_W = 240;
 const NARROW_MARGIN_W = 190;
 const MIN_H = 96;
 const COMFORT_H = 320; // question + at least six lines of answer + last row (at scale 1)
+const activeByHost = new WeakMap();
 
 /** Resolves an anchor or bounds argument (DOMRect, Element, Range, or function returning one) into a viewport rect. */
 function rectOf(target) {
@@ -49,12 +52,17 @@ const asNodes = (v) => (v == null ? [] : Array.isArray(v) ? v.filter((x) => x !=
  *   maxHeight     optional max height in px (defaults to min(60vh, available room on chosen side))
  *   focus         true (focus body/leaf) | Element | false
  *   from          element to return focus to on keyboard/button close (default document.activeElement)
+ *   coexist       when true, does not auto-close another open leaf on the same host (default false: one leaf at a time)
  *   ignoreOutside (target) => boolean; pointerdown on matching targets does not close the leaf
  *   onKey         (e) => boolean; runs BEFORE built-in Escape handling; return true or preventDefault to keep open
  *   onClose       ({ reason, outside, leaving, from }) => void
  */
 export function openLeaf(o = {}) {
   const host = o.host || document.body;
+  if (!o.coexist) {
+    const prior = activeByHost.get(host);
+    if (prior && prior.open) prior.close({ reason: 'replaced', leaving: true });
+  }
   const from = o.from !== undefined ? o.from : document.activeElement;
   let isOpen = true, expanded = false, dragged = false, chosenSide = null, sideLocked = false, dragPos = null;
 
@@ -181,22 +189,16 @@ export function openLeaf(o = {}) {
   setFoot(o.foot);
 
   function viewportEdges() {
-    const headElTop = document.getElementById('head');
-    const headRect = headElTop?.getBoundingClientRect();
-    const headStyle = headElTop && getComputedStyle(headElTop);
-    const isLeftBar = document.documentElement.dataset.nav === 'left';
-    const leftRailOpen = isLeftBar && (document.documentElement.dataset.railFolded !== 'true' || document.documentElement.dataset.railPeek === 'true');
-    const headOpen = headRect && headRect.width > 0 && headRect.height > 0 && parseFloat(headStyle.opacity) > 0.1 && headStyle.pointerEvents !== 'none';
-    const leftEdge = leftRailOpen && headElTop
-      ? Math.ceil(Math.max(headRect?.right || 0, headElTop.offsetWidth || 0)) + 8
-      : (headOpen && isLeftBar && headRect.right > EDGE ? Math.ceil(headRect.right) + 8 : EDGE);
+    const hs = headSpace();
     return {
-      left: leftEdge,
+      left: Math.max(EDGE, hs.left ? hs.left + 8 : EDGE),
       right: innerWidth - EDGE,
-      top: Math.max(EDGE, headOpen && !isLeftBar ? Math.ceil(headRect.bottom) + 6 : EDGE),
+      top: Math.max(EDGE, hs.top ? hs.top + 6 : EDGE),
       bottom: innerHeight - EDGE,
     };
   }
+
+  const headInsets = viewportEdges;
 
   function safeBounds() {
     const vp = viewportEdges();
@@ -224,17 +226,18 @@ export function openLeaf(o = {}) {
 
     const anc = rectOf(o.anchor);
 
-    // Once dragged by the reader, keep their chosen coordinates and only clamp to viewport.
+    // Once dragged by the reader, keep their chosen coordinates and only clamp to viewport (clear of open navigation).
     // If they kept it above the anchor word (e.g. a small horizontal nudge), keep its bottom edge clear of the word when it grows.
     if (dragged && dragPos) {
+      const hi = headInsets();
       const capH = dragPos.aboveAnchor && anc
-        ? Math.max(MIN_H, Math.min(vhCap, Math.floor(anc.top - gap - EDGE)))
-        : Math.max(MIN_H, Math.min(vhCap, innerHeight - 2 * EDGE));
+        ? Math.max(MIN_H, Math.min(vhCap, Math.floor(anc.top - gap - hi.top)))
+        : Math.max(MIN_H, Math.min(vhCap, innerHeight - hi.top - EDGE));
       const snappedH = applyMaxHeight(capH, sc);
       const hNow = Math.min(el.offsetHeight || MIN_H, snappedH);
-      const x = Math.round(clamp(dragPos.x, vp.left, Math.max(vp.left, vp.right - w)));
+      const x = Math.round(clamp(dragPos.x, hi.left, Math.max(hi.left, vp.right - w)));
       const rawY = dragPos.aboveAnchor && anc ? Math.min(dragPos.bottom, anc.top - gap) - hNow : dragPos.y;
-      const y = Math.round(clamp(rawY, EDGE, Math.max(EDGE, innerHeight - hNow - EDGE)));
+      const y = Math.round(clamp(rawY, hi.top, Math.max(hi.top, innerHeight - hNow - EDGE)));
       dragPos = { x, y, bottom: y + hNow, aboveAnchor: dragPos.aboveAnchor };
       el.style.left = x + 'px';
       el.style.top = y + 'px';
@@ -424,19 +427,25 @@ export function openLeaf(o = {}) {
 
     // Tall-choice fallback when neither below nor above has room for the leaf without crushing it:
     // 1. beside the choice in the margin when there is one,
-    // 2. otherwise over the facing page of a two-page spread,
+    // 2. otherwise over the facing page of a two-page spread (or an uncovered band when the choice spans both pages),
     // 3. otherwise over the part of the choice farthest from its beginning (bottom of the page),
     // always giving at least floorH (up to vhCap / boxH) with internal scrolling for longer answers.
     const tryFallback = () => {
       const minMarginW = NARROW_MARGIN_W;
 
-      // 1. Margin beside the choice (outer margin on a spread, or wider side margin on single column)
+      // 1. Margin beside the choice (outer margin on a spread — either side if choice spans both pages — or wider side margin on single column)
       let mLeft = 0, mRight = 0, mSide = null;
       if (isSpread) {
-        const l0 = Math.max(vp.left, hRect.left + EDGE), l1 = anc.left - gap;
-        const r0 = anc.right + gap, r1 = Math.min(vp.right, hRect.right - EDGE);
-        if (ancOnLeft && l1 - l0 >= minMarginW) { mLeft = l0; mRight = l1; mSide = 'left'; }
-        else if (!ancOnLeft && r1 - r0 >= minMarginW) { mLeft = r0; mRight = r1; mSide = 'right'; }
+        const l0 = Math.max(vp.left, hRect.left + EDGE), l1 = (leftChoice ? leftChoice.left : anc.left) - gap;
+        const r0 = (rightChoice ? rightChoice.right : anc.right) + gap, r1 = Math.min(vp.right, hRect.right - EDGE);
+        const lW = l1 - l0, rW = r1 - r0;
+        if (spansBoth) {
+          if (Math.max(lW, rW) >= minMarginW) {
+            if (rW >= lW) { mLeft = r0; mRight = r1; mSide = 'right'; }
+            else { mLeft = l0; mRight = l1; mSide = 'left'; }
+          }
+        } else if (ancOnLeft && lW >= minMarginW) { mLeft = l0; mRight = l1; mSide = 'left'; }
+        else if (!ancOnLeft && rW >= minMarginW) { mLeft = r0; mRight = r1; mSide = 'right'; }
       } else {
         const lW = anc.left - gap - vp.left;
         const rW = vp.right - (anc.right + gap);
@@ -554,6 +563,14 @@ export function openLeaf(o = {}) {
     syncScrollFade();
   }
 
+  function syncFallbackFade() {
+    if (!isOpen || !el.isConnected) return;
+    const canScroll = bodyEl.scrollHeight > bodyEl.clientHeight + 2;
+    bodyEl.toggleAttribute('data-scroll-top', canScroll && bodyEl.scrollTop > 2);
+    bodyEl.toggleAttribute('data-scroll-bottom', canScroll && bodyEl.scrollHeight - bodyEl.clientHeight - bodyEl.scrollTop > 2);
+  }
+  bodyEl.addEventListener('scroll', syncFallbackFade, { passive: true });
+
   // ---- dragging by the head ----
   let drag = null;
   headEl.addEventListener('pointerdown', (e) => {
@@ -568,8 +585,9 @@ export function openLeaf(o = {}) {
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
     if (!drag.moved) { drag.moved = true; dragged = true; el.classList.add('is-dragging'); }
     const w = el.offsetWidth, hNow = el.offsetHeight;
-    const x = Math.round(clamp(drag.ox + dx, EDGE, Math.max(EDGE, innerWidth - w - EDGE)));
-    const y = Math.round(clamp(drag.oy + dy, EDGE, Math.max(EDGE, innerHeight - hNow - EDGE)));
+    const hi = headInsets();
+    const x = Math.round(clamp(drag.ox + dx, hi.left, Math.max(hi.left, innerWidth - w - EDGE)));
+    const y = Math.round(clamp(drag.oy + dy, hi.top, Math.max(hi.top, innerHeight - hNow - EDGE)));
     const anc = rectOf(o.anchor);
     dragPos = { x, y, bottom: y + hNow, aboveAnchor: Boolean(anc && y + hNow <= anc.top + 2) };
     el.style.left = x + 'px';
@@ -584,7 +602,7 @@ export function openLeaf(o = {}) {
   headEl.addEventListener('pointercancel', endDrag);
 
   // ---- keyboard and press beside it ----
-  el.addEventListener('keydown', (e) => {
+  const handleKey = (e) => {
     if (!isOpen) return;
     if (o.onKey?.(e) || e.defaultPrevented) return;
     if (e.key === 'Escape') {
@@ -592,7 +610,12 @@ export function openLeaf(o = {}) {
       e.stopPropagation();
       close({ reason: 'escape' });
     }
-  });
+  };
+  el.addEventListener('keydown', handleKey);
+  const onDocKey = (e) => {
+    if (!isOpen || e.defaultPrevented || el.contains(e.target)) return;
+    if (e.key === 'Escape') handleKey(e);
+  };
 
   // A press beside the leaf only closes it: it neither starts a note in the margin nor turns the page.
   const beside = (t) => t.classList?.contains('margin') || t.closest?.('.turner');
@@ -617,8 +640,11 @@ export function openLeaf(o = {}) {
     attributeFilter: ['data-nav', 'data-rail', 'data-rail-folded', 'data-rail-peek'],
   });
 
+  document.addEventListener('keydown', onDocKey);
   document.addEventListener('pointerdown', onOutside, true);
   addEventListener('resize', onResize);
+  const offRail = on('rail:layout', onResize);
+  const offNav = on('nav:changed', onResize);
 
   function expand(yes = !expanded) {
     expanded = Boolean(yes);
@@ -627,9 +653,13 @@ export function openLeaf(o = {}) {
   }
 
   function cleanup() {
+    document.removeEventListener('keydown', onDocKey);
     railObserver.disconnect();
     document.removeEventListener('pointerdown', onOutside, true);
     removeEventListener('resize', onResize);
+    if (activeByHost.get(host) === api) activeByHost.delete(host);
+    offRail();
+    offNav();
   }
 
   function close({ reason = 'api', outside = false, leaving = false, immediate = false } = {}) {
@@ -658,12 +688,7 @@ export function openLeaf(o = {}) {
     el.remove();
   }
 
-  host.append(el);
-  place({ refit: true });
-  if (o.focus instanceof HTMLElement) o.focus.focus({ preventScroll: true });
-  else if (o.focus !== false) bodyEl.focus({ preventScroll: true });
-
-  return {
+  const api = {
     el,
     headEl,
     bodyEl,
@@ -681,4 +706,12 @@ export function openLeaf(o = {}) {
     get expanded() { return expanded; },
     get dragged() { return dragged; },
   };
+  if (!o.coexist) activeByHost.set(host, api);
+
+  host.append(el);
+  place({ refit: true });
+  if (o.focus instanceof HTMLElement) o.focus.focus({ preventScroll: true });
+  else if (o.focus !== false) bodyEl.focus({ preventScroll: true });
+
+  return api;
 }
