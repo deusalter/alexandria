@@ -27,6 +27,8 @@ import { headOf, offsetAt, rangeOf as spanOf, runs } from '../reader/offsets.js'
    from where the keyboard was. */
 let open = null;
 let redrawing = null; // pending askOnRedraw re-mount waiting on its rAF
+let leavingAsk = null; // finish handle for a closing dock/ghost still gliding out
+const finishLeaving = () => { const h = leavingAsk; leavingAsk = null; h?.finish(); };
 let draft = ''; // words you wrote and did not send, until a line has them
 const draftFor = () => { const words = draft; draft = ''; return words; };
 const unsaid = (...words) => { draft = [...words, draft].filter(Boolean).join('\n'); };
@@ -327,6 +329,7 @@ function visibleReadingRects(P) {
 
 /** In the left margin beside its words, in the shared leaf when the margin is narrow, or at the right edge when there is no margin. */
 function stand(o) {
+  finishLeaving();
   const { P, block } = o.about;
   if (!o.view.el.hasAttribute('role')) o.view.el.setAttribute('role', 'dialog');
   if (o.dockOverlay) { o.dockOverlay.destroy(); o.dockOverlay = null; }
@@ -512,7 +515,17 @@ function leave(o, { soft = false } = {}) {
   if (o.dockOverlay) { o.dockOverlay.destroy(); o.dockOverlay = null; }
   if (o.marginOverlay) { o.marginOverlay.destroy(); o.marginOverlay = null; }
   if (o.watchWide) { o.watchWide.disconnect(); o.watchWide = null; }
-  if (o.leaf) { if (soft) o.leaf.close({ reason: 'api' }); else o.leaf.destroy(); o.leaf = null; }
+  if (o.leaf) {
+    const leaf = o.leaf;
+    o.leaf = null;
+    finishLeaving();
+    if (soft) {
+      leaf.close({ reason: 'api' });
+      leavingAsk = { finish: () => leaf.destroy() };
+    } else {
+      leaf.destroy();
+    }
+  }
   if (o.out) o.out.remove();
   o.out = null;
   if (!open) document.body.classList.remove('asking');
@@ -536,14 +549,23 @@ function leave(o, { soft = false } = {}) {
     P.left.append(item.el);
     unfolds(o.at);
   } else if (!o.at.leaf) {
+    finishLeaving();
     if (soft && o.at.dock?.isConnected) {
       const dock = o.at.dock;
       o.at.dock = null;
       o.view.el.removeAttribute('role');
+      dock.inert = true;
+      dock.setAttribute('aria-hidden', 'true');
       if (dock.contains(document.activeElement)) document.activeElement.blur();
-      leaveAndRemove(dock);
+      let handle = null;
+      let done = false;
+      handle = leaveAndRemove(dock, () => {
+        done = true;
+        if (handle && leavingAsk === handle) leavingAsk = null;
+      });
+      if (!done) leavingAsk = handle;
     } else {
-      if (soft && o.at.P && o.view.el.isConnected) leaveGhost(o.view.el);
+      if (soft && o.at.P && o.view.el.isConnected) leavingAsk = leaveGhost(o.view.el);
       takeCardAway(o.at);
     }
   }

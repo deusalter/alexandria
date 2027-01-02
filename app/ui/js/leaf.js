@@ -14,6 +14,7 @@ const NARROW_MARGIN_W = 190;
 const MIN_H = 96;
 const COMFORT_H = 320; // question + at least six lines of answer + last row (at scale 1)
 const activeByHost = new WeakMap();
+const leavingByHost = new WeakMap();
 
 /** Resolves an anchor or bounds argument (DOMRect, Element, Range, or function returning one) into a viewport rect. */
 function rectOf(target) {
@@ -61,7 +62,8 @@ export function openLeaf(o = {}) {
   const host = o.host || document.body;
   if (!o.coexist) {
     const prior = activeByHost.get(host);
-    if (prior && prior.open) prior.close({ reason: 'replaced', leaving: true });
+    if (prior && prior.open) prior.close({ reason: 'replaced', leaving: true, immediate: true });
+    leavingByHost.get(host)?.();
   }
   const from = o.from !== undefined ? o.from : document.activeElement;
   let isOpen = true, expanded = false, dragged = false, chosenSide = null, sideLocked = false, dragPos = null;
@@ -1028,10 +1030,15 @@ export function openLeaf(o = {}) {
     el.inert = true;
     el.hidden = true;
     if (el.contains(document.activeElement)) document.activeElement.blur();
-    const removeNow = () => { if (!isOpen) el.remove(); };
+    const removeNow = () => {
+      if (leavingByHost.get(host) === removeNow) leavingByHost.delete(host);
+      if (!isOpen) el.remove();
+    };
     if (immediate || matchMedia('(prefers-reduced-motion: reduce)').matches) {
       removeNow();
     } else {
+      leavingByHost.get(host)?.();
+      leavingByHost.set(host, removeNow);
       const anims = el.getAnimations?.() || [];
       if (anims.length) Promise.allSettled(anims.map((a) => a.finished)).then(removeNow);
       else setTimeout(removeNow, 180);
