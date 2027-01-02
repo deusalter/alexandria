@@ -232,7 +232,7 @@ body:has(.desk-host.tight) .fs-coast { width: calc(22px * var(--ax-scale, 1)); }
   html[data-theme=fairsheet] { --foot-start: calc(26px * var(--ax-scale, 1)); }
 }
 body:has(:is(.page-panel, .desk-panel):not([hidden])) .fs-coast-l { visibility: hidden; }   /* a list stands before it: no stub of it at the foot */
-body:has(.desk-host.dayed) .fs-coast, body:has(.desk-beside:not([hidden])) .fs-coast-r { visibility: hidden; }   /* the days lie over it, or a book stands before it: no stubs of it above and below */
+body:has(.desk-beside:not([hidden])) .fs-coast-r { visibility: hidden; }   /* a book stands before it: no stubs of it above and below */
 .fs-coast .c-sh2 { fill: var(--fs-shoal2); }
 .fs-coast .c-sh1 { fill: var(--fs-shoal); }
 .fs-coast .c-iso { fill: none; stroke: var(--fs-isob); stroke-width: .85; }

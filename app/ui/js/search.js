@@ -274,8 +274,7 @@ const inside = () => {
     ['Bring in a folder', 'Notes', '#human-memory/movein', 'obsidian vault markdown notes move in'], ['Templates', 'Notes', '#human-memory/templates'], ['Trash', 'Notes', '#human-memory/trash', 'removed'],
     ...(ms ? [
       ['People', ms.title || 'Studio', () => openStudioTool(ms, 'people'), 'characters places cast glossary'],
-      ['Days', ms.title || 'Studio', () => openStudioTool(ms, 'days'), 'writing pace streak word count'],
-      ['Versions', ms.title || 'Studio', () => openStudioTool(ms, 'versions'), 'snapshots drafts history'],
+      ['History', ms.title || 'Studio', () => openStudioTool(ms, 'history'), 'days versions snapshots drafts writing pace streak word count'],
     ] : []),
     ...SOURCES.filter(Boolean).map(x => [x.label, 'Add from', x.act]),
     ...(state.route?.surface === 'studio' ? [] : A.manuscripts.map(m => ['Export', m.title, '#export/' + m.id])),

@@ -1190,7 +1190,8 @@ export function mountFront(host, route, ctx) {
     if ((alt === 'o' || alt === 'j' || alt === 'v' || alt === 's') && !target?.closest?.('#hand, #finder, .dlg, .menu, [role="menu"], input, textarea, select, [contenteditable]')) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      const which = { o: 'people', j: 'days', v: 'versions', s: 'sources' }[alt];
+      if (alt === 'j' || alt === 'v') { ctx.go(`#studio/${msId}/history?from=home`); return; }
+      const which = { o: 'people', s: 'sources' }[alt];
       const chCode = nn(stoppedN || chapters()[0]?.n || 1);
       ctx.go(`#studio/${msId}/${chCode}?panel=${which}&from=home`);
       return;

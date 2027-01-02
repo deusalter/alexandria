@@ -2101,7 +2101,7 @@ function drawStudioRail(host, seq) {
   const toolsGrid = h('div', { class: 'rh-tools-grid', role: 'group', 'aria-label': 'This book' },
     word('People', 'people'),
     notesLink,
-    word('History', 'days'),
+    link('History', `#studio/${ms.id}/history`, r.surface === 'studio' && arg.endsWith('/history')),
     link('Export', '#export/' + ms.id, r.surface === 'export'),
     sourcesLink,
     questionsLink,
