@@ -97,4 +97,51 @@ await check('blank-title drawn glyph height fits inside its box without clipping
   equal(failures, [], failures.join('\n'));
 });
 
+await check('a long blank-page title wraps between words across all 11 themes (never mid-word unless a single word is wider than the page)', async () => {
+  const LONG = 'The Lighthouse Keeper and the Harbour Lantern';
+  const failures = [];
+  await p.setViewportSize({ width: 1280, height: 800 });
+  for (const theme of THEMES) {
+    await p.evaluate((th) => {
+      document.documentElement.dataset.theme = th;
+      document.documentElement.dataset.light = 'day';
+      AX.state.page?.retune?.();
+    }, theme);
+    await p.evaluate(() => document.fonts.ready);
+    await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+    // Type while focused (before blur) and after blur: every word of LONG must fit inside .blank-title without mid-word splitting.
+    for (const blurred of [false, true]) {
+      await p.evaluate(([val, doBlur]) => {
+        const el = document.querySelector('.blank-title');
+        el.focus();
+        el.value = val;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        if (doBlur) el.blur();
+      }, [LONG, blurred]);
+      await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const bad = await p.evaluate((val) => {
+        const el = document.querySelector('.blank-title');
+        const name = el.closest('.ed-opening');
+        const cs = getComputedStyle(el);
+        const avail = el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+        const probe = document.createElement('span');
+        probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;white-space:nowrap;top:0;left:0';
+        name.append(probe);
+        const over = [];
+        for (const w of val.split(/\s+/)) {
+          probe.textContent = w;
+          const rw = probe.getBoundingClientRect().width;
+          if (rw > avail + 0.5) over.push(`${w}(${rw.toFixed(1)}>${avail.toFixed(1)})`);
+        }
+        probe.remove();
+        return { over, wordBreak: cs.wordBreak, overflowWrap: cs.overflowWrap };
+      }, LONG);
+      if (bad.over.length) failures.push(`${theme} (${blurred ? 'blur' : 'typing'}): word wider than box ${bad.over.join(', ')}`);
+      if (bad.wordBreak !== 'normal') failures.push(`${theme}: wordBreak=${bad.wordBreak}`);
+    }
+  }
+  equal(failures, [], failures.join('\n'));
+});
+
 await t.finish();

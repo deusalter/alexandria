@@ -257,6 +257,11 @@ try {
       '## The Pit',
       'My father kept his measurements in a narrow calfskin book that never left his coat [@thoreau-1854, 31].[^n1] He trusted numbers only when he had cut them himself into the wooden [[Foundry/Bell#Mould]] and [gauge-stick](https://example.com).',
       'The lime mortar turned ==pale grey==, never ~~wrong~~, always <u>kept</u> and <span class="sc">eight</span> vents with `vent` marks.<!-- check the draught --> %% private aside %%',
+      '#### Lower Yard Ledger',
+      '| Metal | Measure |\n| --- | ---: |\n| *Tin* | 22 |\n| Copper | 78 |',
+      '```text\nheat = 1080\nvent = 8\n```',
+      'An unclosed aside starts here <!-- hidden until paragraph break',
+      'The paragraph after an unclosed comment still stands whole.',
       '> Cold iron remembers every blow.',
       '> [!note] Measure twice\n> Listen once before the pour.',
       '- oak patterns\n- ash coal',
@@ -291,9 +296,10 @@ try {
       await p.waitForSelector('.lt-text .ed-cite.as-note');
 
       const sheetText = await p.locator('.lt-text').innerText();
-      for (const raw of ['[@thoreau-1854', '[^n1]', '[[Foundry', '==pale', '<!--', '%%', '[!note]', '![Bell', 'private aside']) {
+      for (const raw of ['[@thoreau-1854', '[^n1]', '[[Foundry', '==pale', '<!--', '%%', '[!note]', '![Bell', 'private aside', '####', '```', '| Metal', '| ---', 'hidden until paragraph break']) {
         ok(!sheetText.includes(raw), `raw syntax leaked into letter page: ${raw}`);
       }
+      ok(sheetText.includes('The paragraph after an unclosed comment still stands whole.'), 'paragraph after unclosed <!-- stays visible');
 
       // Citation raised number stands after the period, followed by comma-joined footnote number
       const dressed = await p.evaluate(() => ({
@@ -306,7 +312,10 @@ try {
         underline: document.querySelector('.lt-text u')?.textContent,
         sc: document.querySelector('.lt-text .sc')?.textContent,
         hasNoteBtn: Boolean(document.querySelector('.lt-text button.ed-mark')),
-        heading: document.querySelector('.lt-text .lt-h')?.textContent,
+        headings: [...document.querySelectorAll('.lt-text .lt-h')].map((h2) => h2.textContent),
+        tableCells: [...document.querySelectorAll('.lt-text .lt-table :is(th, td)')].map((c) => c.textContent),
+        tableEm: document.querySelector('.lt-text .lt-table em')?.textContent,
+        codeBlock: document.querySelector('.lt-text .lt-codeblock code')?.textContent,
         quote: document.querySelector('.lt-text .lt-q:not(.lt-callout)')?.textContent,
         calloutHead: document.querySelector('.lt-text .lt-callout-head')?.textContent,
         listItems: document.querySelectorAll('.lt-text .lt-li').length,
@@ -323,7 +332,10 @@ try {
       equal(dressed.underline, 'kept', 'underline dressed');
       equal(dressed.sc, 'eight', 'small caps dressed');
       equal(dressed.hasNoteBtn, true, 'note to self diamond button rendered');
-      equal(dressed.heading, 'The Pit', 'subheading dressed');
+      equal(dressed.headings, ['The Pit', 'Lower Yard Ledger'], 'h2 and h4 headings dressed without # signs');
+      equal(dressed.tableCells, ['Metal', 'Measure', 'Tin', '22', 'Copper', '78'], 'table cells rendered without pipe signs');
+      equal(dressed.tableEm, 'Tin', 'inline emphasis dressed inside table cell');
+      equal(dressed.codeBlock, 'heat = 1080\nvent = 8', 'fenced code block holds code words without backticks');
       equal(dressed.quote, 'Cold iron remembers every blow.', 'blockquote dressed');
       equal(dressed.calloutHead, 'Measure twice', 'callout head dressed without [!note]');
       equal(dressed.listItems, 2, 'list items dressed');

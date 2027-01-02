@@ -8,7 +8,7 @@ import { formatCitationText, getCachedSourcesIndex, loadSourcesIndex } from '../
 import { openMenu } from '../js/menu.js';
 import { longDate } from '../js/mind/dates.js';
 import { headingFor } from '../desk/find-source.js';
-import { closed, NOTES, placesOf, struck } from '../desk/withheld.js';
+import { closed, NOTES, placesOf } from '../desk/withheld.js';
 import { nn, UNTITLED } from './basics.js';
 import { CALL, DEF, item, LEAD, LI, pieces, UNDER } from './inline.js';
 import { placeIn } from './laid.js';
@@ -26,6 +26,8 @@ const DEF_BLOCK_RE = /^\[\^[^\]\s]+\]:[^\n]*(?:\n(?:[ \t]*\n)*[ \t]+(?=\S)[^\n]*
 const REF_GLOBAL_RE = /\[\^([^\]\s]+)\]/g;
 const TRAILING_PUNCT_RE = /^[.,;:!?”’)]+/;
 const AX_QUOTE_RE = /^<!-- ax-quote [^\n]*?-->/;
+const FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,}|~{3,})([^\n]*)$/;
+const TABLE_SEP_RE = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*(?::?-{3,}:?\s*\|?)?\s*$|^\s*\|(?:\s*:?-{3,}:?\s*\|)+\s*$/;
 const wholeYear = (html) => String(html || '').replace(/\b\d+ BC\b(?![^<]*>)/g, '<span class="cite-year">$&</span>');
 const escHtml = (s) => String(s || '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
@@ -60,21 +62,79 @@ function codeSpansIn(text) {
   return spans;
 }
 
+/** Mask %%...%% comments, multi-line <!--...--> comments, unclosed <!-- comments (up to end of their paragraph only),
+ *  and footnote definition blocks with \0 of identical UTF-16 length so raw offsets remain exact. */
+function maskLetterNotes(raw, { keepSingleLineHtml = true } = {}) {
+  let out = '', at = 0;
+  while (at < raw.length) {
+    const tail = raw.slice(at);
+    const spans = placesOf(tail, NOTES);
+    if (!spans.length) { out += tail; break; }
+    let restarted = false, cur = 0;
+    for (const [from, to] of spans) {
+      const slice = tail.slice(from, to);
+      if (slice.startsWith('<!--') && !slice.endsWith('-->')) {
+        const paraEnd = tail.slice(from).search(/\r?\n[ \t]*\r?\n/);
+        const end = paraEnd >= 0 ? from + paraEnd : to;
+        out += tail.slice(cur, from) + '\0'.repeat(end - from);
+        at += end;
+        restarted = true;
+        break;
+      }
+      if (!keepSingleLineHtml || slice.startsWith('%%') || slice.includes('\n')) {
+        out += tail.slice(cur, from) + '\0'.repeat(to - from);
+        cur = to;
+      }
+    }
+    if (!restarted) { out += tail.slice(cur); break; }
+  }
+  return out.replace(DEF_BLOCK_RE, (m) => '\0'.repeat(m.length));
+}
+
+function isFenceOpen(line) {
+  const m = FENCE_OPEN_RE.exec(line);
+  if (!m) return null;
+  if (m[1][0] === '`' && m[2].includes('`')) return null;
+  return { ch: m[1][0], len: m[1].length };
+}
+
+function tableCellsOf(rawLine, lineFrom) {
+  let s = rawLine, off = 0;
+  const lead = /^[ \t]*\|/.exec(s);
+  if (lead) { off += lead[0].length; s = s.slice(lead[0].length); }
+  const trail = /\|[ \t]*$/.exec(s);
+  if (trail && (trail.index === 0 || s[trail.index - 1] !== '\\')) s = s.slice(0, trail.index);
+  const cells = [];
+  let start = 0, inCode = false;
+  for (let k = 0; k < s.length; k++) {
+    const ch = s[k];
+    if (ch === '\\' && k + 1 < s.length) { k++; continue; }
+    if (ch === '`') { inCode = !inCode; continue; }
+    if (ch === '|' && !inCode) {
+      const chunk = s.slice(start, k);
+      const trimL = chunk.length - chunk.trimStart().length;
+      cells.push({ raw: chunk.trim().replace(/\\\|/g, '|'), from: lineFrom + off + start + trimL });
+      start = k + 1;
+    }
+  }
+  const chunk = s.slice(start);
+  const trimL = chunk.length - chunk.trimStart().length;
+  cells.push({ raw: chunk.trim().replace(/\\\|/g, '|'), from: lineFrom + off + start + trimL });
+  return cells;
+}
+
+function tableAlignsOf(sepLine) {
+  return tableCellsOf(sepLine, 0).map(({ raw }) => {
+    const left = raw.startsWith(':'), right = raw.endsWith(':');
+    return left && right ? 'center' : right ? 'end' : '';
+  });
+}
+
 /** Parse a chapter's raw text into styled blocks matching the writing page, keeping exact offsets in `raw`. */
 function chapterBlocksOf(raw) {
   const fm = FRONTMATTER_RE.exec(raw);
   const start = fm ? fm[0].length : 0;
-  // Mask %%...%% comments, multi-line <!--...--> comments, and footnote definition blocks with \0 of identical UTF-16 length.
-  let masked = '', cursor = 0;
-  for (const [from, to] of placesOf(raw, NOTES)) {
-    const slice = raw.slice(from, to);
-    if (slice.startsWith('%%') || slice.includes('\n')) {
-      masked += raw.slice(cursor, from) + '\0'.repeat(to - from);
-      cursor = to;
-    }
-  }
-  masked += raw.slice(cursor);
-  masked = masked.replace(DEF_BLOCK_RE, (m) => '\0'.repeat(m.length));
+  const masked = maskLetterNotes(raw, { keepSingleLineHtml: true });
 
   const rawLines = [];
   let pos = start;
@@ -89,6 +149,25 @@ function chapterBlocksOf(raw) {
     const line = rawLines[i];
     const clean = closed(line.text);
     if (!clean.trim()) { i++; continue; }
+
+    const fence = isFenceOpen(clean);
+    if (fence) {
+      const firstFrom = line.from;
+      const closeRe = new RegExp(`^[ \\t]{0,3}${fence.ch}{${fence.len},}[ \\t]*$`);
+      const codeLines = [];
+      let lastTo = line.to;
+      i++;
+      while (i < rawLines.length) {
+        const cur = closed(rawLines[i].text);
+        lastTo = rawLines[i].to;
+        if (closeRe.test(cur)) { i++; break; }
+        codeLines.push(cur);
+        i++;
+      }
+      blocks.push({ kind: 'code', code: codeLines.join('\n'), rawFrom: firstFrom, rawTo: lastTo });
+      prevKind = 'code';
+      continue;
+    }
 
     const pic = pictureIn(clean);
     if (pic) {
@@ -106,12 +185,31 @@ function chapterBlocksOf(raw) {
       continue;
     }
 
-    const hm = /^(#{1,3})\s+/.exec(clean);
+    const hm = /^(#{1,6})\s+/.exec(clean);
     if (hm) {
-      const leadLen = LEAD.h.exec(line.text)?.[0].length ?? hm[0].length;
+      const leadLen = /^\s*#{1,6}\s+/.exec(line.text)?.[0].length ?? hm[0].length;
       blocks.push({ kind: 'h', level: hm[1].length, lines: [{ raw: line.text.slice(leadLen), from: line.from + leadLen }], rawFrom: line.from, rawTo: line.to });
       prevKind = 'h';
       i++;
+      continue;
+    }
+
+    if (clean.includes('|') && i + 1 < rawLines.length && TABLE_SEP_RE.test(closed(rawLines[i + 1].text))) {
+      const firstFrom = line.from;
+      const head = tableCellsOf(line.text, line.from);
+      const align = tableAlignsOf(closed(rawLines[i + 1].text));
+      let lastTo = rawLines[i + 1].to;
+      i += 2;
+      const rows = [];
+      while (i < rawLines.length) {
+        const nc = closed(rawLines[i].text);
+        if (!nc.trim() || !nc.includes('|') || isFenceOpen(nc) || SCENE_BREAK_RE.test(nc) || /^#{1,6}\s+/.test(nc) || /^>\s?/.test(nc)) break;
+        rows.push(tableCellsOf(rawLines[i].text, rawLines[i].from));
+        lastTo = rawLines[i].to;
+        i++;
+      }
+      blocks.push({ kind: 'table', head, align, rows, rawFrom: firstFrom, rawTo: lastTo });
+      prevKind = 'table';
       continue;
     }
 
@@ -174,7 +272,7 @@ function chapterBlocksOf(raw) {
     i++;
     while (i < rawLines.length) {
       const nc = closed(rawLines[i].text);
-      if (!nc.trim() || pictureIn(nc) || SCENE_BREAK_RE.test(nc) || /^#{1,3}\s+/.test(nc) || /^>\s?/.test(nc) || item(nc, true, false)) break;
+      if (!nc.trim() || isFenceOpen(nc) || pictureIn(nc) || SCENE_BREAK_RE.test(nc) || /^#{1,6}\s+/.test(nc) || /^>\s?/.test(nc) || item(nc, true, false) || (nc.includes('|') && i + 1 < rawLines.length && TABLE_SEP_RE.test(closed(rawLines[i + 1].text)))) break;
       pLines.push({ raw: rawLines[i].text, from: rawLines[i].from });
       lastTo = rawLines[i].to;
       i++;
@@ -234,7 +332,7 @@ function prepareChapterNotes(n, raw, rawCites = []) {
   let count = 0, next = 0;
   const upTo = (pos) => { while (next < noteCites.length && noteCites[next].from < pos) citeNo.set(noteCites[next++].from, ++count); };
 
-  const visible = struck(raw, NOTES);
+  const visible = maskLetterNotes(raw, { keepSingleLineHtml: false });
   let offset = 0;
   for (const line of visible.split('\n')) {
     if (!DEF.test(line) && line.includes('[^')) {
@@ -551,7 +649,18 @@ export function mountLetters(host, route, ctx) {
             b.pic.caption ? h('figcaption', { class: 'sf-p lt-caption', ...attrs }, renderLineInline(b.pic.caption, b.captionFrom, chap, false)) : null);
           text.append(fig);
         } else if (b.kind === 'h') {
-          text.append(renderLinesInto(h('h3', { class: 'sf-p lt-h', ...attrs }, ), b.lines, chap, false));
+          text.append(renderLinesInto(h('h3', { class: 'sf-p lt-h' + (b.level >= 4 ? ' lt-h-sub' : ''), ...attrs }), b.lines, chap, false));
+        } else if (b.kind === 'code') {
+          text.append(h('pre', { class: 'sf-p lt-codeblock', ...attrs }, h('code', null, b.code)));
+        } else if (b.kind === 'table') {
+          const thead = h('thead', null, h('tr', null, b.head.map((cell, ci) =>
+            h('th', { ...(b.align[ci] && { style: `text-align:${b.align[ci]}` }) }, renderLineInline(cell.raw, cell.from, chap, false)))));
+          const tbody = b.rows.length ? h('tbody', null, b.rows.map((row) =>
+            h('tr', null, b.head.map((_, ci) => {
+              const cell = row[ci] || { raw: '', from: -1 };
+              return h('td', { ...(b.align[ci] && { style: `text-align:${b.align[ci]}` }) }, renderLineInline(cell.raw, cell.from, chap, false));
+            })))) : null;
+          text.append(h('table', { class: 'sf-p lt-table', ...attrs }, thead, tbody));
         } else if (b.kind === 'callout') {
           const headText = b.headLine.raw.trim()
             ? renderLineInline(b.headLine.raw, b.headLine.from, chap, false)

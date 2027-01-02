@@ -129,8 +129,29 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     await a.api('POST', '/api/notes/file', { folder: 'Fieldnotes', title: 'Weighbridge Note', content: 'For The Weighbridge: check the scales.\n' });
     const p = await open(a, `/${t.MS}/01`, await t.context({ viewport: { width: 1280, height: 800 } })); await here(p);
     equal(await p.evaluate(() => [...document.querySelectorAll('.desk-host > .read-foot .acts')].map((g) => [...g.children].filter((b) => !b.hidden && b.textContent !== 'Listen').map((b) => b.textContent))), [['Contents', 'Beside', 'Ask'], ['Find', 'Insert', 'Type']], 'foot controls with no edits');
-    // Contents layout: quiet title link -> chapters -> New chapter & New part at end; page centered in remaining room
+    // Contents layout: quiet title link -> chapters -> New chapter & New part at end;
+    // when the drawer fits in the free margin the page does not move, and when it does not the page begins at the drawer.
+    await p.setViewportSize({ width: 1440, height: 800 }); await settle(p);
+    const before = await p.evaluate(() => ({
+      pageLeft: document.querySelector('.writing-page').getBoundingClientRect().left,
+      contentLeft: document.querySelector('.writing-page .cm-content').getBoundingClientRect().left,
+    }));
     await p.click('.read-foot button:text-is("Contents")'); await p.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
+    equal(await p.evaluate((prev) => {
+      const panel = document.querySelector('.desk-panel[aria-label="Contents"]');
+      const pr = panel.getBoundingClientRect();
+      const page = document.querySelector('.writing-page').getBoundingClientRect();
+      const content = document.querySelector('.writing-page .cm-content').getBoundingClientRect();
+      return {
+        homeHref: panel.querySelector('.pp-book-home')?.getAttribute('href'),
+        goalHidden: panel.querySelector('.pp-goal-line')?.hidden,
+        endBtns: [...panel.querySelectorAll('.pp-end button')].map((b) => b.textContent),
+        pageStayedPut: Math.abs(page.left - prev.pageLeft) <= 2 && Math.abs(content.left - prev.contentLeft) <= 2,
+        clearOfDrawer: content.left >= pr.right,
+      };
+    }, before), { homeHref: `#studio/${t.MS}/home`, goalHidden: true, endBtns: ['New chapter', 'New part'], pageStayedPut: true, clearOfDrawer: true }, 'Contents drawer fits in the margin without moving the page');
+    await p.setViewportSize({ width: 1040, height: 800 }); await settle(p);
+    await p.waitForFunction(() => document.querySelector('.desk-host')?.classList.contains('panel-beside'));
     equal(await p.evaluate(() => {
       const panel = document.querySelector('.desk-panel[aria-label="Contents"]');
       const pr = panel.getBoundingClientRect();
@@ -138,13 +159,11 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
       const content = document.querySelector('.writing-page .cm-content').getBoundingClientRect();
       const leftGap = content.left - pr.right, rightGap = innerWidth - content.right;
       return {
-        homeHref: panel.querySelector('.pp-book-home')?.getAttribute('href'),
-        goalHidden: panel.querySelector('.pp-goal-line')?.hidden,
-        endBtns: [...panel.querySelectorAll('.pp-end button')].map((b) => b.textContent),
         pageStartsAtDrawer: Math.abs(page.left - pr.right) <= 2,
         pageCentered: Math.abs(leftGap - rightGap) <= 4,
       };
-    }), { homeHref: `#studio/${t.MS}/home`, goalHidden: true, endBtns: ['New chapter', 'New part'], pageStartsAtDrawer: true, pageCentered: true }, 'Contents drawer layout and centered page');
+    }), { pageStartsAtDrawer: true, pageCentered: true }, 'when Contents does not fit in the margin, the page begins at the drawer and centers in remaining room');
+    await p.setViewportSize({ width: 1280, height: 800 }); await settle(p);
     // Keyboard Tab reaches inline Edit on chosen row, Enter opens edit box, Escape closes back to list
     await p.keyboard.press('Tab');
     equal(await p.evaluate(() => document.activeElement?.matches('.pp-row[aria-selected=true] .pp-more')), true, 'Tab reaches chosen row Edit');

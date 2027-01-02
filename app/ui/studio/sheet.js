@@ -39,18 +39,52 @@ export function blankSheet(host, { ctx, open, table }) {
   function dress() {
     if (!root.clientWidth) return; page.style.removeProperty('width'); page.classList.remove('blank-sheet'); const its = page.getBoundingClientRect(), whole = root.getBoundingClientRect(); page.classList.add('blank-sheet'); root.style.setProperty('--blank-x', Math.round(its.left + its.right - whole.left - whole.right) / 2 + 'px');   // some themes set the page of the Studio off the middle
     const { scale, write, line, wide } = letters(page, { ...TYPE, ...fit({ ...TYPE, ...ctx.store.get('type.studio', {}) }) }, ctx), W = root.clientWidth, side = Math.round(Math.min(104 * scale, Math.max(22 * scale, (W - wide) / 2 - 24 * scale))), measure = Math.min(wide, W - 2 * side - 12);
-    for (const [k, v] of Object.entries({ write, line, measure, gutter: Math.round(30 * scale), 'margin-w': 0 })) for (const el of [root, page]) el.style.setProperty('--' + k, v + 'px'); if (document.activeElement !== title || !title.value) sized(); const w = measure + 12 + 2 * side; root.style.setProperty('--blank-w', w + 'px'); page.style.width = w + 'px'; tall(); root.classList.toggle('blank-close', (W - measure - 2 * side) / 2 < 170 * scale); high();
+    for (const [k, v] of Object.entries({ write, line, measure, gutter: Math.round(30 * scale), 'margin-w': 0 })) for (const el of [root, page]) el.style.setProperty('--' + k, v + 'px'); sized(); const w = measure + 12 + 2 * side; root.style.setProperty('--blank-w', w + 'px'); page.style.width = w + 'px'; tall(); root.classList.toggle('blank-close', (W - measure - 2 * side) / 2 < 170 * scale); high();
     furniture.replaceChildren(); layer.replaceChildren(); ctx.furniture?.({ page, furniture, body, col, left, right, layer, items: { left: [], right: [] }, notes: () => [], progress: 0, title: '', onProgress: null, onNotes: null });
   }
-  // As large as the Studio will set it (setting.js), also what stands there while it has none; and like there it keeps its size while you are in it.
+  // As large as the Studio will set it (setting.js), also what stands there while it has none; vertical padding keeps tall glyphs clear without moving a line.
   const tall = () => {
     title.style.height = 'auto';
     const cs = getComputedStyle(title);
     const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
     const one = parseFloat(cs.lineHeight) || 1;
-    title.style.height = Math.ceil(Math.max(title.scrollHeight, one + padY)) + 'px';
-  };   // letters reach a little out of their line
-  function sized() { const t = title.value.trim() || (kind === 'essay' ? NONE : 'Chapter 1'); name.style.setProperty('--fit', fitOf(t)); name.toggleAttribute('data-capitals', capitals(t)['data-capitals'] !== null); tall(); }
+    const rows = Math.max(1, Math.floor((title.scrollHeight - padY + 2) / one));
+    title.style.height = Math.round(rows * one + padY) + 'px';
+  };
+  function fitWords(t, fit) {
+    const words = t.split(/\s+/).filter(Boolean);
+    if (!words.length || !title.clientWidth) return fit;
+    const cs = getComputedStyle(title);
+    const avail = title.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0) - 2;
+    if (avail <= 0) return fit;
+    const probe = document.createElement('span');
+    probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;white-space:nowrap;top:0;left:0';
+    name.append(probe);
+    let maxW = 0;
+    for (const w of words) {
+      probe.textContent = w;
+      const rw = probe.getBoundingClientRect().width;
+      if (rw > maxW) maxW = rw;
+    }
+    probe.remove();
+    if (maxW <= avail) return fit;
+    const curFs = parseFloat(cs.fontSize) || 1;
+    const measure = parseFloat(getComputedStyle(page).getPropertyValue('--measure')) || avail;
+    const face = parseFloat(getComputedStyle(name).getPropertyValue('--title-face')) || 0.46;
+    const want = (curFs * (avail / maxW) * 0.98 * face) / measure;
+    return Math.min(Number(fit), want).toFixed(4);
+  }
+  function sized() {
+    const t = title.value.trim() || (kind === 'essay' ? NONE : 'Chapter 1');
+    const baseFit = fitOf(t);
+    name.style.setProperty('--fit', baseFit);
+    name.toggleAttribute('data-capitals', capitals(t)['data-capitals'] !== null);
+    if (title.value.trim()) {
+      const fitted = fitWords(t, baseFit);
+      if (fitted !== baseFit) name.style.setProperty('--fit', fitted);
+    }
+    tall();
+  }
   // While the sheet is all there is, what goes over its end is scrolled in the text itself.
   const high = () => { text.style.height = 'auto'; const all = text.scrollHeight, room = root.getBoundingClientRect().bottom - text.getBoundingClientRect().top - 24; text.style.height = Math.min(all, Math.max(room, 72)) + 'px'; text.style.overflowY = all > room ? 'auto' : ''; };
 
@@ -87,7 +121,7 @@ export function blankSheet(host, { ctx, open, table }) {
     ctx.store.set('last.studio', at); ctx.replace?.('#studio/' + at); setTimeout(() => root.remove(), 260);
   }
   text.addEventListener('compositionstart', () => { composing = true; }); text.addEventListener('compositionend', () => { composing = false; });
-  text.addEventListener('input', () => { high(); keep(); if (text.value.trim()) start(); }); title.addEventListener('input', () => { if (/[\r\n]/.test(title.value)) { const at = title.selectionStart; title.value = title.value.replace(/[\r\n]+/g, ' '); title.setSelectionRange(at, at); } tall(); high(); keep(); }); title.addEventListener('blur', () => { sized(); high(); });
+  text.addEventListener('input', () => { high(); keep(); if (text.value.trim()) start(); }); title.addEventListener('input', () => { if (/[\r\n]/.test(title.value)) { const at = title.selectionStart; title.value = title.value.replace(/[\r\n]+/g, ' '); title.setSelectionRange(at, at); } sized(); high(); keep(); }); title.addEventListener('blur', () => { sized(); high(); });
   text.addEventListener('paste', (e) => {
     const from = e.clipboardData, d = new DataTransfer(), was = text.value; if (!from || text.selectionStart < was.length || !was.startsWith(shown)) return; for (const t of from.types) if (t !== 'Files') d.setData(t, from.getData(t)); for (const f of from.files) d.items.add(f); if (!d.items.length) return;
     e.preventDefault(); before.push(was.slice(shown.length), d); shown = text.value = was + from.getData('text/plain').replace(/[\r\n]+/g, '\n'); high(); keep(); start();

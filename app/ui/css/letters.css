@@ -34,7 +34,7 @@ html[data-theme=zwischenraum][data-light=day] :is(.lt-sheet, .desk-dock > .lt-ne
 .lt-flow { position: relative; display: grid; grid-template-columns: minmax(0, 37em) minmax(220px, 1fr); column-gap: clamp(26px, 2.4vw, 46px); padding: clamp(30px, 4.4vh, 52px) clamp(20px, 1.8vw, 34px) 18vh clamp(44px, 3.6vw, 68px); font-family: var(--f-you, var(--f-text)); font-size: clamp(16px, var(--write, var(--text-size, 20px)), 21px); line-height: var(--leading, 1.56); }
 .lt-text { min-width: 0; font-variant-numeric: oldstyle-nums; }
 .lt-text .sf-p { text-indent: 1.35em; }
-.lt-text .sf-p:not(.ind), .lt-text :is(.lt-h, .lt-q, .lt-li, .lt-caption) { text-indent: 0; }
+.lt-text .sf-p:not(.ind), .lt-text :is(.lt-h, .lt-q, .lt-li, .lt-caption, .lt-codeblock, .lt-table) { text-indent: 0; }
 .lt-ch { display: flex; flex-direction: column; gap: 2px; margin: 0 0 1em; font-weight: 400; }
 .sf-p + .lt-ch, .lt-picture + .lt-ch, .lt-break + .lt-ch { margin-top: 3em; }
 .lt-ch + .sf-p { text-indent: 0 !important; }
@@ -58,6 +58,14 @@ html[data-theme=zwischenraum][data-light=day] :is(.lt-sheet, .desk-dock > .lt-ne
 .page.studio-front .lt-sheet button.ed-mark::before { content: ''; position: absolute; inset: .17em; background: var(--p-you, var(--accent)); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
 .page.studio-front .lt-sheet button.ed-mark[aria-expanded="true"]::before { inset: .1em; }
 .lt-sheet .lt-h { margin: 1.5em 0 .45em; font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: 1.24em; line-height: 1.25; }
+.lt-sheet .lt-h.lt-h-sub { font-size: 1.08em; }
+.lt-sheet .lt-codeblock { margin: .85em 0; padding: .55em 1.1em; border-inline-start: 1px solid var(--rule); font-family: var(--f-mono, var(--f-label)); font-size: .84em; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lt-sheet .lt-codeblock code { font: inherit; }
+.lt-sheet .lt-table { width: 100%; border-collapse: collapse; margin: 1em 0; font-size: .92em; line-height: 1.42; }
+.lt-sheet .lt-table :is(th, td) { padding: .35em .6em; border-bottom: 1px solid var(--rule); text-align: start; vertical-align: top; }
+.lt-sheet .lt-table th { font-family: var(--f-label); font-size: .86em; font-weight: 500; color: var(--ink-soft); border-bottom-width: 1.5px; }
+.lt-sheet .lt-table :is(th, td):first-child { padding-inline-start: 0; }
+.lt-sheet .lt-table :is(th, td):last-child { padding-inline-end: 0; }
 .lt-sheet .lt-break { margin: 1.1em 0; text-align: center; letter-spacing: .5em; text-indent: .5em; color: var(--ink-soft); }
 .lt-sheet .lt-q { margin: .85em 0; padding-inline: 1.5em; font-size: .95em; }
 .lt-sheet .lt-callout { padding-inline: 1.1em .6em; border-inline-start: 2px solid color-mix(in srgb, var(--p-you, var(--accent)) 60%, transparent); }
