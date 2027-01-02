@@ -1282,6 +1282,11 @@ export function column(P) {
           (P.col.querySelector('.nc-tree a[role="treeitem"]') || putHereBtn)?.focus({ preventScroll: true });
           return;
         }
+        if (e.key === 'ArrowUp' && !e.ctrlKey && !e.metaKey && !e.altKey && !destInput.value.trim() && putHereBtn) {
+          e.preventDefault();
+          putHereBtn.focus({ preventScroll: true });
+          return;
+        }
         if (e.key === 'ArrowDown' && !e.ctrlKey && !e.metaKey && !e.altKey && destMatches.length) {
           e.preventDefault();
           destActive = (destActive + 1) % destMatches.length;
