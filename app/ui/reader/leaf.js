@@ -335,7 +335,7 @@ export function makeLeaf(scroller, o) {
 
   function elevateHost(on) {
     const m = document.getElementById('main');
-    if (m) m.style.zIndex = on ? '35' : '';
+    if (m) m.classList.toggle('leaf-elevated', Boolean(on));
     const hEl = host();
     if (hEl) hEl.style.overflow = on ? 'visible' : '';
   }

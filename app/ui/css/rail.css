@@ -486,6 +486,7 @@ html[data-nav="left"] #places .rail-morning {
   color: inherit;
   transition: background-color var(--m-1);
 }
+html[data-nav="left"] #places .rail-morning[hidden] { display: none; }
 html[data-nav="left"] #places .rail-morning:hover { background: var(--wash-1); }
 html[data-nav="left"] #places .rail-morning { grid-row: 1; grid-column: 1 / -1; }
 html[data-nav="left"] #places .place[href="#library"] { grid-row: 2; grid-column: 1 / -1; }

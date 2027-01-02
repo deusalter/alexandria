@@ -656,6 +656,16 @@ export function lastWroteMoved(from, to) {
   if (path) store.set('last.note', { ...last, path });
   const lastOpened = store.get('last.notes', null), movedOpened = typeof lastOpened === 'string' && newName(lastOpened, { from, to });
   if (movedOpened) { store.set('last.notes', movedOpened); verifiedLastNote = null; emit('notes:place'); }
+  const lately = store.get('lately', []);
+  if (lately.length) {
+    let changedLately = false;
+    const nextLately = lately.map((x) => {
+      const nx = typeof x === 'string' && x[0] !== '#' ? newName(x, { from, to }) : null;
+      if (nx) { changedLately = true; return nx; }
+      return x;
+    });
+    if (changedLately) store.set('lately', [...new Set(nextLately)]);
+  }
   const scrollMap = store.get(SCROLL_KEY, null);
   if (scrollMap && typeof scrollMap === 'object') {
     let changed = false;

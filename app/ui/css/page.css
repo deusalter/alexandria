@@ -3,6 +3,7 @@
 
 .book { --read: 20px; --line: 31px; --measure: 640px; --margin-w: 260px; --gutter: 44px;
   position: relative; height: auto; min-height: 100%; padding: 0; }
+#main.leaf-elevated, #main.plate-open { z-index: 35; }
 .book .reading-body { zoom: 1; padding-top: 0; }
 html[data-theme] .book .column { font-family: var(--reader-face,) var(--f-text); font-size: var(--read); line-height: var(--line); font-variant-numeric: oldstyle-nums proportional-nums;
   font-kerning: normal; font-variant-ligatures: common-ligatures; text-rendering: optimizeLegibility; hanging-punctuation: none; }
