@@ -69,6 +69,18 @@ export function ruler({ font, caps = false, track = 0 }, el) {
 }
 const titleOf = w => w.short || w.title || 'Untitled';
 /** A book you do not have, of which nothing is known but what it is called. The theme draws its place, and not the book. */
+export function chosenSpine(w, night = false) {
+  if (!w?.spineColorEdited || !w.spineColor || !/^#[0-9a-f]{6}$/i.test(String(w.spineColor).trim())) return null;
+  const raw = String(w.spineColor).trim().toLowerCase();
+  let r = parseInt(raw.slice(1, 3), 16), g = parseInt(raw.slice(3, 5), 16), b = parseInt(raw.slice(5, 7), 16);
+  if (night) { r = Math.round(r * 0.82); g = Math.round(g * 0.82); b = Math.round(b * 0.82); }
+  const bg = `#${[r, g, b].map(v => v.toString(16).padStart(2, '0')).join('')}`;
+  const lin = v => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+  const lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  const lightInk = lum < 0.20;
+  return { bg, ink: lightInk ? '#FAF7F0' : '#141210', trim: lightInk ? '#E2C98A' : '#4E3F2C', lightInk, raw };
+}
+
 export const unknown = w => !!w.offered && !w.pages;
 /** One you may add, as it would look were it yours: that is drawn, and is faint until it is chosen. */
 export const asYours = w => (w.offered && !unknown(w) ? { ...w, offered: false } : w);
@@ -465,7 +477,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     }
     return workById.get(id);
   };
-  const keyOf = (w, b) => [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.offered, titleOf(w), w.author, w.binding, hasPicture(w) && coverOf(w), w.progress, w.status, w.annotationCount].join('|');
+  const keyOf = (w, b) => [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.spineColorEdited ? 1 : 0, w.offered, titleOf(w), w.author, w.binding, hasPicture(w) && coverOf(w), w.progress, w.status, w.annotationCount].join('|');
   function book(w, b) {
     const { u } = look, it = h('div', { class: 'st-book' + (b.face ? ' face' : '') + (w.offered ? ' offered' : '') + (unknown(w) ? ' unknown' : '') + (w.id.startsWith('ms-') ? ' yours' : ''), id: 'book-' + w.id, role: 'option', 'aria-label': [w.title, w.author].filter(Boolean).join(', '), 'data-cursor': w.id === (now.selected || now.cursor) ? 'true' : null,
       style: { width: b.w + 'px', height: b.h + 'px' },

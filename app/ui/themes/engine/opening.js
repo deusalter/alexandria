@@ -10,15 +10,24 @@ export function opening(el, ctx) {
   const titleTop = Math.min(lines[0].y, ctx.label ? ctx.label.y : Infinity);
   const titleBot = Math.max(lines.at(-1).y + lines.at(-1).h, ctx.rest ? ctx.rest.y + ctx.rest.h : 0);
   const floor = Math.round((ctx.text?.y ?? ctx.head.h) - 18 * u);
-  const rightMax = ctx.surface === 'settings' ? Math.min(R, ctx.head.w - 134 * u) : R;
+  const inSettings = ctx.surface === 'settings';
+  const headR = inSettings && el.parentElement ? el.parentElement.getBoundingClientRect() : null;
+  const tryBtn = inSettings ? el.closest('.look-lectern')?.querySelector('.look-try') : null;
+  const tryR = tryBtn ? tryBtn.getBoundingClientRect() : null;
+  const topMargin = inSettings ? Math.round(10 * u) : 0;
+  const rulerBase = inSettings ? Math.round(titleTop - 10 * u) : Math.round(titleTop - 21 * u);
+  const tryOnRulerBand = Boolean(inSettings && headR && tryR && tryR.width > 0 && (tryR.top - headR.top) < rulerBase + 4 * u && (tryR.bottom - headR.top) > topMargin - 4 * u);
+  const rightMax = inSettings
+    ? (tryOnRulerBand ? Math.min(R, Math.floor(tryR.left - headR.left - 12 * u)) : Math.min(R, ctx.head.w))
+    : R;
   const topSafe = Math.round(titleTop - 16 * u);
   const belowGap = floor - titleBot;
-  const cx = ctx.surface === 'settings' ? Math.min(ctx.head.w / 2, rightMax / 2) : ctx.head.w / 2;
+  const cx = inSettings ? Math.min(ctx.head.w / 2, rightMax / 2) : ctx.head.w / 2;
   const maxArcR = Math.min(topSafe - 22 * u, cx - L - 26 * u, rightMax - cx - 26 * u, 210 * u);
   const drawArc = topSafe >= 92 * u && maxArcR >= 68 * u;
-  const scaleRight = ctx.surface === 'settings' ? Math.min(ctx.head.w, rightMax) : ctx.head.w;
-  const drawLinearAbove = !drawArc && topSafe >= (ctx.surface === 'settings' ? 24 * u : 34 * u) && scaleRight >= 100 * u;
-  const drawLinearBelow = !drawArc && !drawLinearAbove && belowGap >= 42 * u && scaleRight >= 100 * u;
+  const scaleRight = inSettings ? Math.min(ctx.head.w, rightMax) : ctx.head.w;
+  const drawLinearAbove = !drawArc && (inSettings ? (rulerBase - topMargin >= 18 * u && scaleRight >= 64 * u) : (topSafe >= 34 * u && scaleRight >= 100 * u));
+  const drawLinearBelow = !drawArc && !drawLinearAbove && belowGap >= 42 * u && scaleRight >= (inSettings ? 64 * u : 100 * u);
   if (!drawArc && !drawLinearAbove && !drawLinearBelow && !I) return;
 
   const H = Math.max(floor + 14 * u, ctx.head.h, I ? I.y + I.h + 18 * u : 0);
@@ -27,7 +36,7 @@ export function opening(el, ctx) {
   const P = Math.PI;
   const drawScale = (y, topLimit) => {
     const w = scaleRight, at = w * (ctx.part?.of > 1 ? ctx.part.n / (ctx.part.of - 1) : 1), k = w / 180;
-    const tickH = Math.min(16 * u, Math.max(10 * u, y - topLimit - 8 * u));
+    const tickH = Math.min(inSettings ? 13 * u : 16 * u, Math.max(8 * u, y - topLimit - 9 * u));
     g.save(); g.beginPath(); g.rect(0, y - tickH, at, tickH); g.clip();
     g.strokeStyle = `rgba(${blue},.72)`; g.lineWidth = .9 * u; g.beginPath();
     for (let b = 2; b < tickH / u; b += 3) { g.moveTo(0, y - b * u); g.lineTo(w, y - b * u); }
@@ -44,8 +53,8 @@ export function opening(el, ctx) {
     }
     g.lineWidth = 1.4 * u; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke();
     const x = Math.min(w - 1 * u, Math.max(1 * u, at));
-    const tipY = Math.max(topLimit + 2 * u, y - tickH - 9 * u);
-    const stemTop = Math.min(y - tickH, tipY + 9 * u);
+    const tipY = Math.max(topLimit + 2 * u, y - tickH - 8 * u);
+    const stemTop = Math.min(y - tickH, tipY + 8 * u);
     g.strokeStyle = g.fillStyle = red; g.lineWidth = 1.4 * u;
     g.beginPath(); g.moveTo(x, y + 4 * u); g.lineTo(x, stemTop); g.stroke();
     g.beginPath(); g.moveTo(x, stemTop + 3 * u); g.lineTo(x - 4.2 * u, tipY); g.lineTo(x + 4.2 * u, tipY); g.fill();
@@ -89,7 +98,7 @@ export function opening(el, ctx) {
     g.beginPath(); g.moveTo(...on(inner - 4 * u, there)); g.lineTo(px, py); g.stroke();
     g.beginPath(); g.moveTo(px + ax * 9 * u, py + ay * 9 * u); g.lineTo(px - ay * 4.4 * u, py + ax * 4.4 * u); g.lineTo(px + ay * 4.4 * u, py - ax * 4.4 * u); g.fill();
   } else if (drawLinearAbove) {
-    drawScale(Math.round(topSafe - 5 * u), 0);
+    drawScale(rulerBase, topMargin);
   } else if (drawLinearBelow) {
     drawScale(Math.round(Math.min(floor - 6 * u, titleBot + 30 * u)), Math.round(titleBot + 6 * u));
   }

@@ -44,7 +44,10 @@ kit.registerTheme({
         dress(book, w, b, { u }) {
           if (kit.unknown(w)) return;
           const night = kit.state.light === 'night', yours = w.id.startsWith('ms-');
-          book.style.background = yours ? '' : grey(w.spineColor, night); book.classList.toggle('dark', !yours && (night || lum(w.spineColor) < .45));
+          const chosen = kit.chosenSpine(w, night);
+          book.style.background = yours ? '' : (chosen ? chosen.bg : grey(w.spineColor, night));
+          if (chosen && !yours) book.style.color = chosen.ink;
+          book.classList.toggle('dark', !yours && (chosen ? chosen.lightInk : (night || lum(w.spineColor) < .45)));
           // A book without a picture wears a photograph of the night: a star's trail for every few of its pages (trails.js).
           if (b.face && !yours && !w.offered && !kit.hasPicture(w)) { const c = kit.h('canvas', { class: 'z-trails', 'aria-hidden': 'true' }); book.prepend(c); import('./trails.js').then((m) => requestAnimationFrame(() => { const name = book.isConnected && book.querySelector('.st-title'); if (name) m.trails(c, w, b, { u, dark: book.classList.contains('dark'), ground: grey(w.spineColor, night), clear: name.offsetTop + name.offsetHeight, low: book.querySelector('.st-author')?.offsetTop }); }), (e) => console.error('trails', e)); }
         },

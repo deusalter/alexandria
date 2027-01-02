@@ -231,9 +231,11 @@ kit.registerTheme({
         spine: { font: '500 "Junicode"' }, cover: { font: 'italic 400 "Bodoni Moda"' }, air: 60,
         dress(book, w, b, { u, night }) {
           const g = genusOf(w), outline = kit.unknown(w), seed = hashStr(w.id);
+          const chosen = kit.chosenSpine(w, night);
           wear(g, night);
           const own = b.face && kit.hasPicture(w), part = (name, side) => h('i', { class: name, style: { [side]: Math.round(far(w) * 100) + '%' } });
-          for (const [k, v] of [['--genus', g.col], ['--pen', `var(--lg-pen-${g.id}, none)`], ['--pencil', `var(--lg-pencil-${g.id}, none)`], ['--at', `${seed % 60}px ${(seed >> 8) % 66}px`]]) book.style.setProperty(k, v);
+          for (const [k, v] of [['--genus', chosen ? chosen.bg : g.col], ['--pen', chosen ? 'none' : `var(--lg-pen-${g.id}, none)`], ['--pencil', chosen ? 'none' : `var(--lg-pencil-${g.id}, none)`], ['--at', `${seed % 60}px ${(seed >> 8) % 66}px`]]) book.style.setProperty(k, v);
+          if (chosen && !w.offered) { book.style.backgroundColor = chosen.bg; book.style.color = chosen.ink; }
           if (own) { if (far(w)) book.append(part('lg-far', 'width')); }
           else {
             const p = far(w), hatch = part('lg-hatch', 'height'); if (p > 0 && p < 1) hatch.style.clipPath = ragged(seed);
