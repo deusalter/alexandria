@@ -337,12 +337,23 @@ const NBUN = bundles.length;
 // three strongest ties, one bird per real relation between the two flocks (sampled evenly if over
 // budget), flying from the relation's source bird to its target bird.
 // followers give a flock its mass: about 110,000 of them in all, so a flock reads as a body at far
-const K = N > 0 ? clamp(Math.round(qn('mass', 110000) / N), 2, 22) : 0;
+const MASS_BUDGET = qn('mass', 110000);
+const K = N > 0 ? clamp(Math.round(MASS_BUDGET / N), 2, 22) : 0;
+// When only a few books fill the whole sky, each flock spans far more screen area at far view;
+// scale small-flock mass so 1–4 book archives still read as living starling clouds instead of sparse dust.
+const fewBoost = C > 0 && C < 10 ? clamp(14 / Math.max(C, 1.6), 1, 8.0) : 1;
+const kCap = Math.round(260 * fewBoost * (fewBoost > 1 ? 2.2 : 1));
 const kCluster = cst.map((s) => {
   if (!s.size) return K;
-  const targetMass = Math.max(s.size * (K + 1), Math.round(480 + 180 * Math.sqrt(s.size)));
-  return clamp(Math.round(targetMass / s.size) - 1, K, 260);
+  const targetMass = Math.max(s.size * (K + 1), Math.round((480 + 180 * Math.sqrt(s.size)) * fewBoost));
+  return clamp(Math.round(targetMass / s.size) - 1, K, kCap);
 });
+let plannedFollowers = 0;
+for (let c = 0; c < C; c++) plannedFollowers += cst[c].size * kCluster[c];
+if (plannedFollowers > MASS_BUDGET && plannedFollowers > 0) {
+  const down = MASS_BUDGET / plannedFollowers;
+  for (let c = 0; c < C; c++) kCluster[c] = Math.max(K, Math.floor(kCluster[c] * down));
+}
 // every pair of flocks with at least a few relations can carry a stream; only each flock's three
 // strongest ties fly by default, the rest wait for an agent to send them
 const allPairKeys = [];
@@ -2935,7 +2946,7 @@ sched = createRest({
   travels: () => !!(cam.fly || cam.dragging || cam.keys.size > 0 || Math.abs(cam.targetLogZ - cam.logZ) > 0.004 || (Math.abs(cam.vx) + Math.abs(cam.vy)) * cam.zoom > FAST),
   onGrain: (k) => { grain = k; pixels(); },
 });
-mine.place(lanterns({ foldersDrawn: boxes => { waterNames = boxes; }, dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), night: glow, reduced: REDUCED, corner: () => (HOSTEDQ ? [Math.max(footLine || 440, 180) + 16, Math.max(footBottom || 68, 44) + 12] : [0, 0]), years: () => (yearsVisible < 0.05 ? [] : yearTicks.map(([, el]) => el.getBoundingClientRect()).filter((r) => r.width).map((r) => [r.left - 12, r.top - 10, r.right + 12, r.bottom + 16])) }), { after: canvas, sched });
+mine.place(lanterns({ foldersDrawn: boxes => { waterNames = boxes; }, dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), night: glow, reduced: REDUCED, corner: () => (HOSTEDQ ? [(footLine > 0 ? footLine : 440) + 16, Math.max(footBottom || 68, 44) + 12] : [0, 0]), years: () => (yearsVisible < 0.05 ? [] : yearTicks.map(([, el]) => el.getBoundingClientRect()).filter((r) => r.width).map((r) => [r.left - 12, r.top - 10, r.right + 12, r.bottom + 16])) }), { after: canvas, sched });
 if (hostGone()) { stopGraph(); return; }
 sched.loop(frame);
 

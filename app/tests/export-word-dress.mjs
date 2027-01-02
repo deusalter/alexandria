@@ -57,7 +57,12 @@ try {
   }
   const preview = (await previewExport(dir, id, 'docx', {})).html;
   const mark = /<span class="(w\d+)">Beacon/.exec(preview)?.[1];
-  assert.ok(mark && new RegExp('\\.' + mark + '\\{[^}]*background-color:#ff0').test(preview));
+  assert.ok(mark && new RegExp('\\.' + mark + '\\{[^}]*background-color:#f0d69b').test(preview));
+  const epubCss = epub.readAsText('OEBPS/styles/book.css');
+  for (const [label, css] of [['EPUB', epubCss], ['PDF', print], ['EPUB preview', (await previewExport(dir, id, 'epub', {})).html], ['PDF preview', (await previewExport(dir, id, 'pdf', {})).html]]) {
+    assert.ok(css.includes('mark { background-color: #f0d69b;'), `${label} uses calm yellow mark`);
+    assert.ok(!css.includes('#ff0'), `${label} does not use neon #ff0`);
+  }
   const md = (await exportManuscriptMarkdown(dir, id)).buffer.toString();
   assert.ok(md.includes(prose));
   assert.equal(fs.readFileSync(path.join(at,'01.md'),'utf8'),prose);

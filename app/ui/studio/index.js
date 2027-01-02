@@ -6,7 +6,7 @@ import { EditorView } from '../vendor/codemirror/view.js';
 import { redo, undo } from '../vendor/codemirror/commands.js';
 import { fitLow } from '../js/scale.js';
 import { altKey, keyLabel, macsPress, keyed, optionWrites } from '../js/commands.js';
-import { openMenu } from '../js/menu.js';
+import { closeMenu, menuOpen, openMenu } from '../js/menu.js';
 import { looks, quoted } from '../js/dom.js';
 import { h } from '../reader/set.js';
 import { makeTypeLine, fit, fits } from '../reader/type.js';
@@ -46,7 +46,7 @@ export function mount(host, route, ctx) {
   if (!ms || route.arg === 'new') return all.length ? begin(host, { ctx, all }) : blankSheet(host, { ctx, open: (id) => mount(host, { arg: id, query: route.query }, ctx), table: (all) => begin(host, { ctx, all }) });
   const essay = /^essays?$/.test(ms.kind || ''), PLACE = 'place.' + ms.id;
   let selection;
-  let desk = null, type = { ...TYPE, near: true, ...fit({ ...TYPE, ...store.get('type.studio', {}) }) }, dead = false, draft = null, ed = null, view = null, sides = null, geo = null, plans = null;
+  let desk = null, type = { ...TYPE, near: true, ...fit({ ...TYPE, ...store.get('type.studio', {}) }) }, dead = false, parked = Boolean(ctx.startParked), draft = null, ed = null, view = null, sides = null, geo = null, plans = null;
 
   // ---- the parts ----
   const page = h('div', { class: 'page reading studio writing-page even' }), run = h('div', { class: 'desk-run' }), place = h('div', { class: 'read-place' }), status = h('div', { class: 'read-status', role: 'status' }), dock = h('div', { class: 'desk-dock', hidden: true }); page.append(run);
@@ -104,11 +104,11 @@ export function mount(host, route, ctx) {
   // The words of the foot have the room they need: in a small window, or with a book beside it, they stand closer, and then
   // one after another steps aside, no more than must, until there is more of it (they have their keys).
   function roomy() {
-    fitLow(); if (!geo) return; const small = geo.W < 860 * geo.scale; if (foot.classList.contains('saying')) return void (small && root.classList.add('tight'));
+    fitLow(); if (!geo) return; const small = geo.W < 860 * geo.scale; if (foot.classList.contains('saying')) return void root.classList.toggle('tight', small || Boolean(beside?.open));
     root.classList.remove('closer'); for (const b of spare) b.classList.remove('aside'); root.classList.toggle('tight', small); const wordsRoom = 24 + least() / geo.scale, middle = Math.max(120, wordsRoom), [near, , far] = foot.children, wide = (el) => { const l = [...el.children].filter((b) => b.offsetWidth); return l.length ? l.at(-1).offsetLeft + l.at(-1).offsetWidth - l[0].offsetLeft : 0; };
     for (const more of ['tight', 'closer', ...spare]) { const css = getComputedStyle(foot), out = parseFloat(getComputedStyle(near).marginInlineStart) + parseFloat(getComputedStyle(far).marginInlineEnd); if (wide(near) + wide(far) + (root.classList.contains('closer') ? 6 : root.classList.contains('tight') ? wordsRoom : middle) * geo.scale <= foot.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - out) return; if (more.classList) more.classList.add('aside'); else root.classList.add(more); }   // out: the words begin at the edge, so the room around the first and the last stands outside it
   }
-  const full = new ResizeObserver(() => { if (!dead) { roomy(); brief(); } }); full.observe(foot.children[0]); full.observe(far);
+  const full = new ResizeObserver(() => { if (!dead && !parked) { roomy(); brief(); } }); full.observe(foot.children[0]); full.observe(far);
   // Only while something comes to stand beside the page: at any other time a new width or a new face leaves the page where you have it.
   let making = false;
   function besides(show) {
@@ -127,12 +127,17 @@ export function mount(host, route, ctx) {
       anchored = null; anchored = { ...stood(), top: view.scrollDOM.scrollTop };   // the place it has now, not the one it was led away from
     }
   }
-  function dress(where) { if (!view) { measure(); return; } requestAnimationFrame(() => fits(foot, status)); if (aimed) return again(); const uncut = making, { from, off } = where?.from <= st().doc.length ? where : stood(); anchored = { top: view.scrollDOM.scrollTop, from, off }; dressing = true; measure(); view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
+  function dress(where) { if (!view) { measure(); return; } requestAnimationFrame(() => fits(foot, status)); if (aimed) return again(); const prev = geo, uncut = making, { from, off } = where?.from <= st().doc.length ? where : stood(); measure();
+    if (!where && prev && prev.measure === geo.measure && prev.line === geo.line && prev.write === geo.write && prev.narrow === geo.narrow) {
+      requestAnimationFrame(() => { if (dead) return; if (uncut) keepHeadingInView(); sides.dress(); sides.soon(); panelWidth(); paint(); days?.draw(); }); return;
+    }
+    anchored = { top: view.scrollDOM.scrollTop, from, off }; dressing = true; view.requestMeasure();
+    if (from < view.viewport.from || from > view.viewport.to) view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
     // At once, not only with the next frame: a press in between would find the words of another place under it.
-    const rest = () => { if (from > st().doc.length) return; view.scrollDOM.scrollTop = view.lineBlockAt(from).top + inset() + off * geo.line; anchored = { top: view.scrollDOM.scrollTop, from, off }; if (uncut) keepHeadingInView(); }; if (shown()) { view.coordsAtPos(from); rest(); }
-    requestAnimationFrame(() => { if (dead) return; dressing = false; if (!aimed) rest(); sides.dress(); sides.soon(); panelWidth(); paint(); days?.draw(); }); }
+    const rest = () => { if (from > st().doc.length) return; const target = view.lineBlockAt(from).top + inset() + off * geo.line; if (Math.abs(target - view.scrollDOM.scrollTop) >= 1) view.scrollDOM.scrollTop = target; anchored = { top: view.scrollDOM.scrollTop, from, off }; if (uncut) keepHeadingInView(); }; if (shown()) { view.coordsAtPos(from); rest(); }
+    cancelAnimationFrame(dressFrame); dressFrame = requestAnimationFrame(() => { dressFrame = 0; if (dead) return; dressing = false; if (!aimed) rest(); sides.dress(); sides.soon(); panelWidth(); paint(); days?.draw(); }); }
   // Where the page is on its way to, until it is there: a face or a new width that comes in between does not lead it back.
-  let aimed = null, aiming = 0, glances = 0;
+  let aimed = null, aiming = 0, glances = 0, dressFrame = 0;
   function aim(a, more = 2) { aimed = a; glances = more; cancelAnimationFrame(aiming); const soon = (n) => { aiming = requestAnimationFrame(() => { if (dead) return; if (n) return soon(n - 1); if (!shown()) return; if (glances && missed(a.pos)) { view.dispatch({ effects: EditorView.scrollIntoView(Math.min(a.pos, st().doc.length), a.how) }); return aim(a, glances - 1); } aimed = null; anchored = { ...stood(), top: view.scrollDOM.scrollTop }; }); }; soon(2); }
   // The editor lets a way go when it cannot measure the place at that moment, as while the letters are being changed: then once more, unless you have turned the wheel yourself since.
   const missed = (pos) => { const r = view.coordsAtPos(Math.min(pos, st().doc.length)), b = view.scrollDOM.getBoundingClientRect(); return !r || r.bottom < b.top || r.top > b.bottom; };
@@ -207,14 +212,21 @@ export function mount(host, route, ctx) {
   const wayBack = (s) => { const says = 'Back to ' + (s.i === now()?.i ? 'where you were' : s.kind === 'chapter' && !essay ? generic(s.i, st()) : nameOf(s)), was = place.querySelector('.way-back'); if (was?.textContent === says) return was; return h('button', { type: 'button', class: 'way-back', ...(keyLabel('Alt ←') === 'Alt ←' ? keyed('Alt ←', nameOf(s)) : { title: nameOf(s) }) /* on a Mac ⌥ ← moves by a word */, onclick: goBack }, says); };
   const keepPlace = (s) => { store.set(PLACE, { n: s.n, kind: s.kind, at: st().selection.main.head - s.pos }); if (mine) store.set(WROTE, inChapter(Math.min(left, st().doc.length))); if (s.kind === 'chapter') store.set('last.studio', ms.id + '/' + two(s.n)); };
   const stateAt = (pos = st().selection.main.head) => { const s = section(st(), indexAt(st(), Math.min(pos, st().doc.length))); return s ? { hash: `#studio/${ms.id}/${two(s.n)}`, state: { n: s.n, kind: s.kind, at: Math.max(0, Math.min(pos, st().doc.length) - s.pos) } } : null; };
+  function tellFoot() {
+    if (dead || !view) return;
+    const s = now(); if (!s) return;
+    const t = s.kind === 'chapter' && draft.more.get(s.n)?.target, bits = [], some = chosen(); if (some) bits.push(`${num(some)} chosen`);
+    const long = bits.length; if (s.kind === 'chapter') { const n = words(s); bits.push(t ? `${num(n)} of ${num(t)}` : `${num(n)} ${n === 1 ? 'word' : 'words'}`); }
+    const d = share(); if (d && today() !== null) bits.push(`${num(today())} of ${num(d)} today`);
+    if (!days?.open) told(nameOf(s), bits.join(AND), [...bits.slice(long)]);
+  }
   function tell() {
     if (telling) return; telling = setTimeout(tellNow, 250);
   }
   const closing = () => { if (telling) { clearTimeout(telling); tellNow(); } }; addEventListener('alexandria:closing', closing);   // store.js
   function tellNow() {
-      telling = 0; if (dead || !view) return; const s = now(); if (!s) return; const t = s.kind === 'chapter' && draft.more.get(s.n)?.target, bits = [], some = chosen(); if (some) bits.push(`${num(some)} chosen`);
-      const long = bits.length; if (s.kind === 'chapter') { const n = words(s); bits.push(t ? `${num(n)} of ${num(t)}` : `${num(n)} ${n === 1 ? 'word' : 'words'}`); } const d = share(); if (d && today() !== null) bits.push(`${num(today())} of ${num(d)} today`);
-      if (!days?.open) told(nameOf(s), bits.join(AND), [...bits.slice(long)]); paint();
+      telling = 0; if (dead || parked || !view) return; const s = now(); if (!s) return;
+      tellFoot(); paint();
       keepPlace(s); if (s.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(s.n)}`, { state: { n: s.n, kind: s.kind, at: Math.max(0, st().selection.main.head - s.pos) } });
   }
   // What the foot offers goes away with its message: a keyboard that stood on it goes into the panel or line that is open, and to the text when none is.
@@ -268,16 +280,16 @@ export function mount(host, route, ctx) {
   function wake() { away(false); clearTimeout(resting); clearTimeout(typing); typing = 0; }
   function wrote() { if (!typing && !root.classList.contains('away')) typing = setTimeout(() => { typing = 0; if (!dead && !busy()) away(true); }, REST); }
   root.addEventListener('pointerdown', () => { tabbed = false; }, true);
-  let px = 0, py = 0; const onMove = (e) => { if (e.pointerType === 'touch' || (e.pointerType === 'pen' && e.buttons)) return; /* a finger is never quite still: see onTap */ if (Math.abs(e.clientX - px) + Math.abs(e.clientY - py) > 6) { px = e.clientX; py = e.clientY; wake(); } }; document.addEventListener('pointermove', onMove, { passive: true });
+  let px = 0, py = 0; const onMove = (e) => { if (parked || e.pointerType === 'touch' || (e.pointerType === 'pen' && e.buttons)) return; /* a finger is never quite still: see onTap */ if (Math.abs(e.clientX - px) + Math.abs(e.clientY - py) > 6) { px = e.clientX; py = e.clientY; wake(); } }; document.addEventListener('pointermove', onMove, { passive: true });
   // A finger comes down without having moved. What it brings back can be pressed a moment later: the tap itself, and the second of a double one, belong to the page. Where there is no text under it, the caret stays.
   // On a slow computer the second one is heard late: what counts is when the finger came down.
   page.addEventListener('wheel', () => { if (type.lone) wake(); }, { passive: true });   // to read again what you wrote is to see it
   // What stands beside the page, and every control in the bar, the foot, or the way back, answers on the first press —
   // even while hidden or coming back into sight. A tap on the paper or hidden margin still only wakes the page.
-  const CHROME = '#head, #ways, .read-foot, .read-thread, .way-back, [data-nav]';
+  const CHROME = '#head, #ways, .read-foot, .read-thread, .way-back, .desk-panel, .page-panel, :not(html)[data-nav]';
   const onChrome = (e) => !!e.target?.closest?.(CHROME);
-  let tapped = -Infinity; const twice = (e) => e.timeStamp - tapped < 500, hidden = (e) => root.classList.contains('away') || root.classList.contains('waking') || twice(e), onDown = (e) => { if (onChrome(e)) { wake(); return; } if (hidden(e) && view?.hasFocus && !e.target.closest?.('.cm-content, .desk-beside :is(input, textarea)')) e.preventDefault(); }; document.addEventListener('mousedown', onDown, true);
-  let waking = 0; const onTap = (e) => { if (onChrome(e)) { wake(); return; } if (!root.classList.contains('away')) { if (e.detail && twice(e) && !e.target.closest?.('.cm-content, .desk-beside')) { e.preventDefault(); e.stopImmediatePropagation(); } return; } tapped = e.timeStamp; root.classList.add('waking'); clearTimeout(waking); waking = setTimeout(() => root.classList.remove('waking'), 500); wake(); }; document.addEventListener('click', onTap, true);
+  let tapped = -Infinity; const twice = (e) => e.timeStamp - tapped < 500, hidden = (e) => root.classList.contains('away') || root.classList.contains('waking') || twice(e), onDown = (e) => { if (parked) return; if (onChrome(e)) { wake(); return; } if (hidden(e) && view?.hasFocus && !e.target.closest?.('.cm-content, .desk-beside :is(input, textarea)')) e.preventDefault(); }; document.addEventListener('mousedown', onDown, true);
+  let waking = 0; const onTap = (e) => { if (parked) return; if (onChrome(e)) { wake(); return; } if (!root.classList.contains('away')) { if (e.detail && twice(e) && !e.target.closest?.('.cm-content, .desk-beside')) { e.preventDefault(); e.stopImmediatePropagation(); } return; } tapped = e.timeStamp; root.classList.add('waking'); clearTimeout(waking); waking = setTimeout(() => root.classList.remove('waking'), 500); wake(); }; document.addEventListener('click', onTap, true);
 
   // ---- contents, find, type ----
   const press = (b, yes) => b?.setAttribute('aria-expanded', String(yes)), refocus = (from) => { if (from?.isConnected && foot.contains(from)) from.focus({ preventScroll: true }); else view?.focus(); };
@@ -345,19 +357,45 @@ export function mount(host, route, ctx) {
     }
   }
   const line = makeTypeLine({ host: root, face: faceOptions, more: () => aloud?.choice(), get: () => type, choices: [['curl', 'Curly quotes'], ['held', 'Hold the line'], ['lone', 'Only the paragraph'], ...(ctx.near ? [['near', 'While you write']] : [])], set: (t) => { const c = t.curl !== type.curl; type = { ...type, ...t }; store.set('type.studio', type); if (c) ed.setCurl(type.curl); desk?.near.retune(); dress(); if (type.held) requestAnimationFrame(hold); }, onClose: (from) => { press(buttons.type, false); refocus(from); } });
-  const shut = (but) => { asked = null; sides?.still(); closeExport(true); if (but !== contents && !contents?.embedded) contents?.close(); if (but !== people) people?.close(); if (but !== find) find?.close(); if (but !== versions) versions?.close(); if (but !== days) days?.close(); if (but !== line) line.close(); if (but !== desk?.sources) desk?.sources.close(); if (but !== desk?.suggest) desk?.suggest.close(); };
+  const shut = (but) => { asked = null; pendingKeys = []; sides?.still(); closeExport(true); if (but !== contents && !contents?.embedded) contents?.close(); if (but !== people) people?.close(); if (but !== find) find?.close(); if (but !== versions) versions?.close(); if (but !== days) days?.close(); if (but !== line) line.close(); if (but !== desk?.sources) desk?.sources.close(); if (but !== desk?.suggest) desk?.suggest.close(); };
   const work = draft => { if (desk) { ctx.letGo?.(); shut(null); wake(); onPage(() => draft ? desk.asked.draft(draft) : desk.asked.begin()); } };
-  const uncover = () => { asked = null; people?.close(true); days?.close(); if (versions?.covers) versions.close(); }, onPage = (fn) => { uncover(); fn(); };
+  const uncover = () => { asked = null; pendingKeys = []; people?.close(true); days?.close(); if (versions?.covers) versions.close(); }, onPage = (fn) => { uncover(); fn(); };
   // Whatever changes the words, or goes to a place in them, does it where you can see it. Not the words of a note you had just written, nor what comes from the archive.
   const seen = (t) => (t.docChanged || t.selection || t.isUserEvent('suggestion')) && t.annotation(Transaction.addToHistory) !== false && !['input.note', 'delete.note', 'structure.kept'].some((x) => t.isUserEvent(x));
   // People, Versions, Days and the second chapter are fetched when you first open them, or once the Studio has stood open for a
   // moment. Until one is there nothing on the page changes; its key pressed again opens it once, and whatever else you do holds.
-  let later = {}, asked = null; const fetched = (load, make) => { let coming = null; return () => coming ??= load().then((m) => { if (!dead) make(m); }).catch((e) => { coming = null; throw e; }); };
+  let later = {}, asked = null, pendingKeys = []; const fetched = (load, make) => { let coming = null; return () => coming ??= load().then((m) => { if (!dead) make(m); }).catch((e) => { coming = null; throw e; }); };
   const still = (mine) => asked === mine && !dead, soon = () => { if (!dead) for (const f of [...Object.values(later), beside?.prepare]) f?.().catch(() => { /* asked for again when you open it */ }); };
+  function flushPending(queued) {
+    if (!queued.length) return;
+    const at = document.activeElement;
+    if (!at || !root.contains(at) || view?.contentDOM.contains(at) || !at.matches?.('input:not([type=button]):not([type=checkbox]):not([type=radio]), textarea')) return;
+    const end = at.value.length;
+    at.value += queued.join('');
+    at.setSelectionRange(end + queued.length, end + queued.length);
+    at.dispatchEvent(new Event('input', { bubbles: true }));
+  }
   function toggle(what, by, more) {
-    if (!view) return; asked = null; if (later[what] && !{ people, versions, days }[what]) { const mine = asked = {}; later[what]().then(() => still(mine) && toggle(what, by, more), () => still(mine) && say((buttons[what]?.textContent || (what[0].toUpperCase() + what.slice(1))) + ' could not be opened.')); return; }
+    if (!view) return; asked = null; pendingKeys = [];
+    if (later[what] && !{ people, versions, days }[what]) {
+      if (view.hasFocus) view.contentDOM.blur();
+      else if (document.activeElement && page.contains(document.activeElement)) document.activeElement.blur();
+      const mine = asked = {};
+      later[what]().then(() => {
+        if (!still(mine)) return;
+        const queued = pendingKeys.splice(0);
+        toggle(what, by, more);
+        flushPending(queued);
+      }, () => {
+        if (!still(mine)) return;
+        asked = null; pendingKeys = [];
+        say((buttons[what]?.textContent || (what[0].toUpperCase() + what.slice(1))) + ' could not be opened.');
+        if (document.activeElement === document.body) view.focus();
+      });
+      return;
+    }
     const x = { contents, people, find, versions, days, type: line, sources: desk?.sources, suggest: desk?.suggest }[what]; if (!x) return;
-    if (what === 'contents' && contents.embedded) { wake(); if (more === 'notes') contents.setTab('notes', true); else if (more) contents.show(by, more); else contents.focus(); return; }
+    if (what === 'contents' && contents.embedded) { wake(); ctx.reveal?.(); if (more === 'notes') contents.setTab('notes', true); else if (more) contents.show(by, more); else contents.focus(); return; }
     if (x.open && !more) return x.close(); shut(x); wake(); x.show(by, more); press(buttons[what], true);
   }
 
@@ -396,24 +434,39 @@ export function mount(host, route, ctx) {
       .then((r) => (r?.notes || []).map((n) => ({ name: n.title || String(n.path || '').split('/').pop().replace(/\.md$/i, ''), by: 'This chapter', note: n.path })))
       .catch(() => []);
   };
+  let asideOrder = [];
+  const noteAside = (kind) => { asideOrder = [...asideOrder.filter((k) => k !== kind), kind]; };
+  function closeLastAside() {
+    const live = { ask: () => Boolean(desk?.asked?.open), beside: () => Boolean(beside?.open) };
+    for (let i = asideOrder.length - 1; i >= 0; i--) {
+      const k = asideOrder[i];
+      if (!live[k]?.()) { asideOrder.splice(i, 1); continue; }
+      asideOrder.splice(i, 1);
+      if (k === 'ask') { desk.asked.close(); view?.focus(); return true; }
+      if (k === 'beside') { beside.close(); view?.focus(); return true; }
+    }
+    if (live.ask()) { desk.asked.close(); view?.focus(); return true; }
+    if (live.beside()) { beside.close(); view?.focus(); return true; }
+    return false;
+  }
   const beside = ctx.reader && makeBeside({ project: ms.id, page: leaf, host, root, ctx: ctx.reader, store, chapterNotes, scale: () => ctx.scale?.() || 1, get: () => draft.meta.beside, set: (v) => draft.patch({ beside: v }).catch(() => say('It could not be kept for next time.')), quote: (q) => desk?.quote ? desk.quote(q) : take(q), onClose: (from) => { press(buttons.beside, beside.open); store.set('beside.' + ms.id, beside.open); refocus(from); } });
-  function readAt(id, to, opts) { if (beside.editing?.() || (opts?.focus === false && beside.whole?.())) return; if (opts?.focus !== false) shut(null); wake(); besides(() => beside.at(id, to, opts)); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
+  function readAt(id, to, opts) { if (beside.editing?.() || (opts?.focus === false && beside.whole?.())) return; if (opts?.focus !== false) shut(null); wake(); noteAside('beside'); besides(() => beside.at(id, to, opts)); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
   // What a link in the page names stands beside it: your note, or the chapter it has become.
   async function follow(target) {
     if (/^(https?|mailto):/i.test(target)) { window.open(target, '_blank', 'noopener'); return; }
     let r; try { r = await ctx.api('GET', '/api/notes/resolve?' + new URLSearchParams({ target })); } catch { return say('That note could not be looked for.'); }
     if (dead) return; const path = r.resolvedPath, [id, n] = r.chapter?.id.split('/') || [];
     const called = target.split('#')[0].trim().toLowerCase(), own = !path && !id && called && sections(st()).find((x) => x.kind === 'chapter' && x.title.trim().toLowerCase() === called);   // a chapter you have made here
-    if (own && beside) { shut(null); wake(); besides(() => beside.bring({ chapter: own.n })); press(buttons.beside, true); store.set('beside.' + ms.id, true); return; }
+    if (own && beside) { shut(null); wake(); noteAside('beside'); besides(() => beside.bring({ chapter: own.n })); press(buttons.beside, true); store.set('beside.' + ms.id, true); return; }
     if (!path && !id) return say(`No note is called ${target.split('#')[0].split('/').pop() || target}.`);
     if (!beside || (!path && id !== ms.id)) return ctx.go(path ? '#human-memory/n/' + path.split('/').map(encodeURIComponent).join('/') : '#studio/' + r.chapter.id);
-    shut(null); wake(); besides(() => beside.bring(path ? { note: path } : { chapter: Number(n) })); press(buttons.beside, true); store.set('beside.' + ms.id, true);
+    shut(null); wake(); noteAside('beside'); besides(() => beside.bring(path ? { note: path } : { chapter: Number(n) })); press(buttons.beside, true); store.set('beside.' + ms.id, true);
   }
   // Opened or closed by another hand than yours: you go on typing where you were. True if that changed anything. both: only
   // where there is room for the book and the page, as when the Studio opens. The room is measured around the Studio: what the
   // book comes back for still takes some of it.
   function stand(yes, both = false) { if (!view || !beside || beside.open === yes || (yes && both && host.parentElement.clientWidth < 1000 * (ctx.scale?.() || 1))) return false; const held = document.activeElement, there = beside.el.contains(held); if (yes) next(null, there); else beside.close(); if (!there) held?.focus?.({ preventScroll: true }); return true; }
-  function next(by, to) { if (!view) return; if (beside.open) { beside.close(); return ctx.announce?.('The notes are closed.'); } shut(null); wake(); besides(() => beside.show(by, to, { fresh: by === buttons.beside })); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
+  function next(by, to) { if (!view) return; if (beside.open) { beside.close(); return ctx.announce?.('The notes are closed.'); } shut(null); wake(); noteAside('beside'); besides(() => beside.show(by, to, { fresh: by === buttons.beside })); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
   // A quotation goes in where the caret is: within the line when it is short, on its own when it is long or verse.
   function take({ text }) {
     const long = /\n/.test(text) || text.split(/\s+/).length > 40; let at = st().selection.main.to; const s = section(st(), indexAt(st(), at)); if (s.kind !== 'chapter') return say('A part has no text of its own.'); let gap = ''; if (at < s.body) ({ at, gap } = begun(st(), s)); let insert = '“' + text + '”';
@@ -446,18 +499,53 @@ export function mount(host, route, ctx) {
   function key(e) {
     if (dead || !view || (e.target.closest?.('.faces') && !e.altKey && !e.ctrlKey && !e.metaKey) || ctx.over?.(e) || (e.key.length === 1 && e.getModifierState?.('AltGraph'))) return false; /* AltGr types a sign */
     if (exportBox) { if (e.key === 'Escape') { closeExport(); return true; } if (round(e)) return true; if (exportPress?.key?.(e)) return true; return !exportBox.contains(e.target); }
+    if (e.key === 'Escape' && menuOpen()) { closeMenu(); return true; }
     if (selection?.key(e)) return true;
-    if (desk?.pictures.key(e)) return true; if (macsPress(e)) return false; if (e.key === 'Escape') asked = null;
+    if (desk?.pictures.key(e)) return true; if (macsPress(e)) return false;
+    if (asked) {
+      if (e.key === 'Escape') { asked = null; pendingKeys = []; if (document.activeElement === document.body) view.focus(); return true; }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && (document.activeElement === document.body || document.activeElement === root)) {
+        if (e.key === 'Backspace') { pendingKeys.pop(); return true; }
+        if (e.key.length === 1) { pendingKeys.push(e.key); return true; }
+      }
+    }
     if (round(e)) return true;
     if (optionWrites(e) && (e.key.length === 1 || e.key === 'Dead')) return false; if (beside?.key(e)) return true; if (beside?.holds(e)) return false;
     const alt = altKey(e), cap = e.altKey && e.metaKey && /^Key([A-Z])$/.exec(e.code || '')?.[1];   // ⌥ changes what a Mac says even beside ⌘
     const k = alt ? 'alt+' + alt : [(e.ctrlKey || e.metaKey) && 'mod', e.altKey && 'alt', (cap || e.key).toLowerCase()].filter(Boolean).join('+');
-    if (e.key === 'Escape' && root.contains(e.target) && !e.target.closest?.('.tp-names')) { if (line.open) { line.close(); return true; } if (foot.contains(e.target)) { const p = [contents?.embedded ? null : contents, people, find, versions, days, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } } if (!only && (sides?.hush(e.target) || desk?.near.hush(e.target))) return true; if (desk?.near.holds(e.target)) return false; const { main } = st().selection, chose = !only && e.target === view.contentDOM && !main.empty; if (chose) view.dispatch({ selection: { anchor: main.head } }); if (!only && root.classList.contains('away')) { wake(); return view.hasFocus; } if (!chose) setTimeout(() => { const s = now(); if (!dead && s && document.activeElement === document.body) ctx.announce?.(nameOf(s)); }); return chose; }   // you have left the words: where you are is said. In a note, Esc leads back to the text at once; what you had chosen, or Find for you, is let go first and the caret stays
-    if (e.key === 'Escape' && e.target === document.body) { const p = [contents?.embedded ? null : contents, people, find, versions, days, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } if (only) { onlyPage(false); return true; } if (sides?.hush(page)) return true; }   // what you pressed last has gone, and the panel is still open
+    if (e.key === 'Escape' && !e.target.closest?.('.tp-names')) {
+      if (line.open) { line.close(); return true; }
+      if (desk?.suggest?.open) { desk.suggest.close(); return true; }
+      const ownEsc = [contents?.embedded ? null : contents?.el, people?.el, find?.el, versions?.el, versions?.then, days?.el, desk?.sources?.el, desk?.asked?.el].some((el) => el?.contains?.(e.target)) || Boolean(e.target.closest?.('.ch-plan-slot'));
+      if (!ownEsc) {
+        const cover = [people, days, versions, desk?.sources, contents?.embedded ? null : contents].find((x) => x?.open);
+        if (cover) { cover.close(); return true; }
+        if (root.contains(e.target)) {
+          if (!only && (sides?.hush(e.target) || desk?.near.hush(e.target))) return true;
+          if (desk?.near.holds(e.target)) return false;
+          if (desk?.citingOpen) return false;
+          if (desk?.hushSuggestion?.()) return true;
+          const { main } = st().selection, chose = !only && e.target === view.contentDOM && !main.empty;
+          if (chose) { view.dispatch({ selection: { anchor: main.head } }); if (root.classList.contains('away')) wake(); return true; }
+        }
+        if (find?.open) { find.close(true); return true; }
+        if (!only && closeLastAside()) { wake(); return true; }
+        if (e.target === document.body) {
+          if (only) { onlyPage(false); return true; }
+          if (sides?.hush(page)) return true;
+          return false;
+        }
+        if (root.contains(e.target)) {
+          if (!only && root.classList.contains('away')) { wake(); return view.hasFocus; }
+          setTimeout(() => { const s = now(); if (!dead && s && document.activeElement === document.body) ctx.announce?.(nameOf(s)); });
+        }
+      }
+      return false;
+    }
     if (k === 'alt+arrowleft' && !optionWrites(e) && !history.state?.besideNote && goBack()) return true;
-    const back = e.shiftKey && (k === 'f3' || k === 'mod+g'); if (!doing[k] || (e.shiftKey && !back && k !== 'alt+a') || (k === 'mod+enter' && !view.hasFocus)) return false; desk?.pictures.back(); doing[k](back); return true;   // a chapter begins where you write; in a panel or a note the same keys are theirs
+    const back = e.shiftKey && (k === 'f3' || k === 'mod+g'); if (!doing[k] || (e.shiftKey && !back) || (k === 'mod+enter' && !view.hasFocus)) return false; desk?.pictures.back(); doing[k](back); return true;   // a chapter begins where you write; in a panel or a note the same keys are theirs
   }
-  let tabbed = false; const onKey = (e) => { tabbed = e.key === 'Tab'; if (!e.defaultPrevented && key(e)) { e.preventDefault(); e.stopImmediatePropagation(); } }; document.addEventListener('keydown', onKey, true);
+  let tabbed = false; const onKey = (e) => { if (parked) return; tabbed = e.key === 'Tab'; if (!e.defaultPrevented && key(e)) { e.preventDefault(); e.stopImmediatePropagation(); } }; document.addEventListener('keydown', onKey, true);
 
   // ---- read aloud ----
   let aloud = null, draftVoice = null, voicePage = null, drawing = 0;
@@ -477,7 +565,7 @@ export function mount(host, route, ctx) {
     keepUp(u);
     if ((asked || days?.open || versions?.covers) && u.transactions.some(seen)) uncover();
     if (u.docChanged && draft && chapterless()) queueMicrotask(aChapter); // an undo history kept from before it was so
-    draft.changed(u); draftVoice?.changed(u); if (aloud && !drawing) drawing = requestAnimationFrame(() => { drawing = 0; if (!dead) aloud.draw(); }); sides?.update(u); if (view && u.selectionSet) atName(); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: u.transactions.some((t) => t.isUserEvent('structure')) ? 96 : 5 } }); if (u.docChanged || u.selectionSet) tell();
+    draft.changed(u); draftVoice?.changed(u); if (aloud && !drawing) drawing = requestAnimationFrame(() => { drawing = 0; if (!dead) aloud.draw(); }); sides?.update(u); if (view && u.selectionSet) atName(); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: u.transactions.some((t) => t.isUserEvent('structure')) ? 96 : 5 } }); if (u.docChanged || u.selectionSet) { const s = now(); if (s && s.end - s.body < 60000) tellFoot(); tell(); }
     if (u.docChanged) { contents?.later(); find?.later(); if (u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('undo') || t.isUserEvent('redo'))) { wrote(); voicePage?.wrote(); } }
     if (type.held && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || (t.isUserEvent('select') && !t.isUserEvent('select.pointer')))) requestAnimationFrame(() => !dead && !find.open && hold());
   }
@@ -487,12 +575,12 @@ export function mount(host, route, ctx) {
   function showNote(s) {
     const path = typeof s === 'string' ? s : s.path;
     if (!beside) return ctx.go('#human-memory/n/' + path.split('/').map(encodeURIComponent).join('/'));
-    shut(null); wake(); besides(() => beside.bring({ note: path }, typeof s === 'string' ? undefined : s)); press(buttons.beside, true); store.set('beside.' + ms.id, true);
+    shut(null); wake(); noteAside('beside'); besides(() => beside.bring({ note: path }, typeof s === 'string' ? undefined : s)); press(buttons.beside, true); store.set('beside.' + ms.id, true);
   }
   async function start() {
-    measure(); draft = await openDraft(ms.id, { api: ctx.api, local: ctx.local, apply: (s) => view.dispatch(s), onTrouble: (t) => { hush(); if (!t) ctx.announce?.('Saved.'); }, onMeta: (m, others) => { if (named.textContent !== m.title) { named.textContent = m.title; if (view) { view.dispatch({ effects: RENAMED.of(null) }); tell(); } } if (draftVoice) draftVoice.title = m.title; ctx.kept?.(m); if (others) contents?.later(); }, onKept: () => ctx.unsaved?.(), onSaved: () => { noteDay(1200); desk?.asked?.kept(); }, meet: (...a) => desk?.asked?.meet(...a) ?? null, onOutside: () => say('A chapter was changed somewhere else. Both texts are kept.') }); if (dead) return draft.close();
-    desk = ctx.desk?.({ showNote, id: ms.id, root, essay, view: () => view, meta: () => draft.meta, patch: (what) => draft.patch(what), say, hush, saying: () => foot.classList.contains('saying'), words, announce: ctx.announce, printed: () => sides?.soon(), width: leftRoom, scale: () => geo.scale, see: (pos) => go(pos, { focus: false }), readAt, open: (what, more) => toggle(what, null, more), closed: (from, what = 'sources') => { press(buttons[what], false); refocus(from); }, dock, narrow: () => geo.narrow, sides: () => sides, save: () => draft.save(), follow: () => draft.check(true), title: (n) => { const s = n && sectionOf(st(), 'chapter', n); return s ? nameOf(s) : draft.meta.title || ms.title; }, worked: (n) => { buttons.ask.textContent = 'Ask' + (n ? ' ' + n : ''); roomy(); }, to: (pos) => { sides?.still(); go(pos); }, told: (n) => { buttons.suggest.hidden = !n; buttons.suggest.textContent = n === 1 ? '1 edit' : `${n} edits`; roomy(); } }); await desk?.pictures.learn(draft.doc); if (dead) return;
-    plans = makePlanCards({ msId: ms.id, api: ctx.api, draft, view: () => view, say, scrollTo: (pos) => { const a = { pos, how: { y: 'start', yMargin: 48 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); }, onPlansChange: () => contents?.later(), onReturnFocus: () => view?.focus() });
+    measure(); draft = await openDraft(ms.id, { api: ctx.api, local: ctx.local, initialDraft: ctx.initialDraft, apply: (s) => view.dispatch(s), onTrouble: (t) => { hush(); if (!t) ctx.announce?.('Saved.'); }, onMeta: (m, others) => { if (named.textContent !== m.title) { named.textContent = m.title; if (view) { view.dispatch({ effects: RENAMED.of(null) }); tell(); } } if (draftVoice) draftVoice.title = m.title; ctx.kept?.(m); if (others) contents?.later(); }, onKept: () => ctx.unsaved?.(), onSaved: () => { noteDay(1200); desk?.asked?.kept(); }, meet: (...a) => desk?.asked?.meet(...a) ?? null, onOutside: () => say('A chapter was changed somewhere else. Both texts are kept.') }); if (dead) return draft.close();
+    desk = ctx.desk?.({ showNote, id: ms.id, root, essay, view: () => view, meta: () => draft.meta, patch: (what) => draft.patch(what), say, hush, saying: () => foot.classList.contains('saying'), words, announce: ctx.announce, printed: () => sides?.soon(), width: leftRoom, scale: () => geo.scale, see: (pos) => go(pos, { focus: false }), readAt, open: (what, more) => toggle(what, null, more), closed: (from, what = 'sources') => { press(buttons[what], false); refocus(from); }, onAskOpen: () => noteAside('ask'), dock, narrow: () => geo.narrow, sides: () => sides, save: () => draft.save(), follow: () => draft.check(true), title: (n) => { const s = n && sectionOf(st(), 'chapter', n); return s ? nameOf(s) : draft.meta.title || ms.title; }, worked: (n) => { buttons.ask.textContent = 'Ask' + (n ? ' ' + n : ''); roomy(); }, to: (pos) => { sides?.still(); go(pos); }, told: (n) => { buttons.suggest.hidden = !n; buttons.suggest.textContent = n === 1 ? '1 edit' : `${n} edits`; roomy(); } }); await desk?.pictures.learn(draft.doc); if (dead) return;
+    plans = makePlanCards({ msId: ms.id, api: ctx.api, draft, view: () => view, say, onOpen: () => { cancelAnimationFrame(aiming); aimed = null; anchored = null; }, scrollTo: (pos) => { const a = { pos, how: { y: 'start', yMargin: 48 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); }, onPlansChange: () => contents?.later(), onReturnFocus: () => view?.focus() });
     ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, newN: () => draft.newN(), curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, titled, refs, cites: (state) => desk?.printed?.all(state), picture: desk?.pictures.draw, follow, onChange: update, extensions: [hits, clear, lone, plans.ext, desk?.extensions || [], blank(() => draft.meta)] }); view = ed.view;
     aChapter();
     selection = selectionBar({ root, view, say, enabled: () => !only && store.get('studio.selectionBar', true), ask: desk ? () => { shut(null); wake(); onPage(() => desk.asked.beginSelection()); } : null, note: () => onPage(() => sides.note()) });
@@ -513,34 +601,37 @@ export function mount(host, route, ctx) {
       openNote: (p) => {
         if (!beside) return ctx.go?.('#human-memory/n/' + p.split('/').map(encodeURIComponent).join('/'));
         if (!contents?.embedded && host.clientWidth < 1500 * (ctx.scale?.() || 1)) contents?.close(true);
-        wake(); beside.bring({ note: p }); press(buttons.beside, true); store.set('beside.' + ms.id, true);
+        wake(); noteAside('beside'); beside.bring({ note: p }); press(buttons.beside, true); store.set('beside.' + ms.id, true);
       },
       newNote: (called = '') => {
         if (!beside) return ctx.go?.('#human-memory/new');
         if (!contents?.embedded && host.clientWidth < 1500 * (ctx.scale?.() || 1)) contents?.close(true);
-        wake(); beside.bring({ called }); press(buttons.beside, true); store.set('beside.' + ms.id, true);
+        wake(); noteAside('beside'); beside.bring({ called }); press(buttons.beside, true); store.set('beside.' + ms.id, true);
       },
       openTool: (what) => (what === 'export' ? openExport() : toggle(what)),
       bringDraft: ctx.bring,
       bringNotes: '#human-memory/movein',
+      triggers: () => [buttons.contents, status],
       onLayout: syncDrawer,
-      onClose: (from) => { press(buttons.contents, false); refocus(from); },
+      onClose: (from, info) => { press(buttons.contents, false); if (info?.restoreFocus !== false) refocus(from); },
     }); find = makeFind({ ...room, onClose: (from) => { press(buttons.find, false); refocus(from); } });
-    const out = (what) => (from) => { press(buttons[what], false); refocus(from); };
+    const out = (what) => (from, opts) => { press(buttons[what], false); if (opts?.focus !== false) refocus(from); };
     later = {
-      people: fetched(() => Promise.all([import('./people.js'), looks('people', 'aloud'), ctx.coming?.('strand')?.catch(() => { /* then the plain one */ })]), ([m]) => { people = m.makePeople({ ...room, newNote: beside && ((called, cast) => { shut(null); wake(); besides(() => beside.bring({ called, cast })); press(buttons.beside, true); store.set('beside.' + ms.id, true); }), api: ctx.api, id: ms.id, store, scale: () => geo.scale, slot: ctx.slot || ((_name, el, c, plain) => plain(el, c)), coming: ctx.coming, agents: ctx.agents, open: () => { if (!people.open) toggle('people'); }, onClose: out('people') }); }),
+      people: fetched(() => Promise.all([import('./people.js'), looks('people', 'aloud'), ctx.coming?.('strand')?.catch(() => { /* then the plain one */ })]), ([m]) => { people = m.makePeople({ ...room, newNote: beside && ((called, cast) => { shut(null); wake(); noteAside('beside'); besides(() => beside.bring({ called, cast })); press(buttons.beside, true); store.set('beside.' + ms.id, true); }), api: ctx.api, id: ms.id, store, scale: () => geo.scale, slot: ctx.slot || ((_name, el, c, plain) => plain(el, c)), coming: ctx.coming, agents: ctx.agents, open: () => { if (!people.open) toggle('people'); }, onClose: out('people') }); }),
       versions: fetched(() => import('./versions.js'), (m) => { versions = m.makeVersions({ ...room, onClose: out('versions') }); }),
       days: fetched(() => import('./days.js'), (m) => { days = m.makeDays({ host: page, num, scale: () => ctx.scale?.() || 1, load: async () => { await draft.save(); const got = await draft.days(), { words } = goals(); return { ...got, target: words ? { left: Math.max(0, words - got.words) } : null }; }, foot: (...t) => { root.classList.toggle('dayed', t.length > 0); if (t.length) told(...t); else tell(); }, open: (day, n) => toggle('versions', null, { day, n, back: () => toggle('days', null, day) }), onClose: out('days') }); }),
     };
-    await draft.start(st()); if (dead) return; plans.load(); speaking(); const wrote = stands(store.get(WROTE, null)), was = stands(store.get(PLACE, null)); landing(route, false); if (!route.arg && now()?.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(now().n)}`); mine = wrote === null ? 0 : 40; left = wrote ?? was ?? st().selection.main.head; noteDay(300); aloud?.start(); sides.dress(); sides.place(); paint(); tell(); desk?.start(); ctx.opened?.(sides.P); arranged(); if (beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { beside.show(null, false); press(buttons.beside, true); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); for (const by of ['wheel', 'touchmove']) view.scrollDOM.addEventListener(by, () => { glances = 0; }, { passive: true }); if (draft.trouble) hush(); (window.requestIdleCallback || setTimeout)(soon); firstWords(view, ms, store, entitle);
-    if (route.query?.get?.('line') || route.query?.get?.('at')) clearTableTyping();
-    else consumeTableTyping(view, ms.id, now()?.n);
-    const wantPanel = route.query?.get?.('panel'), wantItem = route.query?.get?.('item'), wantAsked = route.query?.get?.('asked');
-    if (wantAsked && desk?.asked?.showId) desk.asked.load().then(() => !dead && desk.asked.showId(wantAsked));
-    else if (wantPanel === 'notes') { contents.show(null, 'notes'); press(buttons.contents, true); }
-    else if (wantPanel === 'suggest' && wantItem && desk?.suggestFocus) desk.suggestReady?.().then(() => !dead && (desk.suggestFocus(wantItem) || toggle('suggest', buttons.suggest)));
-    else if (wantPanel && ['contents', 'people', 'versions', 'days', 'sources', 'suggest'].includes(wantPanel)) toggle(wantPanel, buttons[wantPanel]);
-    if (route.query?.has?.('plan')) { const s = now(); if (s?.kind === 'chapter') plans.open(s.n, false); }
+    await draft.start(st()); if (dead) return; if (!parked) plans.load(); speaking(); const wrote = stands(store.get(WROTE, null)), was = stands(store.get(PLACE, null)); if (!parked) { landing(route, false); if (!route.arg && now()?.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(now().n)}`); } mine = wrote === null ? 0 : 40; left = wrote ?? was ?? st().selection.main.head; noteDay(300); aloud?.start(); sides.dress(); sides.place(); paint(); tell(); desk?.start(); ctx.opened?.(sides.P); arranged(); if (!parked && beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { noteAside('beside'); beside.show(null, false); press(buttons.beside, true); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); for (const by of ['wheel', 'touchmove']) view.scrollDOM.addEventListener(by, () => { glances = 0; }, { passive: true }); if (draft.trouble) hush(); if (!parked) (window.requestIdleCallback || setTimeout)(soon); if (!parked) firstWords(view, ms, store, entitle);
+    if (!parked) {
+      if (route.query?.get?.('line') || route.query?.get?.('at')) clearTableTyping();
+      else consumeTableTyping(view, ms.id, now()?.n);
+      const wantPanel = route.query?.get?.('panel'), wantItem = route.query?.get?.('item'), wantAsked = route.query?.get?.('asked');
+      if (wantAsked && desk?.asked?.showId) desk.asked.load().then(() => !dead && desk.asked.showId(wantAsked));
+      else if (wantPanel === 'notes') { contents.show(null, 'notes'); press(buttons.contents, true); }
+      else if (wantPanel === 'suggest' && wantItem && desk?.suggestFocus) desk.suggestReady?.().then(() => !dead && (desk.suggestFocus(wantItem) || toggle('suggest', buttons.suggest)));
+      else if (wantPanel && ['contents', 'people', 'versions', 'days', 'sources', 'suggest'].includes(wantPanel)) toggle(wantPanel, buttons[wantPanel]);
+      if (route.query?.has?.('plan')) { const s = now(); if (s?.kind === 'chapter') plans.open(s.n, false); }
+    }
   }
   const bodyless = (t) => t.replace(/\[\^[^\]]*\]/g, '').replace(/[*_]{1,3}(?=\S)|(?<=\S)[*_]{1,3}/g, '').trim();
   let scrolled = 0; const onScroll = () => { if (!scrolled) scrolled = requestAnimationFrame(() => { scrolled = 0; if (dead || !shown()) return; page.classList.toggle('cut', view.scrollDOM.scrollTop > 8); if (!dressing && !aimed) anchored = { ...stood(), top: view.scrollDOM.scrollTop }; sides.P.onProgress?.(sides.P.progress = view.scrollDOM.scrollTop / Math.max(1, view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight)); }); };
@@ -565,14 +656,88 @@ export function mount(host, route, ctx) {
     if (k && (!n || (n === kept.n && store.get('last.studio', '') === r.arg))) pos = Math.min(k.end, k.pos + Math.max(0, kept.at || 0)); else if (s) pos = s.body; else { const x = sections(st()).find((x) => x.kind === 'chapter'); pos = !essay && !x.title.trim() && !st().sliceDoc(x.body, x.end).trim() ? x.head : x.body; }   // you begin with the chapter's name, and Enter goes on into the text
     const inside = section(st(), indexAt(st(), pos)); go(pos, { focus, y: inside && pos <= inside.body + 1 ? air(inside) : geo.H * .42 });
   }
-  const ro = new ResizeObserver(() => { if (geo && shown() && (page.clientWidth !== geo.W || page.clientHeight !== geo.H)) dress(); }); ro.observe(page); const wider = new ResizeObserver(() => beside?.resize()); wider.observe(host); const faces = () => { if (!dead && geo) dress(anchored); }; document.fonts.addEventListener('loadingdone', faces); const going = () => contents?.commit(); addEventListener('pagehide', going, true);
+  const ro = new ResizeObserver(() => { if (!parked && geo && shown() && (page.clientWidth !== geo.W || page.clientHeight !== geo.H)) dress(); }); ro.observe(page); const wider = new ResizeObserver(() => { if (!parked) beside?.resize(); }); wider.observe(host); const faces = () => { if (!dead && !parked && geo) dress(anchored); }; document.fonts.addEventListener('loadingdone', faces); const going = () => contents?.commit(); addEventListener('pagehide', going, true);
   const ready = start().catch((e) => { if (dead) return; run.replaceChildren(h('p', { class: 'desk-gone' }, e.status === 404 ? 'This manuscript is not in the archive.' : 'The manuscript could not be opened. ' + e.message)); });
 
+  function park(yes) {
+    parked = Boolean(yes);
+    if (parked) {
+      if (view) contents?.commit();
+      if (view && telling && !dead && now()) keepPlace(now());
+      clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(waking);
+      cancelAnimationFrame(aiming); cancelAnimationFrame(drawing);
+      shut(null); closeExport(true); selection?.hide(); desk?.asked?.close?.();
+      if (only) onlyPage(false);
+      away(false);
+      ctx.quiet?.(false); ctx.only?.(false);
+    } else if (view && !dead) {
+      plans?.load();
+      tell();
+      (window.requestIdleCallback || setTimeout)(soon);
+    }
+  }
+
+  function snapshotDraft() {
+    if (!view || !draft) return null;
+    const state = st(), all = sections(state);
+    const parts = [], chapters = [], texts = {};
+    let curPart = null, totalWords = 0;
+    const prevByN = new Map((draft.meta.chapters || []).map((c) => [Number(c.n), c]));
+    for (const s of all) {
+      if (s.kind === 'part') {
+        curPart = Number(s.n);
+        parts.push({ n: curPart, title: s.title || '' });
+      } else if (s.kind === 'chapter') {
+        const n = Number(s.n), body = bodyOf(state, s), prev = prevByN.get(n), more = draft.more.get(n);
+        const w = !draft.isTouched?.(n) && prev?.words != null ? Number(prev.words) : words(s, state);
+        totalWords += w;
+        chapters.push({
+          ...(prev || {}),
+          n,
+          title: s.title || '',
+          part: curPart,
+          words: w,
+          summary: more?.summary ?? prev?.summary ?? '',
+          target: more?.target ?? prev?.target ?? null,
+        });
+        texts[two(n)] = { text: body, rev: '' };
+      }
+    }
+    return {
+      manuscript: { ...draft.meta, parts, chapters, words: totalWords },
+      texts,
+      nextN: Math.max(Number(draft.meta.nextN || 1), ...chapters.map((c) => c.n + 1)),
+      orderRev: undefined,
+      provisional: true,
+    };
+  }
+
   return {
-    ready, key, entitle, panel: (what) => toggle(what, buttons[what]), ask: draft => (desk ? (work(draft), true) : false), name: () => toggle('contents', null, 'title'), reloadPlans: () => plans?.load(), id: ms.id, get view() { return view; }, get draft() { return draft; }, get sides() { return sides; }, get drawer() { return contents ? { el: contents.el, placeIn: (target) => contents.placeIn(target), setTab: (t, f) => contents.setTab(t, f), refreshNotes: () => contents.refreshNotes(), get open() { return contents.open; }, get embedded() { return contents.embedded; } } : null; }, only: onlyPage, clear() { asked = null; for (const x of [contents, people, find, versions, days, desk?.sources]) if (x?.open && !x?.embedded) x.close(); }, beside: { readAt, showNote, quote: (q) => desk?.quote(q), focus: () => view?.focus(), stand }, get book() { return beside; },
+    ready, key, entitle, park, snapshotDraft, panel: (what) => toggle(what, buttons[what]), ask: draft => (desk ? (work(draft), true) : false), name: () => toggle('contents', null, 'title'), reloadPlans: () => { if (!parked) plans?.load(); }, id: ms.id, get view() { return view; }, get draft() { return draft; }, get sides() { return sides; }, get drawer() { return contents ? { el: contents.el, placeIn: (target) => contents.placeIn(target), setTab: (t, f) => contents.setTab(t, f), refreshNotes: () => contents.refreshNotes(), get open() { return contents.open; }, get embedded() { return contents.embedded; } } : null; }, only: onlyPage, clear() { asked = null; for (const x of [contents, people, find, versions, days, desk?.sources]) if (x?.open && !x?.embedded) x.close(); }, beside: { readAt, showNote, quote: (q) => desk?.quote(q), focus: () => view?.focus(), stand }, get book() { return beside; },
     snapshot() { const s = view ? stateAt() : null; return s ? { state: s.state } : null; },
-    show(r) { clearTableTyping(); const id = String(r.arg || ms.id).split('/')[0]; if (id !== ms.id) return false; if (r.arg && view) { const s = now(); if (`${ms.id}/${two(s?.n ?? 0)}` !== r.arg || r.query?.get?.('at') || r.query?.get?.('line') || (r.restored && r.state && typeof r.state.at === 'number')) landing({ ...r, fresh: true }); } const wantPanel = r.query?.get?.('panel'), wantItem = r.query?.get?.('item'), wantAsked = r.query?.get?.('asked'); if (wantAsked && desk?.asked?.showId) desk.asked.load().then(() => !dead && desk.asked.showId(wantAsked)); else if (wantPanel === 'notes') { contents?.show(null, 'notes'); press(buttons.contents, true); } else if (wantPanel === 'suggest' && wantItem && desk?.suggestFocus) desk.suggestReady?.().then(() => !dead && (desk.suggestFocus(wantItem) || toggle('suggest', buttons.suggest))); else if (wantPanel === 'contents' && !contents?.open) { contents?.show(null); press(buttons.contents, true); } if (r.query?.has?.('plan')) { const s = now(); if (s?.kind === 'chapter') plans?.open(s.n, false); } return true; },
+    show(r, opts = {}) {
+      const fromTable = Boolean(opts?.fromTable);
+      if (!fromTable) clearTableTyping();
+      const id = String(r.arg || ms.id).split('/')[0];
+      if (id !== ms.id) return false;
+      if (r.arg && view) {
+        const s = now();
+        if (fromTable || `${ms.id}/${two(s?.n ?? 0)}` !== r.arg || r.query?.get?.('at') || r.query?.get?.('line') || (r.restored && r.state && typeof r.state.at === 'number')) landing({ ...r, fresh: true });
+      }
+      if (fromTable && view) {
+        if (r.query?.get?.('line') || r.query?.get?.('at')) clearTableTyping();
+        else consumeTableTyping(view, ms.id, now()?.n);
+      }
+      const wantPanel = r.query?.get?.('panel'), wantItem = r.query?.get?.('item'), wantAsked = r.query?.get?.('asked');
+      if (wantAsked && desk?.asked?.showId) desk.asked.load().then(() => !dead && desk.asked.showId(wantAsked));
+      else if (wantPanel === 'notes') { contents?.show(null, 'notes'); press(buttons.contents, true); }
+      else if (wantPanel === 'suggest' && wantItem && desk?.suggestFocus) desk.suggestReady?.().then(() => !dead && (desk.suggestFocus(wantItem) || toggle('suggest', buttons.suggest)));
+      else if (wantPanel === 'contents' && !contents?.open) { contents?.show(null); press(buttons.contents, true); }
+      else if (wantPanel && ['people', 'versions', 'days', 'sources', 'suggest'].includes(wantPanel)) toggle(wantPanel, buttons[wantPanel]);
+      if (r.query?.has?.('plan')) { const s = now(); if (s?.kind === 'chapter') plans?.open(s.n, false); }
+      return true;
+    },
     leave() { if (view) contents?.commit(); if (view && telling && !dead && now()) keepPlace(now()); }, again() { if (!view) return; if (!store.get('studio.selectionBar', true)) selection?.hide(); setFace(); desk?.pictures.back(); aloud?.draw(); contents?.commit(); beside?.resize(); dress(anchored); beside?.again(); sides.remarks(); arranged(); desk?.asked?.again(); exportPress?.redraw?.(); ctx.only?.(!!only); }, retune() { setFace(); if (view) dress(); }, focus() { view ? view.focus() : page.focus?.(); }, save: () => { if (!draft || !view) return null; contents?.commit(); const more = desk?.pictures.still(); const draftSave = more ? draft.last().then(() => more).then(() => draft.last()) : draft.last(); return plans ? Promise.all([draftSave, plans.settle()]).then(([a, b]) => Boolean(a) && Boolean(b)) : draftSave; },
-    destroy() { clearTableTyping(); if (view) contents?.commit(); plans?.destroy(); closeExport(true); removeEventListener('pagehide', going, true); removeEventListener('alexandria:closing', closing); dead = true; const closed = draft?.close(), late = desk?.pictures.leave(closed), left = late ? Promise.all([closed, late]).then(([ok]) => ok) : closed; cancelAnimationFrame(aiming); cancelAnimationFrame(drawing); aloud?.destroy(); clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(asking); clearTimeout(sayTimer); document.removeEventListener('pointermove', onMove); document.removeEventListener('mousedown', onDown, true); document.removeEventListener('click', onTap, true); clearTimeout(waking); document.removeEventListener('keydown', onKey, true); document.fonts.removeEventListener('loadingdone', faces); ro.disconnect(); full.disconnect(); wider.disconnect(); beside?.destroy(); contents?.destroy(); people?.destroy(); find?.destroy(); versions?.destroy(); days?.destroy(); selection?.destroy(); desk?.destroy(); line.destroy(); sides?.destroy(); ed?.destroy(); ctx.quiet?.(false); ctx.only?.(false); root.remove(); return left; },
+    destroy() { if (!parked) clearTableTyping(); if (view) contents?.commit(); plans?.destroy(); closeExport(true); removeEventListener('pagehide', going, true); removeEventListener('alexandria:closing', closing); dead = true; const closed = draft?.close(), late = desk?.pictures.leave(closed), left = late ? Promise.all([closed, late]).then(([ok]) => ok) : closed; cancelAnimationFrame(aiming); cancelAnimationFrame(drawing); aloud?.destroy(); clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(asking); clearTimeout(sayTimer); document.removeEventListener('pointermove', onMove); document.removeEventListener('mousedown', onDown, true); document.removeEventListener('click', onTap, true); clearTimeout(waking); document.removeEventListener('keydown', onKey, true); document.fonts.removeEventListener('loadingdone', faces); ro.disconnect(); full.disconnect(); wider.disconnect(); beside?.destroy(); contents?.destroy(); people?.destroy(); find?.destroy(); versions?.destroy(); days?.destroy(); selection?.destroy(); desk?.destroy(); line.destroy(); sides?.destroy(); ed?.destroy(); ctx.quiet?.(false); ctx.only?.(false); root.remove(); return left; },
   };
 }

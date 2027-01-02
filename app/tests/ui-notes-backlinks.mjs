@@ -33,6 +33,13 @@ try {
   put('Scenes/Scene 02.md', '# Scene 02\n\nThe guild threatens [[Clara]] over the wharf lease.\n');
   put('Scenes/Scene 03.md', '# Scene 03\n\n[[Clara]] signs the harbour ledger in frost.\n');
 
+  // Hub note with many paragraphs, one note linking 10 times (sorts first!), and 120 other distinct notes (130 backlinks total).
+  put('Atlas/Soundings-Ledger.md', '# Soundings Ledger\n\n' + Array.from({ length: 24 }, (_, i) => `Paragraph ${i + 1}: Winter harbor soundings and timber tallies recorded along the northern quay when the ice closed.`).join('\n\n') + '\n');
+  put('A-First/Repeater.md', '# Repeater\n\n' + Array.from({ length: 10 }, (_, i) => `Section ${i + 1}: Checked [[Soundings-Ledger]] for entry ${i + 1}.`).join('\n\n') + '\n');
+  for (let i = 1; i <= 120; i++) {
+    put(`Archive/Note-${String(i).padStart(3, '0')}.md`, `# Note ${i}\n\nWinter harbor record cross-referenced to [[Soundings-Ledger]] on day ${i}.\n`);
+  }
+
   srv = await srv.restart();
   must((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'tree sync failed');
 
@@ -87,6 +94,70 @@ try {
     await page.locator('.note-beside .ns-backlinks .ns-bl', { hasText: 'Scene 01' }).click();
     await waitForCondition(async () => (await page.textContent('.note-beside')).includes('crown glass'), 'clicking backlink in Beside did not open Scene 01 in Beside');
     must(await page.evaluate(() => location.hash.startsWith('#studio/ms-harbour')), 'clicking backlink left Studio');
+  });
+
+  await runner.check('hub note shows four distinct notes first, stays in sight when reopened mid-note, and expands in fast scrollable batches', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=proof&light=night#human-memory/n/Atlas/Soundings-Ledger.md`);
+    await page.waitForSelector('.mg-from');
+    const init = await page.evaluate(() => {
+      const items = [...document.querySelectorAll('.mg-from')];
+      const hrefs = items.map(el => el.getAttribute('href'));
+      return {
+        countText: document.querySelector('.ns-back-count')?.textContent?.trim(),
+        shown: items.length,
+        distinct: new Set(hrefs).size,
+        more: document.querySelector('.mg-more')?.textContent?.trim(),
+      };
+    });
+    must(init.countText === '130 backlinks', 'expected 130 backlinks, got ' + init.countText);
+    must(init.shown === 4 && init.distinct === 4, 'first 4 backlinks must come from 4 distinct notes: ' + JSON.stringify(init));
+    must(init.more === '126 more', 'expected 126 more, got ' + init.more);
+
+    // Scroll to the middle, leave, and come back: links stay in sight in the right margin.
+    await page.evaluate(() => {
+      const sc = document.querySelector('.ns.scroller') || document.querySelector('.ns');
+      sc.scrollTop = 480;
+      sc.dispatchEvent(new Event('scroll'));
+    });
+    await page.waitForTimeout(150);
+    await page.evaluate(() => { location.hash = '#human-memory/n/Scenes/Scene%2001.md'; });
+    await page.waitForSelector('.ns-title');
+    await page.evaluate(() => { location.hash = '#human-memory/n/Atlas/Soundings-Ledger.md'; });
+    await page.waitForSelector('.mg-from');
+    await page.waitForTimeout(150);
+    const mid = await page.evaluate(() => {
+      const sc = document.querySelector('.ns.scroller') || document.querySelector('.ns');
+      const side = document.querySelector('.nt-side').getBoundingClientRect();
+      const first = document.querySelector('.mg-from').getBoundingClientRect();
+      return { scrollTop: Math.round(sc.scrollTop), firstTop: Math.round(first.top), sideTop: Math.round(side.top), sideBot: Math.round(side.bottom) };
+    });
+    must(mid.scrollTop > 200, 'expected restored mid-note scroll, got ' + JSON.stringify(mid));
+    must(mid.firstTop >= mid.sideTop - 1 && mid.firstTop < mid.sideBot - 20, 'backlinks drifted out of sight on mid-note return: ' + JSON.stringify(mid));
+
+    // Expanding loads a bounded batch (not all 130 at once) with native scrolling and bottom fade, and scrolling loads more.
+    await page.click('.mg-more');
+    await page.waitForFunction(() => document.querySelectorAll('.mg-from').length === 44);
+    const expanded = await page.evaluate(() => {
+      const side = document.querySelector('.nt-side');
+      const cs = getComputedStyle(side);
+      return {
+        overflowY: cs.overflowY,
+        hasFade: side.classList.contains('mg-fade-bot'),
+        moreText: document.querySelector('.mg-more')?.textContent?.trim(),
+        scrollable: side.scrollHeight > side.clientHeight + 2,
+      };
+    });
+    must(expanded.overflowY === 'auto' && expanded.scrollable, 'expanded backlinks should scroll natively: ' + JSON.stringify(expanded));
+    must(expanded.hasFade, 'overflowing backlinks should fade softly at the bottom: ' + JSON.stringify(expanded));
+    must(expanded.moreText === '86 more', 'expected 86 more after first batch, got ' + expanded.moreText);
+
+    // Scrolling to the bottom appends the next batch automatically.
+    await page.evaluate(() => {
+      const side = document.querySelector('.nt-side');
+      side.scrollTop = side.scrollHeight;
+      side.dispatchEvent(new Event('scroll'));
+    });
+    await page.waitForFunction(() => document.querySelectorAll('.mg-from').length === 84);
   });
 
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));
