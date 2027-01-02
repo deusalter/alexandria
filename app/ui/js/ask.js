@@ -834,6 +834,7 @@ function stand(o) {
     o.marginOverlay = registerOverlay({
       el: o.view.el,
       group: 'ask',
+      lies: false, // it stands in the margin, beside the page
       dismissOutside: true,
       swallowPress: false,
       trigger: document.getElementById('ask'),
@@ -2381,7 +2382,12 @@ export function glossOf(s, onOpen = null) {
     el.append(h('span', { class: 'gloss-state label' }, stateLabel));
   }
   const openIt = () => (onOpen ? onOpen(el) : openThread(s, el));
-  el.append(h('button', { type: 'button', class: 'gloss-toggle', title: askedText || `Open ${agentName(by)}’s answer`, 'aria-expanded': 'false', onclick: openIt }, plainText.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : off || now ? 'Open' : 'Reply'));
+  const alwaysRest = plainText.length > short.length + 1 || turnsOf(s).length > 2;
+  const baseLabel = alwaysRest ? 'Read the rest' : off || now ? 'Open' : 'Reply';
+  const toggle = h('button', { type: 'button', class: 'gloss-toggle', title: askedText || `Open ${agentName(by)}’s answer`, 'aria-expanded': 'false', onclick: openIt }, baseLabel);
+  toggle._baseLabel = baseLabel;
+  toggle._alwaysRest = alwaysRest;
+  el.append(toggle);
   el.addEventListener('click', (e) => {
     if (e.target.closest('button, a')) return;
     const sel = getSelection();
@@ -2473,7 +2479,7 @@ function glossOfTwo(s) {
   const at = s.parting;
   const cleanPrompt = plainLine(s.prompt, { maxWords: 28, maxChars: 180 });
   const names = h('div', { class: 'who label' }, ...(at ? [h('b', { class: 'mk-name', 'data-agent': at.by }, agentName(at.by)), ` · ${agentName(at.against)} disagrees`] : s.two.flatMap((a, i) => [i ? ' · ' : '', h('b', { class: 'mk-name', 'data-agent': a }, agentName(a))])));
-  return h('div', { class: 'gloss mk-agent', 'data-agent': at ? at.by : s.two[0], 'data-two': s.id },
+  return h('div', { class: 'gloss mk-agent' + (cleanPrompt ? ' has-q' : ''), 'data-agent': at ? at.by : s.two[0], 'data-two': s.id },
     cleanPrompt ? h('div', { class: 'gq' }, h('span', { class: 'mk-asked' }, cleanPrompt)) : null,
     names,
     at ? h('div', { class: 'gx', html: inlineMarkdownHtml(at.text, { maxWords: 36 }) }) : null,

@@ -133,7 +133,7 @@ html[data-light=night] .st-bound-band {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.st-group { transform-origin: 0 0; position: absolute; white-space: nowrap; font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); font-style: var(--bar-style, normal); overflow-wrap: anywhere; hyphens: none; }
+.st-group { transform-origin: 0 0; position: absolute; white-space: nowrap; font-size: var(--t-2); line-height: var(--l-2); color: color-mix(in srgb, var(--ground-ink) 82%, var(--ground)); opacity: 1; font-style: var(--bar-style, normal); overflow-wrap: anywhere; hyphens: none; }
 .st-group.cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .st-group.apart { width: 0; white-space: normal; overflow-wrap: normal; }
 .shelf-pin { position: sticky; top: 0; height: 0; overflow: visible; z-index: 5; pointer-events: none; }

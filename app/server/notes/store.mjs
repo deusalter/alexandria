@@ -669,6 +669,33 @@ async function resolveMovedFolder(archiveDir, folderNorm) {
   return st && st.isDirectory() ? cur : null;
 }
 
+async function dirFsId(absPath) {
+  try {
+    const st = await fsp.stat(absPath, { bigint: true });
+    return st.isDirectory() ? `${st.dev}:${st.ino}` : null;
+  } catch {
+    return null;
+  }
+}
+
+async function findFolderByFsId(root, fsId) {
+  if (!fsId || typeof fsId !== 'string' || !/^\d+:\d+$/.test(fsId)) return null;
+  const queue = [''];
+  while (queue.length) {
+    const cur = queue.shift();
+    const dirAbs = cur ? path.join(root, ...cur.split('/')) : root;
+    const ents = await fsp.readdir(dirAbs, { withFileTypes: true }).catch(() => []);
+    for (const ent of ents) {
+      if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
+      const rel = cur ? `${cur}/${ent.name}` : ent.name;
+      const abs = path.join(dirAbs, ent.name);
+      if ((await dirFsId(abs)) === fsId) return rel;
+      queue.push(rel);
+    }
+  }
+  return null;
+}
+
 export async function getNotesTree(
   archiveDir,
   { folder = '', includeAttachments = true, sync = false, forAgents = false, partial = false, allFolders: wantAllFolders = false } = {}
@@ -789,21 +816,28 @@ export async function getNotesTree(
     }
   }
 
-  const foldersOut = [...directChildren.values()]
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
-    .map((c) => ({
-      path: c.path,
-      name: c.name,
-      notes: c.notes,
-      ...(forAgents ? { open: c.open } : {}),
-      folders: c.subFolders.size,
-      attachments: c.attachments,
-      pictures: c.pictures,
-      words: c.words,
-      updated: c.maxMtime > 0 ? new Date(c.maxMtime).toISOString() : null,
-      mtimeMs: c.maxMtime || null,
-      allowAgents: evaluateAgentAccess(privacyDoc, c.path, { isFolder: true }).allowed,
-    }));
+  const notesRoot = notesRootDir(archiveDir);
+  const foldersOut = await Promise.all(
+    [...directChildren.values()]
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
+      .map(async (c) => {
+        const fsId = await dirFsId(path.join(notesRoot, ...c.path.split('/')));
+        return {
+          path: c.path,
+          name: c.name,
+          ...(fsId ? { fsId } : {}),
+          notes: c.notes,
+          ...(forAgents ? { open: c.open } : {}),
+          folders: c.subFolders.size,
+          attachments: c.attachments,
+          pictures: c.pictures,
+          words: c.words,
+          updated: c.maxMtime > 0 ? new Date(c.maxMtime).toISOString() : null,
+          mtimeMs: c.maxMtime || null,
+          allowAgents: evaluateAgentAccess(privacyDoc, c.path, { isFolder: true }).allowed,
+        };
+      })
+  );
 
   // Direct files inside folderNorm only
   const directFileRows = includeAttachments
@@ -845,12 +879,14 @@ export async function getNotesTree(
     folderExists = Boolean(st && st.isDirectory());
   }
   const movedTo = !folderExists ? await resolveMovedFolder(archiveDir, folderNorm) : null;
+  const folderFsId = folderNorm ? await dirFsId(path.join(notesRoot, ...folderNorm.split('/'))) : null;
 
   return {
     root: folderNorm,
     folder: folderNorm,
     exists: folderExists,
     ...(movedTo ? { movedTo } : {}),
+    ...(folderFsId ? { folderFsId } : {}),
     allowAgents: currentAllowAgents,
     trail,
     folders: foldersOut,
@@ -2275,7 +2311,7 @@ function keepMoveSnapshot(snap) {
   return id;
 }
 
-export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true, linkRevisions, undoId = null, clientKey = null, alreadyQueued = false } = {}) {
+export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true, linkRevisions, undoId = null, clientKey = null, fromId = null, alreadyQueued = false } = {}) {
   const requestedFrom = validateRelPath(fromRaw);
   const requestedTo = validateRelPath(toRaw);
   if (!requestedTo.split('/').every(hasRoom)) throw httpError(400, 'That name is too long.');
@@ -2283,11 +2319,25 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
   const run = async () => {
     await finishMove(archiveDir, { letGo: true }); // one that broke off, on a full disk perhaps
     const root = notesRootDir(archiveDir);
-    const toPath = await canonicalizeExistingSegments(root, requestedTo, { includeFinal: false });
+    let toPath = await canonicalizeExistingSegments(root, requestedTo, { includeFinal: false });
     await assertNoSymlinkEscape(root, requestedFrom);
-    const canonicalFrom = await resolveCanonicalRelPath(root, requestedFrom);
+    let canonicalFrom = await resolveCanonicalRelPath(root, requestedFrom);
+    if (!canonicalFrom && typeof fromId === 'string' && /^\d+:\d+$/.test(fromId)) {
+      const relocated = await findFolderByFsId(root, fromId);
+      if (relocated) {
+        canonicalFrom = relocated;
+        const fromDir = path.posix.dirname(requestedFrom);
+        const toDir = path.posix.dirname(requestedTo);
+        if (fromDir === toDir) {
+          const curParent = path.posix.dirname(relocated);
+          const newBase = path.posix.basename(requestedTo);
+          toPath = curParent && curParent !== '.' ? `${curParent}/${newBase}` : newBase;
+          toPath = await canonicalizeExistingSegments(root, toPath, { includeFinal: false });
+        }
+      }
+    }
     if (!canonicalFrom) {
-      throw httpError(404, 'Source note or folder not found.');
+      throw httpError(404, fromId ? 'That folder is not here any more.' : 'Source note or folder not found.');
     }
     // A name it had before is no new one: it can have it back.
     await assertGoodNewSegments(root, toPath, path.posix.basename(canonicalFrom)).catch(async (err) => {

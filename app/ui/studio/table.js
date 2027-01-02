@@ -8,6 +8,7 @@ import { planningIndex, noteLabel } from './table-notes.js';
 import { enc } from '../js/address.js';
 import { altKey } from '../js/commands.js';
 import { h } from '../js/dom.js';
+import { registerOverlay } from '../js/overlay.js';
 import { placeIn } from './laid.js';
 import { planKeeper } from './plan-keeper.js';
 import { makeStudioSwitcher } from './switcher.js';
@@ -174,6 +175,8 @@ export function mountTable(host, route, ctx) {
   const root = h('div', { class: 'page studio studio-table even', tabindex: '-1', 'data-ms': msId });
   const headerEl = h('header', { class: 'tb-head' });
   const notesLeafEl = h('div', { class: 'tb-notes-leaf', hidden: true, 'aria-label': 'Choose notes folder' });
+  // Its own Escape and press beside close it; it registers so that letters are held while it is open.
+  const notesLeafReg = registerOverlay({ el: notesLeafEl, group: 'picker', coexist: true, dismissOutside: false, handleFocus: false, onClose: () => { if (notesLeafOpen) closeNotesLeaf(); } });
   const switcher = makeStudioSwitcher({
     api: ctx.api,
     msId,
@@ -415,6 +418,7 @@ export function mountTable(host, route, ctx) {
 
   function closeNotesLeaf() {
     notesLeafOpen = false;
+    notesLeafReg.close();
     notesLeafEl.hidden = true;
     notesLeafEl.replaceChildren();
     headerEl.querySelector('.tb-way-notes')?.setAttribute('aria-expanded', 'false');
@@ -439,6 +443,7 @@ export function mountTable(host, route, ctx) {
     switcher.closeSwitcher();
     notesLeafOpen = true;
     notesLeafEl.hidden = false;
+    notesLeafReg.open();
     headerEl.querySelector('.tb-way-notes')?.setAttribute('aria-expanded', 'true');
     notesLeafEl.replaceChildren(h('span', { class: 'tb-notes-leaf-h' }, 'Choose a notes folder'));
     const tree = await read('/api/notes/tree?includeAttachments=false').catch(() => ({ folders: [] }));

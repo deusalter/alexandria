@@ -333,11 +333,18 @@ export function overlayOpen(group = null) {
   return group ? stack.some((it) => it.group === group) : stack.length > 0;
 }
 
+/** What lies over the page now: everything registered and open, save what only keeps it company (`lies: false`). */
+export function liesOver() {
+  prune();
+  return stack.filter((it) => it.lies).map((it) => it.el);
+}
+
 /** Registers a calm overlay with the shared Escape stack, mutual exclusion, outside-press rule and focus return. */
 export function registerOverlay({
   el,
   group = 'panel',
   coexist = false,
+  lies = true,
   dismissOutside = true,
   swallowPress = true,
   trigger = null,
@@ -352,6 +359,7 @@ export function registerOverlay({
     el,
     group,
     coexist,
+    lies,
     dismissOutside,
     swallowPress,
     trigger,
