@@ -38,8 +38,7 @@ async function comesBack(app, name, places, warm, may) {
 export async function comesBackIn(...names) {
   try {
     dir = await makeArchive();
-    srv = await startRealServer({ archiveDir: dir });
-    browser = await launchBrowser();
+    [srv, browser] = await Promise.all([startRealServer({ archiveDir: dir }), launchBrowser()]);
     const all = (folder, start) => fs.readdirSync(`${dir}/${folder}`).filter((f) => f.startsWith(start)).sort();
     const works = all('books', 'w-'), ms = all('manuscripts', 'ms-')[0];
 

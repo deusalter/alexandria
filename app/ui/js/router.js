@@ -765,9 +765,16 @@ export function startRouter({ fresh = false, first = null } = {}) {
     };
     const onTouchEvent = (e) => { if (trail.entries[trail.at]?.picked && inPageContent(e.target)) touchPicked(); };
     // You may stay after all, or it was only a file to be saved: then the app goes on.
-    addEventListener('beforeunload', () => { unloading = true; setTimeout(() => { if (!gone) unloading = false; }, 400); });
+    addEventListener('beforeunload', e => {
+      unloading = true;
+      queueMicrotask(() => { if (!gone && e.defaultPrevented) unloading = false; });
+      setTimeout(() => { if (!gone) unloading = false; }, 400);
+    });
     addEventListener('pagehide', () => { gone = unloading = true; });
     addEventListener('pageshow', () => { gone = unloading = false; });
+    const clearUnloading = () => { if (!gone && unloading) unloading = false; };
+    document.addEventListener('pointerdown', clearUnloading, { capture: true, passive: true });
+    document.addEventListener('keydown', clearUnloading, { capture: true, passive: true });
     addEventListener('click', followBeside);
     document.addEventListener('pointerdown', onTouchEvent, { capture: true, passive: true });
     document.addEventListener('wheel', onTouchEvent, { capture: true, passive: true });

@@ -4,16 +4,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { authenticateContext, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, startRealServer, launchBrowser, createRunner, seedStarterArchive, waitForCondition } from './ui-harness.mjs';
 import { MANUSCRIPTS, SEARCHES, writeNotes } from './helpers/hundred-searches.mjs';
 
 const APP = path.resolve(import.meta.dirname, '..'), tell = process.argv.includes('--tell');
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); }, pageErrors = [];
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-answers-'));
-const seeded = spawnSync(process.execPath, ['scripts/seed.mjs', '--archive', dir], { cwd: APP, encoding: 'utf8' });
-if (seeded.status) throw new Error(seeded.stderr);
-const notes = writeNotes(dir), srv = await startRealServer({ archiveDir: dir }), browser = await launchBrowser();
+seedStarterArchive(dir);
+const notes = writeNotes(dir), [srv, browser] = await Promise.all([startRealServer({ archiveDir: dir }), launchBrowser()]);
 const ask = async (at, body, method = 'POST') => { const r = await fetch(srv.baseUrl + at, body ? { method, headers: { 'Content-Type': 'application/json', ...srv.headers }, body: JSON.stringify(body) } : { headers: srv.headers }); if (!r.ok) throw new Error(at + ': ' + await r.text()); return r.json(); };
 
 try {

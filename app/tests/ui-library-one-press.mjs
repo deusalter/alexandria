@@ -5,13 +5,12 @@
 // - EPUB dc:description & PDF Subject extracted & cleaned at import; existing books backfilled once without altering text.
 // - Shared facts with #library/<id>/details; no bottom .lib-hand strip; keyboard Enter/Enter/Esc; responsive 1100–1920.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as filled from '../scripts/look-full.mjs';
 import { cleanDescription, backfillBookDescription, extractDescriptionFromEpubBuffer } from '../server/import/description.mjs';
-import { ALL_THEMES, REPO_ROOT, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, nav, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { ALL_THEMES, REPO_ROOT, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, nav, seedStarterArchive, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const app = path.join(REPO_ROOT, 'app');
@@ -34,8 +33,7 @@ try {
     assert.equal(extractDescriptionFromEpubBuffer(epubWithDesc), 'First paragraph on the estuary.\n\nSecond paragraph on the shoals.');
   });
 
-  const seed = spawnSync(process.execPath, ['scripts/seed.mjs', '--archive', dir], { cwd: app, encoding: 'utf8' });
-  assert.equal(seed.status, 0, seed.stderr);
+  seedStarterArchive(dir);
   await filled.files(dir, app);
   srv = await startRealServer({ archiveDir: dir, keepArchive: true });
 

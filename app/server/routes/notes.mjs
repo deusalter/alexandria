@@ -153,8 +153,9 @@ export const routes = [
       const offset = query.get('offset') ? Number(query.get('offset')) : 0;
       const sync = parseBoolParam(query.get('sync'), false);
       const among = query.getAll('path'); // these notes and no others, in this order
-      const list = () => listNotes(archiveDir, { folder, recursive, tag, kind, q, sort, limit, offset, sync, among, finder: query.get('finder'), near: parseBoolParam(query.get('near'), false), partial: true });
-      const result = await (q ? inTurn(res, list) : list());
+      const namesOnly = parseBoolParam(query.get('names'), false);
+      const list = () => listNotes(archiveDir, { folder, recursive, tag, kind, q, sort, limit, offset, sync, among, finder: query.get('finder'), near: parseBoolParam(query.get('near'), false), namesOnly, partial: true });
+      const result = await (q ? inTurn(res, list, 'notes') : list());
       if (result) sendJson(res, 200, result);
     },
   },
