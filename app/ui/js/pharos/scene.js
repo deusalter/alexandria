@@ -643,8 +643,8 @@ export function createPharosScene(canvas, opts = {}) {
     if (!L || !layers) resize();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const tgt = STATION_TARGETS[station];
-    const firePower = tgt ? 1.0 : mix(0.14, 1.0, smoothstep(1.3, 3.6, t));
-    const beamAlpha = tgt ? tgt.beamA : smoothstep(2.0, 4.4, t), sweep = smoothstep(4.8, 8.8, t);
+    const firePower = tgt ? 1.0 : mix(0.24, 1.0, smoothstep(0.35, 2.0, t));
+    const beamAlpha = tgt ? tgt.beamA : smoothstep(0.85, 2.8, t), sweep = smoothstep(2.4, 5.4, t);
     const arrivalPose = { angle: mix(0.28, 0.46, sweep), lenMul: mix(0.92, 1.18, sweep), spread: mix(1.0, 1.38, sweep), beamA: beamAlpha * 0.98, waterA: 1.0 };
     if (!tgt) {
       // Arrival follows the exact deterministic ignition curve with zero initial beam flash.
@@ -659,14 +659,14 @@ export function createPharosScene(canvas, opts = {}) {
     }
     ctx.drawImage(layers.sky, 0, 0, L.W, L.H);
     const wPower = (tgt ? 0.85 : beamAlpha * 0.92) * curPose.waterA;
-    const fSweep = (tgt ? 0.65 : smoothstep(5.2, 8.8, t) * 1.08) * curPose.waterA;
+    const fSweep = (tgt ? 0.65 : smoothstep(2.6, 5.4, t) * 1.08) * curPose.waterA;
     drawOrganicWater(t, firePower, L.W * mix(0.74, 0.58, tgt ? 1 : sweep), L.W * mix(0.24, 0.36, tgt ? 1 : sweep), wPower, fSweep);
     ctx.drawImage(layers.fg, 0, 0, L.W, L.H);
     drawHarbourBoat(t, firePower);
     drawFireAndFlicker(t, firePower, () => {
       drawBeamAndDust(t, curPose.angle, L.W * curPose.lenMul, curPose.spread, curPose.beamA);
     });
-    return { nameAlpha: tgt ? 0 : smoothstep(6.2, 8.6, t), ready: t >= 8.2 };
+    return { nameAlpha: tgt ? 0 : smoothstep(3.6, 5.4, t), ready: t >= 5.2 };
   }
 
   let raf = 0, running = false, paused = false, startMs = 0, elapsed = 0, lastFrameMs = 0;
