@@ -43,8 +43,17 @@ page.setDefaultTimeout(12000);
 page.on('pageerror', (e) => pageErrors.push(e.message));
 
 const wakeBar = async () => {
-  await page.mouse.move(200, 4);
+  await page.mouse.move(960, 1076);
   await page.waitForFunction(() => !document.body.classList.contains('book-away')).catch(() => {});
+  const needRail = await page.evaluate(() => document.documentElement.dataset.nav === 'left'
+    && document.documentElement.dataset.railFolded === 'true'
+    && document.documentElement.dataset.railPeek !== 'true');
+  if (needRail) {
+    await page.evaluate(() => document.getElementById('rail-edge')?.click());
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' || document.documentElement.dataset.railFolded !== 'true').catch(() => {});
+  } else if (await page.evaluate(() => document.documentElement.dataset.nav !== 'left')) {
+    await page.mouse.move(200, 4);
+  }
 };
 
 const visibleSpot = () => page.evaluate(() => {
@@ -85,7 +94,11 @@ try {
     await page.keyboard.press('ArrowRight');
     await page.waitForTimeout(80);
   }
-  await page.waitForTimeout(250);
+  await page.waitForFunction(() => {
+    const f = window.AX?.state?.page?.flow;
+    return f && !f.leafBusy && f.sheetIndex === 3;
+  });
+  await page.waitForTimeout(100);
   const beforeLeave = await visibleSpot();
   assert.ok(beforeLeave.scrollLeft > 0, `expected mid-chapter spread, got ${JSON.stringify(beforeLeave)}`);
 
@@ -191,6 +204,7 @@ try {
     }, { id: bookB.id, title: renamed });
 
     // Return via Back: must mount fresh with the renamed title and keep the saved note
+    const beforeBackN = clockEvents.length;
     await page.goBack();
     await page.waitForSelector('.book.reading-now .blk');
     const afterReturn = await page.evaluate(() => ({
@@ -201,7 +215,9 @@ try {
     assert.ok(afterReturn.notes.some((t) => t.includes(draft)), `expected note preserved, got ${JSON.stringify(afterReturn)}`);
 
     // Verify leaving to Notes sends blur and does not pulse while away, and closing preserves last place
-    await page.waitForTimeout(400);
+    for (let i = 0; i < 30 && !clockEvents.slice(beforeBackN).some((e) => e.event !== 'blur'); i++) {
+      await page.waitForTimeout(100);
+    }
     const beforeLeaveN = clockEvents.length;
     await page.evaluate(() => { location.hash = '#human-memory'; });
     await page.waitForSelector('.nts, .page.days');
@@ -214,6 +230,23 @@ try {
     await page.evaluate(() => window.dispatchEvent(new Event('alexandria:closing')));
     const keptPlace = await page.evaluate((wid) => window.AX.store.get('place.' + wid, null), bookB.id);
     assert.equal(keptPlace?.textId, textsB[0], `last place preserved on close: ${JSON.stringify(keptPlace)}`);
+  });
+
+  await runner.check('Returning from Morning or after store.settled() reuses the suspended chapter DOM', async () => {
+    await page.evaluate((id) => { location.hash = '#reader/' + id; }, textsA[1]);
+    await page.waitForSelector('.book.reading-now.turned .blk');
+    await page.waitForTimeout(200);
+    await page.evaluate(() => { document.querySelector('.book.reading-now').__suspendedTag = 'kept-ch'; });
+
+    await page.evaluate(() => { location.hash = '#morning'; });
+    await page.waitForSelector('.page');
+    await page.evaluate(() => window.AX.store.settled());
+    await page.waitForTimeout(200);
+
+    await page.evaluate((id) => { location.hash = '#reader/' + id; }, textsA[1]);
+    await page.waitForSelector('.book.reading-now.turned .blk');
+    const reused = await page.evaluate(() => document.querySelector('.book.reading-now')?.__suspendedTag === 'kept-ch');
+    assert.ok(reused, 'expected suspended chapter DOM to be reused after Morning / store.settled()');
   });
 
   assert.equal(pageErrors.length, 0, `unexpected page errors: ${pageErrors.join('; ')}`);

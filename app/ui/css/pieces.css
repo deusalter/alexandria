@@ -47,7 +47,7 @@
 .no-ways > footer { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-4); padding: var(--s-3) 0 0; margin-left: calc(-1 * var(--s-3)); } .no-ways > footer :is(a, button, span) { font-size: var(--t-3); } .no-ways > footer > span:empty { display: none; }
 .no-art { position: absolute; inset: 0; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .6s ease-out; } .no-art.is-drawn { opacity: 1; } .no-art canvas { position: absolute; left: 0; top: 0; }
 .nothing.bare { min-height: 0; pointer-events: none; } .nothing[hidden] { display: none; }
-.nts > .nothing { position: relative; inset: auto; grid-column: 2 / -1; grid-row: 1; margin-right: calc(-1 * var(--edge)); } .nts > .nothing .no-words > :first-child { max-width: 7em; } .nts:has(> .nothing) > :is(.nt-leaf, .nt-side) { display: none; } .sources .pp-list:has(> .nothing) { position: relative; } @media (prefers-reduced-motion: reduce) { .no-art { transition: none; } }
+.nts > .nothing { position: relative; inset: auto; grid-column: 2 / -1; grid-row: 1; margin-right: calc(-1 * var(--edge)); } .nts:not(:has(> .nt-col)) > .nothing { grid-column: 1 / -1; margin-inline: calc(-1 * var(--edge)); } .nts > .nothing .no-words > :first-child { max-width: 7em; } .nts:has(> .nothing) > :is(.nt-leaf, .nt-side) { display: none; } .sources .pp-list:has(> .nothing) { position: relative; } @media (prefers-reduced-motion: reduce) { .no-art { transition: none; } }
 @media (max-width: 53.6875em) { .choice { flex-wrap: wrap; } } /* what does not fit stands on a second line */
 /* The name of what the pointer rests on, or the keys have come to (js/names.js). */
 .name-said { position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: max-content; max-width: min(calc(380 * var(--u)), calc(100vw - 8px)); padding: calc(4 * var(--u)) var(--s-2); border: 1px solid color-mix(in srgb, currentColor 45%, transparent); background: var(--ground) var(--paper, none); color: var(--ground-ink); font: normal 400 var(--t-1)/var(--l-1) var(--f-label); letter-spacing: 0; text-transform: none; white-space: pre-line; overflow: hidden; pointer-events: none; }
@@ -134,6 +134,13 @@ html[data-light=night] .at-leaf { box-shadow: 0 calc(12 * var(--u)) calc(34 * va
 .at-leaf.lf-untitled > .lf-body {
   padding-inline-end: calc(var(--control-h, 36px) + var(--s-2) + var(--s-3));
   min-height: calc(var(--control-h, 36px) + 2 * var(--s-2));
+}
+.at-leaf > .lf-body[data-scroll-top] { --lf-mt: var(--s-4); }
+.at-leaf > .lf-body[data-scroll-bottom] { --lf-mb: var(--s-5); }
+.at-leaf > .lf-body:is([data-scroll-top], [data-scroll-bottom]) {
+  --lf-m: linear-gradient(transparent, #000 var(--lf-mt, 0px), #000 calc(100% - var(--lf-mb, 0px)), transparent);
+  -webkit-mask-image: var(--lf-m);
+  mask-image: var(--lf-m);
 }
 
 /* Calm overlays (js/overlay.js): GPU-only (transform + opacity), timed from the theme's --m-1, --m-2 and --ease.
