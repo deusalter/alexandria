@@ -950,8 +950,8 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   const rowH = drawn(
     whole ? (keptH ? Math.min(caseH / whole, air + h * 1.25 + gy) : caseH / whole)
     : tight ? air + h + gy
-    : lockedCols && preferRowH > 0 ? Math.min(maxRowH, Math.min(air + h * 1.2 + gy, Math.max(air + h + gy, preferRowH)))
-    : Math.min(air + h * 1.3 + gy, maxRowH)
+    : lockedCols && preferRowH > 0 ? Math.min(maxRowH, Math.min(air + h * 1.14 + gy, Math.max(air + h + gy, preferRowH)))
+    : Math.min(air + h * 1.14 + gy, maxRowH)
   );
   sets.forEach((g, j) => {
     let headRow = 0;

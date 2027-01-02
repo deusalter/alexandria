@@ -97,7 +97,7 @@ try {
             const pr = plate?.getBoundingClientRect();
             const bands = [...shelf.querySelectorAll('.p-cover-band')];
             const minBandW = bands.length ? Math.min(...bands.map(w => Math.round(w.getBoundingClientRect().width))) : 0;
-            const clippedTitles = [...shelf.querySelectorAll('.p-cov-title')].filter(t => t.scrollWidth > t.clientWidth + 3 || t.scrollHeight > t.clientHeight + 2).length;
+            const clippedTitles = bands.filter(b => b.scrollWidth > b.clientWidth + 3 || b.scrollHeight > b.clientHeight + 2).length;
             const hovered = [...document.querySelectorAll('.shelf [role=option]:hover')].map(x => x.id.slice(5));
             const under = document.elementFromPoint(cx, cy);
             return {

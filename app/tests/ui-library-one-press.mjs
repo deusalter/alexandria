@@ -691,7 +691,7 @@ try {
     p3.on('pageerror', e => errors.push('flap-still: ' + e.message));
     const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
     const hundred = corpus + `;(() => { const A = ALEXANDRIA, one = A.works.find(w => w.id === 'w-${WALDEN}') || A.works[0], get = A.get;
-      const more = Array.from({ length: 95 }, (_, i) => ({ ...one, id: 'h-' + i, title: 'Harbour Soundings Volume ' + i, short: '', author: 'Author ' + (i % 18), authorSort: 'Author ' + (i % 18), year: 1850 + i, progress: 0, status: 'unread', lastOpened: null, timesRead: 0, acquired: '2025-01-01' }));
+      const more = Array.from({ length: 95 }, (_, i) => ({ ...one, id: 'h-' + i, title: 'Harbour Soundings Volume ' + i, short: '', author: 'Author ' + (i % 18), authorSort: 'Author ' + (i % 18), year: 1850 + i, progress: i < 8 ? 0.25 : 0, status: i < 8 ? 'reading' : 'unread', lastOpened: i < 8 ? '2026-01-01T00:00:00Z' : null, timesRead: 0, acquired: '2025-01-01' }));
       A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id); })();`;
     await p3.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: hundred }));
 
