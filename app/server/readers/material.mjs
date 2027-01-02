@@ -12,7 +12,8 @@ import { bookAllowance } from '../memory/book-left-out.mjs';
 import { filterOutboundItems } from '../memory/privacy.mjs';
 import { closedNow } from '../team/last-look.mjs';
 import { anchor, locate } from '../../ui/desk/passage.js';
-import { closed, given, NOTES, placesOf, struck } from '../../ui/desk/withheld.js';
+import { closed, given } from '../../ui/desk/withheld.js';
+import { closedSince, momentOf, openIn, standing } from './closed-since.mjs';
 import { lookAgain, ofChapter, PLANNED, restsOf, sameNumbers, together } from './rests.mjs';
 import { getPoetics, listLetters, MEANT } from './store.mjs';
 
@@ -21,16 +22,6 @@ const plain = (t) => String(t || '').replace(/\r\n?/g, '\n'), line = (s) => Stri
 const cut = (s, most) => { if (s.length <= most) return s; const at = s.lastIndexOf(' ', most); return s.slice(0, at > most / 2 ? at : most).replace(/[\uD800-\uDBFF]$/, '') + ' …'; };
 const AROUND = 6000, EARLIER = 7000, BEFORE = 5000, TAIL = 1400, TURNED_DOWN = 8;
 
-/** A text with what stays with you struck out and everything else in its place, also where two halves of a mark come together when a note between them is gone. */
-function openIn(raw) {
-  const out = struck(raw).split('');
-  for (;;) {
-    const left = []; out.forEach((c, i) => { if (c !== '\0') left.push(i); });
-    const more = placesOf(left.map((i) => out[i]).join(''), NOTES);
-    if (!more.length) return out.join('');
-    for (const [from, to] of more) for (let i = from; i < to; i++) out[left[i]] = '\0';
-  }
-}
 /** The paragraphs of a chapter as they may go out: [{ from, to, text }], from and to in the text as it stands in the file. */
 export function paragraphsOf(raw) {
   const open = openIn(raw), out = [];
@@ -61,6 +52,12 @@ async function textThen(archiveDir, ms, kept) {
   return fs.readFile(safeResolve(manuscriptVersionsTextDir(archiveDir, ms), kept.textFile), 'utf8').then(plain, () => null);
 }
 
+/** Several of them: [{ n, raw }], or null when one is gone, for then nobody knows what was read. */
+async function textsThen(archiveDir, ms, versions) {
+  const out = await Promise.all(versions.map(async (v) => ({ n: v.n, raw: await textThen(archiveDir, ms, v) })));
+  return out.some((v) => v.raw === null) ? null : out;
+}
+
 const wordSet = (t) => new Set((t.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []));
 /** Paragraphs that read differently then: [{ p, then }], and how many are new. */
 export function changedSince(now, then) {
@@ -82,20 +79,28 @@ const sayOf = (r, talk) => {
   return `- Of “${cut(line(r.place.words), 160)}” (${r.kind}): ${cut(r.says, 420)}${r.state === MEANT ? ' The writer: this is meant.' : r.state === 'left' ? ' The writer set this aside.' : ''}${answer ? ' ' + answer : ''}`;
 };
 
+/** The versions of chapters that a letter is made of, and those that went into what it was told: [{ n, textFile }]. */
+export const versionsOf = (l) => [...new Map([...Object.entries(l.read || {}).map(([n, r]) => ({ n: Number(n), textFile: r.textFile })), ...(l.heard || [])].map((v) => [`${v.n} ${v.textFile}`, v])).values()];
+/** What you said for a letter yourself. */
+export const yoursIn = (l, talk = l.talk) => [l.ask, ...(talk || []).filter((t) => t.by === 'you').map((t) => t.text)].filter(Boolean);
+/** What an agent wrote is kept as it came, and there a new line is written as two signs. */
+export const unquoted = (t) => t.replace(/\\[nrt"]/g, ' ');
+
 /** The manuscript and what agents may read of it, at this moment. */
 async function look(archiveDir, ms) {
   const [draft, allow] = await Promise.all([getDraft(archiveDir, ms), bookAllowance(archiveDir, ms)]), list = draft.manuscript.chapters;
   const may = await filterOutboundItems(archiveDir, list.map((c) => ({ ref: formatChapterId(ms, c.n), manuscriptId: ms, kind: 'chapter', text: '' }))), open = new Set(may.allowed.map((x) => x.ref));
-  return { draft, allow, list, may, open, readable: (c) => open.has(formatChapterId(ms, c.n)) && allow.mayGo(formatChapterId(ms, c.n), 'chapter'), text: (c) => plain(draft.texts[formatChapterKey(c.n)]?.text) };
+  const readable = (c) => open.has(formatChapterId(ms, c.n)) && allow.mayGo(formatChapterId(ms, c.n), 'chapter'), text = (c) => plain(draft.texts[formatChapterKey(c.n)]?.text);
+  return { draft, allow, list, may, open, readable, text, all: list.map((c) => ({ n: c.n, raw: text(c), open: readable(c) })) };
 }
 
 /**
  * about: { chapters: [n] }. Throws what there is to say when nothing of it may be read.
  * -> { title, chapters: [{ n, ref, title, raw, rev }], paragraphs: [{ n, chapter, from, to, text }], told(letterId): what the editor knows besides,
- *      as it may be told at the moment you ask, and what that rests on }
+ *      as it may be told at the moment you ask, and what that rests on; shutIn(words): what of them is closed by now }
  */
 export async function gather(archiveDir, ms, about) {
-  const { draft, allow, list, may, open, readable, text } = await look(archiveDir, ms);
+  const { draft, allow, list, may, open, readable, text, all: then } = await look(archiveDir, ms);
   const wanted = about.chapters.map((n) => list.find((c) => c.n === n));
   if (!wanted.length || wanted.some((c) => !c)) throw httpError(404, 'That chapter is not in the manuscript.');
   for (const c of wanted) {
@@ -111,68 +116,95 @@ export async function gather(archiveDir, ms, about) {
 
   /** Only the editor and the doubter hear this. What rests on words that are closed by now is not in it. */
   async function told(letterId = null) {
-    const [{ draft, allow, list, readable, text }, entries, letters, hits] = await Promise.all([look(archiveDir, ms), getPoetics(archiveDir, ms), listLetters(archiveDir, ms), closedNow(archiveDir, ms, [])]), ownLast = lookAgain(archiveDir, ms);
-    const today = list.filter(readable).map((c) => closed(openIn(text(c)))), clean = (s) => !hits(s, today).size, plans = allow.mayGo('kind:plan', 'plan');
+    const [{ draft, allow, list, readable, text, all: now }, entries, letters] = await Promise.all([look(archiveDir, ms), getPoetics(archiveDir, ms), listLetters(archiveDir, ms)]), ownLast = lookAgain(archiveDir, ms);
+    const hits = await closedNow(archiveDir, ms, [], allow), clean = (s) => !hits(s).size, plans = allow.mayGo('kind:plan', 'plan'), today = momentOf(now.filter((c) => c.open)).open;
+    /** What was closed since these texts of chapters were read: [{ n, raw }]. */
+    const since = (texts) => closedSince(momentOf(texts.map((c) => ({ ...c, open: true }))), momentOf(now.filter((c) => c.open && texts.some((t) => t.n === c.n))), today);
+    /** The same for what an agent made of the pages earlier. It can only give away what it was given, and says “too long” of its own accord where a note of yours says it too. */
+    const made = new Map(), cleanOf = async (l) => {
+      if (made.has(l)) return made.get(l);
+      const texts = await textsThen(archiveDir, ms, versionsOf(l)), had = texts && new Set([...hits([...texts.map((c) => closed(openIn(c.raw))), ...yoursIn(l)].join('\n\n')), ...(l.quoted || [])]), shut = texts ? since(texts) : [];
+      const its = (s, any = false) => ![...hits(s)].some((k) => !had || had.has(k)) && !standing(shut, s, today, any).length;
+      made.set(l, its); return its;
+    };
     const used = new Set(); let planned = false;
     const mine = new Set(about.chapters), byN = new Map(list.map((c) => [c.n, { n: c.n, title: line(given(c.title)) }]));
     // One thing that a letter rests on closed since, and nothing of the letter goes out again (rests.mjs).
     const before = [];
     for (const l of letters) if (l.id !== letterId && l.state === 'done' && sameNumbers(draft.manuscript, l) && await ownLast(restsOf(ms, l))) before.push(l);
 
-    const meant = entries.filter((e) => e.kind === MEANT && (!e.n || (sameNumbers(draft.manuscript, e) && byN.has(e.n) && readable(list.find((c) => c.n === e.n)))))
-      .map((e) => `- ${e.n ? `Of ${nameOf(byN.get(e.n))}${e.place?.words ? `, at “${cut(line(e.place.words), 200)}”` : ''}: ` : ''}${line(e.says)}`).filter(clean);
+    const meant = [], meantOf = [];
+    for (const e of entries) {
+      if (e.kind !== MEANT || (e.n && !(sameNumbers(draft.manuscript, e) && byN.has(e.n) && readable(list.find((c) => c.n === e.n))))) continue;
+      const at = e.n && e.place?.words, s = `- ${e.n ? `Of ${nameOf(byN.get(e.n))}${at ? `, at “${cut(line(at), 200)}”` : ''}: ` : ''}${line(e.says)}`;
+      if (!clean(s) || (at && standing(since([{ n: e.n, raw: at }]), s, today).length)) continue;
+      meant.push(s); if (e.n) meantOf.push(ofChapter(ms, e.n));
+    }
     if (plans) for (const c of list.filter((x) => mine.has(x.n) && readable(x))) if (c.summary && clean(given(c.summary))) planned = meant.push(`- Planned for ${nameOf(byN.get(c.n))} before or while it was written: ${cut(line(given(c.summary)), 1500)}`);
 
     // Around: what a reader of the other chapters took each of them to be doing, the nearest first when there is not room for all.
     const near = (c) => Math.min(...about.chapters.map((x) => Math.abs(list.findIndex((y) => y.n === x) - list.indexOf(c))));
     let room = AROUND;
-    const around = list.filter((c) => !mine.has(c.n) && readable(c)).sort((a, b) => near(a) - near(b)).map((c) => {
-      const l = before.find((x) => x.about.chapters.length === 1 && x.about.chapters[0] === c.n && x.reading), says = `${nameOf(byN.get(c.n))}${l ? `: ${cut(l.reading.bet, 420)}` : ''}`;
-      if ((room -= says.length) <= 0 || !clean(says)) return null;
-      if (l) used.add(l);
-      return { at: list.indexOf(c), says };
-    }).filter(Boolean).sort((a, b) => a.at - b.at).map((x) => `- ${x.says}`);
+    const around = [];
+    for (const c of list.filter((c) => !mine.has(c.n) && readable(c)).sort((a, b) => near(a) - near(b))) {
+      const l = before.find((x) => x.about.chapters.length === 1 && x.about.chapters[0] === c.n && x.reading), bet = l && (await cleanOf(l))(l.reading.bet) ? cut(l.reading.bet, 420) : '', says = `- ${nameOf(byN.get(c.n))}${bet && `: ${bet}`}`;
+      if ((room -= says.length) <= 0 || !clean(nameOf(byN.get(c.n)))) continue;
+      if (bet) used.add(l);
+      around.push({ at: list.indexOf(c), says });
+    }
+    around.sort((a, b) => a.at - b.at);
     const first = list.findIndex((c) => c.n === about.chapters[0]), ending = first > 0 && readable(list[first - 1]) ? paragraphsOf(text(list[first - 1])).map((p) => p.text).join('\n\n') : '';
     const prior = ending.length > TAIL ? ending.slice(-TAIL).replace(/^\S{0,60}\s+/, '') : ending;
-    const placed = [around.length ? `The book’s chapters, in order, and what each was taken to be doing where it has been read:\n${around.join('\n')}` : '', prior ? `The end of the chapter before these pages:\n${prior}` : ''].filter(Boolean).join('\n\n');
+    const placed = [around.length ? `The book’s chapters, in order, and what each was taken to be doing where it has been read:\n${around.map((x) => x.says).join('\n')}` : '', prior ? `The end of the chapter before these pages:\n${prior}` : ''].filter(Boolean).join('\n\n');
 
     // Before: what was said about these pages and how it was answered, and what the writer has turned down elsewhere.
     const same = before.filter((l) => l.reading && l.about.chapters.some((x) => mine.has(x))).slice(0, 2), lines = [];
-    for (const l of same) used.add(l), lines.push(`On ${l.date.slice(0, 10)} ${l.agent === 'you' ? '' : 'the judgement was: '}${l.reading.standing} ${l.reading.chief}`, ...l.reading.remarks.map((r) => sayOf(r, l.talk || [])));
-    const down = before.filter((l) => l.reading && !same.includes(l)).flatMap((l) => l.reading.remarks.filter((r) => r.state === 'left' || r.state === MEANT).map((r) => used.add(l) && `- “${cut(line(r.place.words), 100)}”: ${cut(r.says, 220)} ${r.state === MEANT ? 'It is meant.' : 'Set aside.'}`)).slice(0, TURNED_DOWN);
-    if (down.length) lines.push('Of other chapters they have turned these down. Learn from it what they are about; do not grow tame from it:', ...down);
+    const say = async (l, ...all) => { const may = await cleanOf(l), its = all.filter((s) => may(s)); if (its.length) used.add(l); return its; };
+    for (const l of same) lines.push(...await say(l, `On ${l.date.slice(0, 10)} ${l.agent === 'you' ? '' : 'the judgement was: '}${l.reading.standing} ${l.reading.chief}`, ...l.reading.remarks.map((r) => sayOf(r, l.talk || []))));
+    const down = [];
+    for (const l of before.filter((l) => l.reading && !same.includes(l))) if (down.length < TURNED_DOWN) down.push(...await say(l, ...l.reading.remarks.filter((r) => r.state === 'left' || r.state === MEANT).map((r) => `- “${cut(line(r.place.words), 100)}”: ${cut(r.says, 220)} ${r.state === MEANT ? 'It is meant.' : 'Set aside.'}`)));
+    if (down.length) lines.push('Of other chapters they have turned these down. Learn from it what they are about; do not grow tame from it:', ...down.slice(0, TURNED_DOWN));
     let left = EARLIER;
-    const earlier = lines.filter((s) => clean(s) && (left -= s.length) > 0);
+    const earlier = lines.filter((s) => (left -= s.length) > 0);
 
     // Since: how paragraphs read when they were last judged, so that a change can be weighed and not only the page as it is.
-    const since = [], last = same[0];
+    const changes = [], last = same[0], may = last && await cleanOf(last);
     if (last) for (const c of chapters) {
       const was = await textThen(archiveDir, ms, last.read?.[c.n]);
       if (was === null || was === c.raw) continue;
+      used.add(last);
       const diff = changedSince(paragraphs.filter((p) => p.chapter === c.n), paragraphsOf(was));
       let space = BEFORE;
-      for (const x of diff.changed) if (clean(x.then) && (space -= x.then.length) > 0) since.push(`[${x.p}] read then: ${x.then}`);
-      const gone = diff.gone.filter((t) => clean(t) && (space -= t.length) > 0);
-      if (gone.length) since.push(...gone.map((t) => `Stood there then and is gone: ${t}`));
-      if (diff.added) since.push(`${diff.added} paragraph${diff.added === 1 ? ' is' : 's are'} new.`);
+      for (const x of diff.changed) if (may(x.then, true) && (space -= x.then.length) > 0) changes.push(`[${x.p}] read then: ${x.then}`);
+      const gone = diff.gone.filter((t) => may(t, true) && (space -= t.length) > 0);
+      if (gone.length) changes.push(...gone.map((t) => `Stood there then and is gone: ${t}`));
+      if (diff.added) changes.push(`${diff.added} paragraph${diff.added === 1 ? ' is' : 's are'} new.`);
     }
-    return { poetics: meant.join('\n'), meantOf: together(entries.filter((e) => e.kind === MEANT && e.n && byN.has(e.n)).map((e) => ofChapter(ms, e.n)), planned ? [PLANNED] : []), around: placed, earlier: earlier.join('\n'), since: since.join('\n\n'),
+    return { poetics: meant.join('\n'), meantOf: together(meantOf, planned ? [PLANNED] : []), around: placed, earlier: earlier.join('\n'), since: changes.join('\n\n'), heard: [...used].flatMap(versionsOf),
       rests: together(list.filter(readable).map((c) => ofChapter(ms, c.n)), planned ? [PLANNED] : [], [...used].flatMap((l) => l.rests || [])) };
   }
   /**
-   * Whether nothing in these words is closed to agents at this moment. pages: words of the chapters as they were when this was
-   * gathered, of which you may have put some into a note to yourself since. own: what you said yourself when it was closed already.
+   * What of these words is closed to agents at this moment, as signs. You may have gone on writing since this was gathered, and put
+   * some of it into a note to yourself; of the pages themselves, which go along with everything, a single word is enough.
+   * said: yours. made: what was made of the pages earlier. It can only give away what it was given: the chapters as they were when
+   * this was gathered, the versions it was made of, what you said (yours) and what it took from a rule (quoted, as signs).
+   * only: these words alone, without the pages.
    */
-  async function clean(said, { pages = '', own = [] } = {}) {
-    if ((await closedNow(archiveDir, ms, []))([said, pages].filter(Boolean).join('\n\n'), [], own).size) return false;
-    if (!pages) return true;
-    // A note of a single word is too little to be looked for everywhere. Here it counts when the word stands nowhere else any more.
-    const { list, readable, text } = await look(archiveDir, ms), words = (t) => t.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [], alone = list.flatMap((c) => placesOf(text(c)).map(([from, to]) => words(text(c).slice(from, to)))).filter((l) => l.length === 1).flat();
-    if (!alone.length) return true;
-    const sent = new Set(words(pages)), still = new Set(list.filter(readable).flatMap((c) => words(closed(openIn(text(c))))));
-    return !alone.some((w) => sent.has(w) && !still.has(w));
+  async function shutIn({ said = '', made = '', versions = [], yours = [], quoted = [], only = false }) {
+    const { allow, all: now } = await look(archiveDir, ms), hits = await closedNow(archiveDir, ms, [], allow), pages = only ? '' : chapters.map((c) => closed(openIn(c.raw))).join('\n\n'), its = unquoted(made);
+    const out = new Set(hits([said, pages].filter(Boolean).join('\n\n'))), more = [...hits(its)].filter((k) => !out.has(k)), texts = its && await textsThen(archiveDir, ms, versions);
+    if (more.length) { const given = texts && hits([...[...then.filter((c) => c.open), ...texts].map((c) => closed(openIn(c.raw))), ...yours].join('\n\n')); for (const k of more) if (!given || given.has(k) || quoted.includes(k)) out.add(k); }
+    const was = new Map(then.map((c) => [c.n, c])), moved = now.length !== then.length || now.some((c) => was.get(c.n)?.raw !== c.raw || was.get(c.n).open !== c.open);
+    if (!moved && !texts?.length) return out;
+    const today = momentOf(now.filter((c) => c.open)).open;
+    if (moved) { // a chapter that was closed whole since is known by its name (rests.mjs)
+      const since = closedSince(momentOf(then), momentOf(now.filter((c) => c.open || !was.get(c.n)?.open)), today);
+      for (const k of [...standing(since, pages, today, true), ...standing(since, `${said}\n\n${its}`, today)]) out.add(k);
+    }
+    if (texts?.length) for (const k of standing(closedSince(momentOf(texts.map((c) => ({ ...c, open: true }))), momentOf(now.filter((c) => c.open && texts.some((t) => t.n === c.n))), today), its, today)) out.add(k);
+    return out;
   }
-  return { title: line(given(draft.manuscript.title)), manuscript: draft.manuscript, chapters, paragraphs, told, clean };
+  return { title: line(given(draft.manuscript.title)), manuscript: draft.manuscript, chapters, paragraphs, told, shutIn };
 }
 
 /** Where a remark stands in its chapter today: its place, or null when its words are written over. */
