@@ -573,7 +573,18 @@ export async function commitRulesDiff(
     return replayPresses(unionPresses(basePresses, simAdded));
   };
 
-  const targetItems = listOf(afterDoc?.items);
+  const rawTargetItems = listOf(afterDoc?.items);
+  const targetItems = [];
+  for (const item of rawTargetItems) {
+    if (isChapterRuleRef(item.ref)) {
+      const idx = targetItems.findIndex((x) => isChapterRuleRef(x.ref) && sameChapterRule(x, item));
+      if (idx >= 0) {
+        targetItems[idx] = { ...targetItems[idx], numbered: numbersOfTwo(targetItems[idx], item) };
+        continue;
+      }
+    }
+    targetItems.push(item);
+  }
   const targetAllow = listOf(afterDoc?.allow);
 
   const pressForClose = (item) => ({

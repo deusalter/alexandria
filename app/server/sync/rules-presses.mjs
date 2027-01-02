@@ -66,6 +66,7 @@ export function sameChapterRule(a, b) {
   if (sharedA.length !== sharedB.length || sharedA.some((v, i) => v !== sharedB[i])) return false;
   const na = isObject(a.numbered) ? a.numbered : { first: ma[2] };
   const nb = isObject(b.numbered) ? b.numbered : { first: mb[2] };
+  if (!Object.keys(na).length && !Object.keys(nb).length) return ma[2] === mb[2];
   let agreed = false;
   for (const [at, valA] of Object.entries(na)) {
     if (!Object.prototype.hasOwnProperty.call(nb, at)) continue;
@@ -117,7 +118,7 @@ function cleanNumbered(raw) {
   const entries = Object.entries(raw)
     .filter(([k, v]) => typeof k === 'string' && k && (typeof v === 'string' || v === null))
     .sort(([a], [b]) => cmpStr(a, b));
-  return entries.length ? Object.fromEntries(entries) : null;
+  return Object.fromEntries(entries);
 }
 
 function cleanStringList(raw) {
@@ -480,9 +481,7 @@ function ruleEntryFromPress(press, prev = null) {
   const label = press.label !== undefined ? press.label : (isFiled(press.ref) ? press.ref.slice(press.ref.indexOf(':') + 1) : '');
   const files = press.files || prev?.files || null;
   const mergedFiles = press.files && prev?.files ? [...new Set([...prev.files, ...press.files])].sort(cmpStr) : files;
-  const numbered = press.numbered && prev?.numbered
-    ? cleanNumbered({ ...prev.numbered, ...press.numbered })
-    : (press.numbered || prev?.numbered || null);
+  const numbered = press.numbered !== undefined ? press.numbered : (prev?.numbered ?? null);
   const shared = press.shared || prev?.shared || null;
   return {
     ref: press.ref,
@@ -492,7 +491,7 @@ function ruleEntryFromPress(press, prev = null) {
     ...(mergedFiles?.length ? { files: mergedFiles } : {}),
     ...(press.was || prev?.was ? { was: press.was || prev.was } : {}),
     ...(press.id || prev?.id ? { id: press.id || prev.id } : {}),
-    ...(numbered ? { numbered } : {}),
+    ...(numbered !== null ? { numbered } : {}),
     ...(shared?.length ? { shared } : {}),
     ...(press.fromRename ? { fromRename: press.fromRename } : {}),
   };
