@@ -330,9 +330,22 @@ try {
     await back(); await p.keyboard.press('Escape'); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'after Esc it stays away');
     await back(); await p.keyboard.press('Control+\\'); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'after Ctrl \\ it stays away');
     await back(); await p.keyboard.press('Control+End'); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'after a chord (Ctrl+End) it leaves the page');
-    await p.evaluate(() => { document.querySelector('.writing-page .cm-content').focus(); });
+    await back(); await p.keyboard.press('Control+z'); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'after Ctrl+Z it leaves the page');
+    await back(); await p.keyboard.press('Control+Alt+\\'); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'after AltGr (Ctrl+Alt+\\) it leaves the page');
+    await back(); await p.keyboard.press('Alt+ArrowLeft'); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'after Alt+Left it leaves the page');
+    await p.evaluate(() => { document.querySelector('.writing-page .cm-content')?.focus(); });
     await back(); await p.keyboard.type('Dusk. '); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'what you write is not under it');
-    assert.match(await p.textContent('.writing-page .cm-content'), /Dusk\. /, 'and every letter is kept'); await p.close();
+    assert.match(await p.textContent('.writing-page .cm-content'), /Dusk\. /, 'and every letter is kept');
+    // Docked bar (1440x900) -> Back into Studio -> Ctrl+\ folds cleanly without leaving it peeking over the page
+    await p.setViewportSize({ width: 1440, height: 900 });
+    await p.evaluate(() => { window.AX.go('#studio/ms-harbour-ledger/02'); }); await p.waitForSelector('.writing-page .cm-content');
+    await p.evaluate(() => { window.AX.go('#library'); }); await p.waitForSelector('.page.library .shelf');
+    await p.waitForFunction(() => !document.documentElement.dataset.railFolded);
+    await p.click('#back'); await p.waitForSelector('.writing-page .cm-content');
+    await p.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
+    await p.keyboard.press('Control+\\'); await away(); await p.waitForTimeout(300);
+    assert.equal(await out(), false, 'docked Back followed by Ctrl \\ must not leave bar peeking');
+    await p.close();
   });
 
   await runner.check('top-bar mode hides .rail-resume and .rail-fill completely', async () => {

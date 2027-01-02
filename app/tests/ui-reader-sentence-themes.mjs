@@ -20,7 +20,7 @@ await t.runner.check('a line stands beside it from its first line to its last, i
     }, shot.toString('base64'));
   };
   const faint = []; for (const theme of fs.readdirSync(new URL('../ui/themes', import.meta.url))) for (const light of ['day', 'night']) {
-    await p.evaluate(([a, b]) => { AX.userSetTheme(a); AX.setLight(b); }, [theme, light]); await p.waitForFunction(() => document.querySelector('.passage-line')); let x; await until(async () => { x = await beside(); return x.n === 1 && x.top && x.bottom && x.off >= 7 && x.off <= 9; }, theme + ' ' + light + ' ' + JSON.stringify(x)); let seen = 0; for (let i = 0; i < 20 && (seen = await contrast()) < 3; i++) await p.waitForTimeout(50); if (seen < 3) faint.push(`${theme} ${light} ${seen.toFixed(1)}`);
+    await p.evaluate(([a, b]) => { AX.userSetTheme(a); AX.setLight(b); }, [theme, light]); await p.waitForFunction(() => document.querySelector('.passage-line')); let x; await until(async () => { x = await beside(); return x.n === 1 && x.top && x.bottom && x.off >= 7 && x.off <= 9; }, theme + ' ' + light).catch((e) => { throw new Error(e.message + ' ' + JSON.stringify(x)); }); let seen = 0; for (let i = 0; i < 20 && (seen = await contrast()) < 3; i++) await p.waitForTimeout(50); if (seen < 3) faint.push(`${theme} ${light} ${seen.toFixed(1)}`);
   }
   equal(faint, [], 'too faint to be seen');
   await p.locator('.book[data-text="t-moby-dick-8"] .blk').nth(1).click({ position: { x: 60, y: 60 } }); equal(await p.locator('.passage-line').count(), 0, 'the pointer lets go');

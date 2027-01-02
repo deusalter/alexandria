@@ -1259,23 +1259,29 @@ export function matchKept(exclusionsData, ref, meta = {}, archiveMap = null) {
   const own = carried.has(id);
   const ofDay = (x) => x === day || x.startsWith(`${day}-`);
   let other = exclusionsData.items.find((x) => ofDay(x.was || x.ref) && (own ? x.files || x.was : !carried.has(x.ref))) || null;
-  for (const [at, { file, long, date }] of given) {
-    if (other) break;
-    if (at === id || (own && !long) || !(ofDay(at) || date === day.slice(2) || file.startsWith(day.slice(2)))) continue;
-    other = matchExclusion(exclusionsData, at, { kind: 'memory' }, archiveMap);
-  }
   const { sent } = meta;
   const words = String((sent ? sent.text : meta.quote) ?? '').trim();
+  const has = (entry) => entry && (sent ? entry.has(words) : locateQuote(entry.body, words));
+  // Words that a private one of that day has too do not show which was meant.
+  let both = false;
+  for (const [at, one] of given) {
+    if (other && (both || !words)) break;
+    if (at === id || (own && !one.long) || !(ofDay(at) || one.date === day.slice(2) || one.file.startsWith(day.slice(2)))) continue;
+    const shut = matchExclusion(exclusionsData, at, { kind: 'memory' }, archiveMap);
+    if (!shut) continue;
+    other ||= shut;
+    both ||= Boolean(words && has(readEntry(dir, one)));
+  }
   if (!words) return other;
   const entry = given.has(id) ? readEntry(dir, given.get(id)) : null;
   // A search may have found it by its title, and then that is all that was sent: under its day and its title.
   const plain = (t) => foldQuote(t).folded.trim().toLowerCase();
   const byTitle = sent && plain(` · ${sent.title || ''}`).endsWith(plain(` · ${words}`));
   if (byTitle && entry && plain(words) === plain(entry.title)) return null;
-  const its = entry && !byTitle && (sent ? entry.has(words) : locateQuote(entry.body, words));
+  const its = !byTitle && has(entry);
   // One that is gone may have been private only because all your days are. Then words that are not in this one tell.
   if (!other && !its) return matchExclusion({ ...exclusionsData, allow: [] }, id, { kind: 'memory' }, archiveMap);
-  return its && isLongEnoughToQuote(words) ? null : other;
+  return its && !both && isLongEnoughToQuote(words) ? null : other;
 }
 
 /**

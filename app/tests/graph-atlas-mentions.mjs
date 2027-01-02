@@ -87,6 +87,77 @@ await check('mention matching enforces 2-word, unusual mid-sentence word, common
   assert.equal(bramHits.length, 2, 'name shared by exactly 2 things should match both');
 });
 
+// 1b. Non-Latin-1 scripts and extended Latin letters: Czech, Polish, Cyrillic, Greek (single-word and multi-word, composed and decomposed).
+await check('mention matching recognizes extended Latin, Cyrillic, and Greek names', async () => {
+  const src = { id: 'note:Study/Reading.md', relPath: 'Study/Reading.md', folder: 'Study', title: 'Reading Log' };
+  const linkedNotes = [
+    src,
+    { id: 'note:Authors/Capek.md', relPath: 'Authors/Capek.md', folder: 'Authors', title: 'Čapek' },
+    { id: 'note:Places/Lodz.md', relPath: 'Places/Lodz.md', folder: 'Places', title: 'Łódź' },
+    { id: 'note:Authors/Zeromski.md', relPath: 'Authors/Zeromski.md', folder: 'Authors', title: 'Żeromski' },
+    { id: 'note:Authors/Dostoevsky.md', relPath: 'Authors/Dostoevsky.md', folder: 'Authors', title: 'Достоевский' },
+    { id: 'note:Places/Athens.md', relPath: 'Places/Athens.md', folder: 'Places', title: 'Θεσσαλονίκη' },
+    { id: 'note:Works/Karel.md', relPath: 'Works/Karel.md', folder: 'Works', title: 'Karel Čapek' },
+    { id: 'note:Works/Platon.md', relPath: 'Works/Platon.md', folder: 'Works', title: 'Πλάτων Αθηναίος' },
+    { id: 'note:Authors/SentenceStart.md', relPath: 'Authors/SentenceStart.md', folder: 'Authors', title: 'Салтыков' },
+  ];
+  const index = buildMentionIndex({ linkedNotes });
+
+  // Single-word capitalized mid-sentence across extended Latin, Cyrillic, and Greek
+  const bodyA = [
+    'Салтыков wrote satire in the provinces.', // sentence start -> must not match single-word
+    'In Prague we read Čapek and later visited Łódź and read Żeromski on the train.',
+    'An essay compared Достоевский with letters written in Θεσσαλονίκη last autumn.',
+  ].join('\n');
+  const hitsA = findMentionsInText(src, bodyA, index);
+  const idsA = new Set(hitsA.map((h) => h.targetId));
+  assert.ok(idsA.has('note:Authors/Capek.md'), 'Čapek must match');
+  assert.ok(idsA.has('note:Places/Lodz.md'), 'Łódź must match');
+  assert.ok(idsA.has('note:Authors/Zeromski.md'), 'Żeromski must match');
+  assert.ok(idsA.has('note:Authors/Dostoevsky.md'), 'Cyrillic Достоевский must match');
+  assert.ok(idsA.has('note:Places/Athens.md'), 'Greek Θεσσαλονίκη must match');
+  assert.equal(idsA.has('note:Authors/SentenceStart.md'), false, 'single-word Cyrillic at sentence start must not match');
+
+  // Multi-word phrases + NFD decomposed accents (`C\u030Capek`)
+  const bodyB = 'The archive holds Karel C\u030Capek beside notes on Πλάτων Αθηναίος from school.';
+  const hitsB = findMentionsInText(src, bodyB, index);
+  const idsB = new Set(hitsB.map((h) => h.targetId));
+  assert.ok(idsB.has('note:Works/Karel.md'), 'decomposed Karel Čapek must match');
+  assert.ok(idsB.has('note:Works/Platon.md'), 'multi-word Greek must match');
+
+  // Lowercase single-word extended Latin / Cyrillic must NOT match
+  const hitsLower = findMentionsInText(src, 'They discussed čapek and достоевский in lowercase.', index);
+  assert.equal(hitsLower.length, 0, 'lowercase single-word non-Latin-1 titles must not match');
+});
+
+// 1c. What stands right beside a name does not hide it.
+await check('a name is found behind an emoji, between Japanese or Chinese, and before a footnote figure', async () => {
+  const src = { id: 'note:Study/Reading.md', relPath: 'Study/Reading.md', folder: 'Study', title: 'Reading Log' };
+  const linkedNotes = [src, ...['✍️ Writing Log', '1️⃣ First Draft', 'Walden', 'Thoreau', 'Čapek', 'Karel Capek'].map((title, i) => ({ id: `note:Other/${i}.md`, relPath: `Other/${i}.md`, folder: `Other${i}`, title }))];
+  const index = buildMentionIndex({ linkedNotes });
+  const found = (text) => findMentionsInText(src, text, index).map((h) => linkedNotes.find((n) => n.id === h.targetId).title).sort();
+  assert.deepEqual(found('I put it in the Writing Log last night.'), ['✍️ Writing Log']);
+  assert.deepEqual(found('We looked at 1 First Draft again.'), ['1️⃣ First Draft']);
+  assert.deepEqual(found('私は昨日Waldenを読みました。'), ['Walden']);
+  assert.deepEqual(found('我喜欢Karel Capek的书。'), ['Karel Capek']);
+  assert.deepEqual(found('We argued about Thoreau¹ and Čapek today.'), ['Thoreau', 'Čapek'].sort());
+});
+
+// 1d. A name of Latin letters and Japanese or Chinese ones is one name, however it stands in the note.
+await check('a name that mixes Latin letters with Japanese or Chinese is found between other words', async () => {
+  const src = { id: 'note:Study/Reading.md', relPath: 'Study/Reading.md', folder: 'Study', title: 'Reading Log' };
+  const linkedNotes = [src, ...['Python入門', 'GPT入門', 'Walden（森の生活）', '第2章 Walden', '村上 春樹'].map((title, i) => ({ id: `note:Other/${i}.md`, relPath: `Other/${i}.md`, folder: `Other${i}`, title }))];
+  const index = buildMentionIndex({ linkedNotes });
+  const found = (text) => findMentionsInText(src, text, index).map((h) => linkedNotes.find((n) => n.id === h.targetId).title).sort();
+  for (const text of ['I read Python入門 today.', '今日はPython入門を読んだ。', 'Python 入門を読んだ。', '今日はpython入門を読んだ。']) assert.deepEqual(found(text), ['Python入門'], text);
+  assert.deepEqual(found('これはGPT入門です。'), ['GPT入門']);
+  assert.deepEqual(found('友達とWalden（森の生活）を読む。'), ['Walden（森の生活）']);
+  assert.deepEqual(found('昨日、第2章 Waldenを読んだ。'), ['第2章 Walden']);
+  assert.deepEqual(found('村上 春樹の本。'), ['村上 春樹']);
+  // Another word that ends or begins so is not the name.
+  for (const text of ['CPython入門を読んだ。', '第2章 Waldenseを読んだ。', '第12章 Waldenを読んだ。', 'Python。入門を読んだ。']) assert.deepEqual(found(text), [], text);
+});
+
 // 2. Caps and ordering: <=3 per target folder pair, <=6 per note, across top folders first.
 await check('caps enforce max 3 per folder pair, max 6 per note, prioritizing across top folders first', async () => {
   const src = { id: 'note:Novel/Draft/Scene.md', relPath: 'Novel/Draft/Scene.md', folder: 'Novel/Draft', title: 'Scene One' };
