@@ -261,6 +261,7 @@ try {
 
     await nav.place(page, '#reader');
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
+    await nav.hide(page);
     await page.waitForFunction(
       (id) => {
         const top = document.querySelector('#main .page-run')?.getBoundingClientRect().top, b = document.querySelector(`[data-block="${id}"]`)?.getBoundingClientRect();
