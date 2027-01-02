@@ -178,7 +178,7 @@ html[data-theme=glossa] .gl-band-bot {
 }
 html[data-theme=glossa] .gl-band-top { top: calc(3 * var(--u)); }
 html[data-theme=glossa] .gl-band-bot { bottom: calc(3 * var(--u)); }
-html[data-theme=glossa] .gl-rings {
+html[data-theme=glossa] .st-book .gl-rings {
   position: absolute; inset: calc(10 * var(--u)); pointer-events: none;
   border: 1px solid color-mix(in srgb, currentColor 34%, transparent);
   outline: 1px solid color-mix(in srgb, currentColor 18%, transparent);
