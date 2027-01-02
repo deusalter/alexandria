@@ -372,6 +372,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mind .sheet > .md-front[hidden]:first-child + .is-name + *,
 .mind .sheet > .is-name:first-child + * { margin-top: 0; }
 .sheet > .md-block { overflow-clip-margin: 6px; content-visibility: auto; contain-intrinsic-size: auto calc(90 * var(--u)); cursor: text; overflow-wrap: anywhere; }
+.sheet > .md-block:nth-child(-n+12) { content-visibility: visible; }
 .ns.is-drop-picture { box-shadow: inset 2px 0 0 var(--accent, var(--ink-soft)); }
 .sheet > .md-block.is-drop-after { box-shadow: 0 2px 0 0 var(--accent, var(--ink-soft)); }
 .sheet-end { display: block; width: 100%; min-height: calc(120 * var(--u)); cursor: text; }

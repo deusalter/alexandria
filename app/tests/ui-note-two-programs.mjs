@@ -77,20 +77,22 @@ try {
 
   await runner.check('lost save answer followed by another program writing and typing on keeps both versions', async () => {
     const page = await writingIn('LostType');
-    let droppedOnce = false;
+    let droppedOnce = false, firstHitDisk = false;
     await page.route((url) => url.pathname === '/api/notes/file', async (route) => {
       if (route.request().method() === 'PUT' && !droppedOnce) {
         droppedOnce = true;
-        // Let the PUT reach the server and write to disk, then fail the answer back to the page.
+        // Let the PUT reach the server and write to disk, then another program rewrites the same line
+        // before the answer is lost (and before any SSE catch-up can read the unacknowledged write).
         await route.fetch();
+        firstHitDisk = is('LostType') === 'High at noon. Mine.\n\nLow at six.\n';
+        put('LostType', 'High at midnight, says the other program.\n\nLow at six.\n');
         return route.abort('failed');
       }
       return route.continue();
     });
     await page.keyboard.type(' Mine.');
-    await waitForCondition(() => is('LostType') === 'High at noon. Mine.\n\nLow at six.\n', 'first write never hit disk');
-    // Before the retry, another program rewrites the same line.
-    put('LostType', 'High at midnight, says the other program.\n\nLow at six.\n');
+    await waitForCondition(() => droppedOnce, 'first write never reached server');
+    must(firstHitDisk, 'first write never hit disk');
     // Wait for the 4 s retry to run and move yours to a (yours) copy instead of claiming success.
     await waitForCondition(() => yours('LostType').length === 1, 'retry did not keep yours beside the other program: ' + JSON.stringify(fs.readdirSync(root)), 12000);
     // Now type on in the second line: must never overwrite the other program's line in LostType.md.
