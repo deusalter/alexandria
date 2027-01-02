@@ -1,11 +1,12 @@
 /* A note: its name, its words under your hands (mind/sheet.js), and what stands beside it (mind/margin.js). */
+import { dec } from '../address.js';
 import { agentName, api, refresh } from '../archive.js';
 import { nearbyNote } from '../nearby-note.js';
 import { afterYou, emit, on } from '../bus.js';
 import { h, orWords } from '../dom.js';
 import { inSight, putBack, recall } from '../in-sight.js';
 import { keyed } from '../commands.js';
-import { nothing, toast } from '../pieces.js';
+import { announce, clearToast, nothing, toast } from '../pieces.js';
 import { go, placeName, replace } from '../router.js';
 import { capitals } from '../script.js';
 import { state } from '../state.js';
@@ -16,7 +17,9 @@ import { noteRule } from '../project-rules.js';
 import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, markMovingAway, movesAhead, newName, nowMade, nowOpen, parent, renameInLevels, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade, savedNoteScroll, saveNoteScroll } from './folders.js';
 import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
 import { backlinkList, margin, sameName } from './margin.js';
+import { mergeText } from './merge.js';
 import { attachLinkHover } from './link-hover.js';
+import { attachNoteFind } from './find-in-note.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { folderWord } from './filing.js';
@@ -24,6 +27,8 @@ import { arrow, openMenu } from '../menu.js';
 import { linksOf, placeAfter, placeIn, renderEmbed, spotAt, writtenBase } from './embed.js';
 import { noteNames } from './link-names.js';
 import { outline } from './outline.js';
+import { restoreRemoval } from './choose.js';
+import { mergeText } from './merge.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, OPEN, useAsTemplate, withName } from './templates.js';
 import { failed } from './undo.js';
@@ -110,7 +115,7 @@ export async function note(P, at) {
             ? null
             : e => {
                 e.preventDefault();
-                follow(target);
+                follow(target, undefined, !P.beside && (e.ctrlKey || e.metaKey));
               },
       },
       shown,
@@ -124,14 +129,17 @@ export async function note(P, at) {
     for (const step of way.split('/')) if (step === '..') at.pop(); else if (step && step !== '.') at.push(step);
     return at.join('/');
   };
-  async function follow(target, from) {
+  async function follow(target, from, openBeside = false) {
     // a link typed a moment ago, or to a note that does not exist yet; from: the note it is written in, when that is shown in this one
     if (!from && target.startsWith('#')) return arrive(target.slice(1));
     await save(); // a new note has its place only now
     try {
       const x = await ask('/api/notes/resolve', { target, from: from || P.path || (P.folder ? P.folder + '/new.md' : '') }); // or it is still nothing but its template
       const path = x && x.resolvedPath;
-      if (path) return lead(path, undefined, placeAfter(target, path));
+      if (path) {
+        if (openBeside && P.openBeside) return P.openBeside(path, { at: placeAfter(target, path) || null });
+        return lead(path, undefined, placeAfter(target, path));
+      }
       if (x?.chapter) return go('#studio/' + x.chapter.id); // what you link to is in the Studio now
       const day = dayAt(target);
       if (day) return go(toDay(day));
@@ -141,6 +149,7 @@ export async function note(P, at) {
       const made = await api('POST', '/api/notes/file', { folder, title: to.split('/').pop(), content: '' });
       forget();
       nowMade(made.note.path);
+      if (openBeside && P.openBeside) return P.openBeside(made.note.path);
       lead(made.note.path);
     } catch (e) {
       failed(e);
@@ -221,12 +230,58 @@ export async function note(P, at) {
     text: mine ? mine.text : n.content,
     ctx,
     prompt: 'Write',
-    onChange: () => {
+    onChange: (_text, opts) => {
       keepaliveSent = null;
       names.sync();
       if (untitled && !title.value.trim()) fit();
       clearTimeout(timer);
-      timer = setTimeout(save, patience(pace));
+      if (opts?.immediate) void save();
+      else timer = setTimeout(save, patience(pace));
+    },
+    onRemove: rec => {
+      let used = false;
+      const initialPath = P.path;
+      const getPath = () => P.path || initialPath;
+      toast(
+        rec.msg,
+        12000,
+        {
+          label: 'Step back',
+          run: async () => {
+            if (used) return;
+            used = true;
+            clearToast('sheet-choose');
+            const targetPath = getPath();
+            const live = P.page.isConnected && P.restoreRemoval ? P : nowOpen();
+            if (live && live.restoreRemoval && ((!targetPath && live === P) || (targetPath && live.path === targetPath))) {
+              await live.restoreRemoval(rec);
+              return;
+            }
+            if (busy) await busy.catch(() => {});
+            const pathNow = P.path || targetPath;
+            if (!pathNow) return;
+            for (let attempt = 0; attempt < 2; attempt++) {
+              const cur = (await ask('/api/notes/file', { path: pathNow })).note;
+              const restored = restoreRemoval(rec, cur.content);
+              try {
+                await api('PUT', '/api/notes/file', {
+                  path: pathNow,
+                  content: restored,
+                  expectedMtimeMs: cur.mtimeMs,
+                  ...(cur.rev ? { expectedRev: cur.rev } : {}),
+                });
+                forget(parent(pathNow));
+                announce('Put back.');
+                return;
+              } catch (e) {
+                if (e.status === 409 && attempt === 0) continue;
+                throw e;
+              }
+            }
+          },
+        },
+        { key: 'sheet-choose' },
+      );
     },
     complete: q => noteNames(q, P.path),
   });
@@ -265,6 +320,33 @@ export async function note(P, at) {
     away = false, // you went to another page,
     left = false; // and its last words were sent
   P.save = () => (clearTimeout(timer), inTurn(() => (untitled ? rename() : write()))); // it moves with the name it gets
+  P.restoreRemoval = rec =>
+    inTurn(async () => {
+      clearTimeout(timer);
+      if (!P.path) {
+        body.apply(restoreRemoval(rec, body.text()));
+        await write();
+        return;
+      }
+      if (moves.any()) await shift();
+      const fresh = (await ask('/api/notes/file', { path: P.path }).catch(() => null))?.note;
+      let baseNow = body.text();
+      if (fresh && fresh.rev !== rev) {
+        if (baseNow !== saved) {
+          const localMerged = mergeText(saved, fresh.content, baseNow);
+          baseNow = localMerged ? localMerged.text : fresh.content + (fresh.content.endsWith('\n') ? '\n' : '\n\n') + baseNow;
+        } else {
+          baseNow = fresh.content;
+        }
+        saved = fresh.content;
+        mtime = fresh.mtimeMs;
+        rev = fresh.rev || null;
+      }
+      body.apply(restoreRemoval(rec, baseNow));
+      clearTimeout(timer);
+      await write();
+      announce('Put back.');
+    });
   const inTurn = (act, { sync = false } = {}) => {
     under++;
     const job = busy ? busy.then(act) : (sync ? (async () => act())() : Promise.resolve().then(act));
@@ -306,18 +388,18 @@ export async function note(P, at) {
       if (!NAMELESS.test(stem(path))) untitled = false; // it was given a name there, and does not take its first line for one
       if (same) sayName();
       now = (await ask('/api/notes/file', { path }).catch(() => null))?.note;
-      // Links in it may follow the move. That is taken over, unless you have written since: then both are kept.
-      if (now && (now.content === saved || body.text() === saved)) {
-        if (now.content !== saved) body.set(now.content);
-        saved = now.content;
-        mtime = now.mtimeMs;
-        rev = now.rev || null;
-        if (untitled && !title.value.trim()) fit();
+      // Links in it may follow the move. Lay any unsaved words over it when they touch different places.
+      if (now) {
+        const res = adopt(now);
+        if (res === 'wait' && !later) {
+          later = true;
+          afterYou(300, () => { later = false; if (!left) inTurn(catchUp); });
+        }
       }
     }
     if (P.beside && path && P.page.isConnected) P.beside.named(P.path); // what it stands beside keeps the new name
     if (nowOpen() !== P) return;
-    replace(P.path ? toNote(P.path) : [HOME + '/new', enc(P.folder)].filter(Boolean).join('/'));
+    replace(P.path ? (P.noteUrl ? P.noteUrl(P.path) : toNote(P.path)) : [HOME + '/new', enc(P.folder)].filter(Boolean).join('/'));
     P.redrawColumn(true);
     if (now) {
       learn(now); // its links lead where the notes are now
@@ -337,13 +419,46 @@ export async function note(P, at) {
   function placed(reload = true) {
     if (P.beside) P.beside.named(P.path);
     else if (nowOpen() === P) {
-      replace(toNote(P.path));
+      replace(P.noteUrl ? P.noteUrl(P.path) : toNote(P.path));
       P.leaf.setAttribute('aria-label', placeName(state.route));
     }
     nowOpen()?.redrawColumn?.(reload);
   }
+  /* Lays any unsaved edits over a newer server version when they touch different places.
+     Returns 'same', 'merged', 'wait' (pointer press/IME/property edit active), or 'conflict'. */
+  function adopt(now, { schedule = true } = {}) {
+    if (!now || now.content == null) return 'conflict';
+    if (now.content === saved) {
+      mtime = now.mtimeMs ?? mtime;
+      rev = now.rev || rev;
+      return 'same';
+    }
+    const mine = body.text();
+    if (mine === saved) {
+      if (!body.follow(now.content)) return 'wait';
+      saved = now.content;
+      mtime = now.mtimeMs ?? mtime;
+      rev = now.rev || null;
+      sameName(body.el, P);
+      if (untitled && !title.value.trim()) fit();
+      return 'merged';
+    }
+    const got = mergeText(saved, now.content, mine);
+    if (!got) return 'conflict';
+    if (!body.follow(got.text, got.shift)) return 'wait';
+    saved = now.content;
+    mtime = now.mtimeMs ?? mtime;
+    rev = now.rev || null;
+    sameName(body.el, P);
+    if (untitled && !title.value.trim()) fit();
+    if (schedule && body.text() !== saved) {
+      clearTimeout(timer);
+      timer = setTimeout(save, patience(pace));
+    }
+    return 'merged';
+  }
   /* Saves what is on the page. If the file changed somewhere else meanwhile, both versions are kept, and the page is yours. */
-  async function write(opts = {}) {
+  async function write(opts = {}, tries = 0) {
     if (moves.any()) await shift();
     pace.since = 0;
     const text = body.text();
@@ -378,7 +493,7 @@ export async function note(P, at) {
       }
       if (owed.length) import('../../team/noted.js').then(m => m.stepAside(api, owed.splice(0))).then(() => P.work?.load());
     } catch (e) {
-      if (e.data?.now) return calledNow(e.data.now).then(write);
+      if (e.data?.now) return calledNow(e.data.now).then(() => write(opts, tries));
       if (![404, 409, 422].includes(e.status)) {
         toast('Not saved yet. Trying again.');
         late = true;
@@ -392,7 +507,31 @@ export async function note(P, at) {
         late = false;
         return;
       }
-      if (e.status === 409 && (await meet().catch(() => false))) return;
+      if (e.status === 409) {
+        const disk = e.data?.currentContent != null
+          ? { content: e.data.currentContent, rev: e.data.currentRev || null, mtimeMs: e.data.diskMtimeMs ?? mtime }
+          : await ask('/api/notes/file', { path: P.path }).then(r => r.note, () => null);
+        const merged = disk && adopt(disk, { schedule: false });
+        if (merged === 'merged' || merged === 'same') {
+          P.work?.load();
+          if (body.text() !== saved && tries < 3) return write(opts, tries + 1);
+          if (body.text() !== saved) {
+            clearTimeout(timer);
+            timer = setTimeout(save, 300);
+          } else {
+            ask('/api/notes/file', { path: P.path }).then(({ note: full }) => {
+              if (P.path === full.path && P.page.isConnected) { learn(full); aside.say(full); }
+            }).catch(() => {});
+          }
+          return;
+        }
+        if (merged === 'wait') {
+          clearTimeout(timer);
+          timer = setTimeout(save, 300);
+          return;
+        }
+        if (await meet().catch(() => false)) return;
+      }
       try {
         const { note: mine } = await beside(text),
           naming = title.value !== called(); // the name you are giving it is asked for next
@@ -434,12 +573,12 @@ export async function note(P, at) {
     return true;
   }
   const owed = [];
-  /* The file changed somewhere else. While all you wrote is saved, the page follows it (sheet.js). What is not saved yet
-     meets it in write(). */
+  /* The file changed somewhere else. Follow it directly when clean, or lay unsaved words over it when they touch
+     different places. Genuine conflicts on the same words meet in write(). */
   let emptied = false; // it was found empty, and is looked at once more before you see that
   let later = false; // it waits until you are done with what is under your hands
   async function catchUp() {
-    if (!P.path || left || !P.page.isConnected || body.text() !== saved) return;
+    if (!P.path || left || !P.page.isConnected) return;
     let now;
     try {
       now = (await ask('/api/notes/file', { path: P.path })).note;
@@ -454,18 +593,21 @@ export async function note(P, at) {
       return;
     }
     emptied = false;
-    if (left || body.text() !== saved || now.content == null || (now.content === saved && now.rev && now.rev === rev)) return;
+    if (left || now.content == null || (now.content === saved && now.rev && now.rev === rev)) return;
     const sel = getSelection(),
       chosen = !sel.isCollapsed && body.el.contains(sel.anchorNode);
-    if (now.content !== saved && (chosen || !body.follow(now.content))) {
+    if (now.content !== saved && chosen) {
       if (!later) afterYou(1000, () => { later = false; if (!left) inTurn(catchUp); });
       later = true;
       return;
     }
-    mtime = now.mtimeMs;
-    rev = now.rev || null;
-    saved = body.text();
-    if (untitled && !title.value.trim()) fit();
+    const res = adopt(now);
+    if (res === 'wait') {
+      if (!later) afterYou(1000, () => { later = false; if (!left) inTurn(catchUp); });
+      later = true;
+      return;
+    }
+    if (res === 'conflict') return;
     learn(now);
     aside.say(now);
   }
@@ -561,7 +703,7 @@ export async function note(P, at) {
     forget(P.folder);
     if (P.beside) return P.beside.named(P.path);
     if (nowOpen() !== P) return nowOpen()?.redrawColumn?.(true);
-    replace(toNote(P.path));
+    replace(P.noteUrl ? P.noteUrl(P.path) : toNote(P.path));
     P.redrawColumn(true);
   }
   /** Where the note belongs by the name it has now, or null when that is where it is. */
@@ -635,17 +777,12 @@ export async function note(P, at) {
         P.work?.find();
         if (back.followed) refresh().catch(e => console.error(e));
         const revNow = back.note || (await ask('/api/notes/file', { path: fromPath })).note;
-        const revSame = revNow.content === saved;
-        const wasAt = body.at;
-        const delta = revNow.content.length - saved.length;
-        if (revSame || body.text() === saved) {
-          mtime = revNow.mtimeMs;
-          rev = revNow.rev || null;
-          if (!revSame) body.set(revNow.content);
-          saved = revNow.content;
+        const revRes = adopt(revNow, { schedule: P.page.isConnected });
+        if (revRes === 'wait' && !later && P.page.isConnected) {
+          later = true;
+          afterYou(300, () => { later = false; if (!left) inTurn(catchUp); });
         }
         sameName(body.el, P);
-        if (!revSame && wasAt != null) body.back(Math.max(0, wasAt + delta));
         if (P.page.isConnected) {
           title.value = called();
           nameIn();
@@ -654,7 +791,7 @@ export async function note(P, at) {
           emit('notes:changed');
           rule?.refresh()?.catch(() => {});
           ask('/api/notes/file', { path: fromPath }).then(({ note: full }) => {
-            if (P.path === fromPath && P.page.isConnected) aside.say(full);
+            if (P.path === fromPath && P.page.isConnected) { learn(full); aside.say(full); }
           }).catch(() => {});
         } else {
           nowOpen()?.redrawColumn?.(true);
@@ -683,21 +820,14 @@ export async function note(P, at) {
       untitled = false;
       sayName(asked);
       const now = done.note || (await ask('/api/notes/file', { path: to })).note;
-      const same = now.content === saved;
       // What the file says now is taken over (a link to itself or its matching leading heading is renamed too),
-      // unless you have written more since. Then the next save finds it and puts yours beside it.
-      if (same || body.text() === saved) {
-        const wasAt = body.at;
-        const delta = now.content.length - saved.length;
-        mtime = now.mtimeMs;
-        rev = now.rev || null;
-        if (!same) body.set(now.content);
-        saved = now.content;
-        sameName(body.el, P);
-        if (!same && wasAt != null) body.back(Math.max(0, wasAt + delta));
-      } else {
-        sameName(body.el, P);
+      // laying any unsaved words over it when they touch different places.
+      const res = adopt(now);
+      if (res === 'wait' && !later) {
+        later = true;
+        afterYou(300, () => { later = false; if (!left) inTurn(catchUp); });
       }
+      sameName(body.el, P);
       if (!steppedBack) {
         placed(false);
         emit('notes:changed');
@@ -714,7 +844,7 @@ export async function note(P, at) {
         // Refresh margin/backlinks and project rules without delaying the visible rename.
         rule?.refresh()?.catch(() => {});
         ask('/api/notes/file', { path: to }).then(({ note: full }) => {
-          if (P.path === to && P.page.isConnected) aside.say(full);
+          if (P.path === to && P.page.isConnected) { learn(full); aside.say(full); }
         }).catch(() => {});
       }
     } catch (e) {
@@ -759,7 +889,7 @@ export async function note(P, at) {
   const hints = () => ({ template: begun?.template, cast: P.cast });
   async function relocate(folder, automatic = false) {
     if (!P.path) { await lies(null, folder); return; }
-    const from = P.path, to = folder + '/' + from.split('/').at(-1);
+    const from = P.path, to = folder ? folder + '/' + from.split('/').at(-1) : from.split('/').at(-1);
     try {
       markMovingAway(from);
       const done = await api('POST', '/api/notes/move', { from, to, clientKey: draftKey, ...(automatic ? {} : { filing: hints() }) });
@@ -771,10 +901,16 @@ export async function note(P, at) {
   const locationWord = folderWord(() => P.folder, () => P.path, folder => {
     chosen = true;
     inTurn(async () => { await write(); await relocate(folder); });
-  }, { beside: P.beside });
+  }, { beside: P.beside, fresh: !P.path });
   const rule = P.beside ? null : noteRule(P, () => rev);
   const worked = h('button', { type: 'button', class: 'ns-work', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => P.work?.begin(), ...keyed('Alt K', 'Ask for work') }, 'Work');
   const inlineBacklinks = h('section', { class: 'ns-backlinks', 'aria-label': 'Linked from', hidden: true });
+  const isNarrowBack = () => !P.beside && !P.side.offsetWidth;
+  let marginIncomingOnly = false;
+  const syncBackPressed = () => {
+    if (P.beside) return;
+    backCount.setAttribute('aria-pressed', String(isNarrowBack() ? !inlineBacklinks.hidden : marginIncomingOnly));
+  };
   const backCount = h('button', {
     type: 'button',
     class: 'ns-back-count',
@@ -782,7 +918,10 @@ export async function note(P, at) {
     'aria-pressed': P.beside ? null : 'false',
     onclick: () => {
       if (P.beside || !P.side.offsetWidth) {
-        if (!P.beside) inlineBacklinks.hidden = !inlineBacklinks.hidden;
+        if (!P.beside) {
+          inlineBacklinks.hidden = !inlineBacklinks.hidden;
+          syncBackPressed();
+        }
         if (!inlineBacklinks.hidden) {
           inlineBacklinks.scrollIntoView({ block: 'nearest' });
           inlineBacklinks.querySelector('a')?.focus({ preventScroll: true });
@@ -793,9 +932,9 @@ export async function note(P, at) {
     },
   });
   P.onBacklinks = ({ count, backlinks, days, incomingOnly }) => {
+    marginIncomingOnly = !!incomingOnly;
     backCount.hidden = !count;
     backCount.textContent = count === 1 ? '1 backlink' : `${count} backlinks`;
-    if (!P.beside) backCount.setAttribute('aria-pressed', String(!!incomingOnly));
     if (count) {
       inlineBacklinks.replaceChildren(...backlinkList(backlinks, days, P.beside ? path => lead(path) : null));
       if (P.beside) inlineBacklinks.hidden = false;
@@ -803,6 +942,7 @@ export async function note(P, at) {
       inlineBacklinks.replaceChildren();
       inlineBacklinks.hidden = true;
     }
+    syncBackPressed();
   };
   const scroll = h(
     'div',
@@ -831,6 +971,7 @@ export async function note(P, at) {
                 return useAsTemplate(kind, { name: title.value.trim() || own, content: body.text() });
               });
             openMenu(button, [
+              ...(P.openBeside ? [{ label: 'Open beside', act: () => P.openBeside() }] : []),
               ...(P.work && worked.hidden ? [{ label: 'Ask for work', act: () => P.work.begin() }] : []),
               {
                 label: 'Move',
@@ -856,17 +997,63 @@ export async function note(P, at) {
     inlineBacklinks,
   );
   P.leaf.append(scroll);
+  if (!P.beside && P.openBeside) {
+    const onCtrlLink = e => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.button) return;
+      const a = e.target.closest?.(`a[href^="${HOME}/n/"]`);
+      if (!a) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const [rawPath, qs] = a.getAttribute('href').slice(HOME.length + 3).split('?');
+      P.openBeside(dec(rawPath), { at: qs ? new URLSearchParams(qs).get('at') : null });
+    };
+    scroll.addEventListener('click', onCtrlLink, true);
+    P.side.addEventListener('click', onCtrlLink, true);
+    P.stop.push(() => {
+      scroll.removeEventListener('click', onCtrlLink, true);
+      P.side.removeEventListener('click', onCtrlLink, true);
+    });
+  }
   // Its height is measured again whenever it has another width: a narrower window, or a word that has come to stand beside it.
   fit();
   let broad = title.clientWidth;
   const sized = new ResizeObserver(() => title.clientWidth !== broad && ((broad = title.clientWidth), fit()));
   sized.observe(title);
   P.stop.push(() => sized.disconnect());
+  if (!P.beside) {
+    const watchWidth = new ResizeObserver(() => {
+      if (P.side.offsetWidth && !inlineBacklinks.hidden) inlineBacklinks.hidden = true;
+      syncBackPressed();
+    });
+    watchWidth.observe(P.page);
+    P.stop.push(() => watchWidth.disconnect());
+  }
   document.fonts.ready.then(fit);
   const aside = margin(P, n, scroll, body.el, body.written),
     heads = outline(P.col, scroll, body, () => sameName(body.el, P));
   P.unfold = heads.draw;
   P.stop.push(heads.stop);
+  if (!P.beside) {
+    const finder = attachNoteFind(scroll, body);
+    P.stop.push(finder.destroy);
+    P.key = e => {
+      const k = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && k === 'f') {
+        finder.open();
+        return true;
+      }
+      if (finder.isOpen && (e.key === 'F3' || ((e.ctrlKey || e.metaKey) && !e.altKey && k === 'g'))) {
+        finder.step(e.shiftKey ? -1 : 1);
+        return true;
+      }
+      return false;
+    };
+    P.closeOne = () => {
+      if (!finder.isOpen) return false;
+      finder.close();
+      return true;
+    };
+  }
   P.words = body;
   if (!P.beside) {
     const local = nearbyNote({ api, store, toast }, P.page, () => !closed && P.path && { ref: 'note:' + P.path, text: body.text().replace(/\r\n?/g, '\n') }, ({ paragraph }) => {

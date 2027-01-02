@@ -132,9 +132,26 @@ export const nextTheme = () => { waits?.(); userSetTheme(themeOrder[(themeOrder.
 // ---------- slots ----------
 // A theme may draw a part of the page itself: slots[name](el, ctx). plain draws it when the theme
 // has no such slot, or when its slot fails.
+const pendingSlot = new WeakMap();
 export function slot(name, el, ctx, plain) {
   const t = currentTheme(), fn = t.slots && t.slots[name];
   el.dataset.slot = name;
+  const seq = (pendingSlot.get(el)?.seq || 0) + 1;
+  pendingSlot.set(el, { seq, theme: t.id });
+  const wait = fn?.coming?.();
+  if (wait) {
+    // Never invoke a lazy slot before its module has arrived: wait for it, then draw if still current.
+    wait.then(() => {
+      if (pendingSlot.get(el)?.seq !== seq || state.theme !== t.id || !el.isConnected) return;
+      slot(name, el, ctx, plain);
+    }, e => {
+      console.error('slot', name, e);
+      if (pendingSlot.get(el)?.seq !== seq || state.theme !== t.id || !el.isConnected) return;
+      el.innerHTML = '';
+      if (plain) plain(el, ctx);
+    });
+    return true;
+  }
   if (fn) try { fn(el, ctx); return true; } catch (e) { console.error('slot', name, e); el.innerHTML = ''; }
   if (plain) plain(el, ctx);
   return false;
@@ -142,7 +159,7 @@ export function slot(name, el, ctx, plain) {
 /** A slot in a file of its own, for what is drawn only in a part you open now and then: fetched when that is opened. */
 export function later(load) {
   let fn = null, coming = null;
-  const it = (el, ctx) => fn(el, ctx);
+  const it = (el, ctx) => { if (!fn) throw new Error('slot not ready'); return fn(el, ctx); };
   it.coming = () => fn ? null : coming ??= load().then(f => { fn = f; }, e => { coming = null; throw e; });
   return it;
 }

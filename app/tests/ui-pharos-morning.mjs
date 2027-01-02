@@ -46,6 +46,7 @@ try {
     // Make it yours: real top bar visible, 6 windows, found + signed-in agents taken already, uninstalled with Get it, Open your library in view
     await page.waitForSelector('.ph-setup .ph-win-frame');
     await page.waitForSelector('.ph-setup .ph-ag-toggle');
+    await page.waitForSelector('.ph-looks.is-ready', { timeout: 10000 });
     const check1280 = await page.evaluate(() => {
       const headEl = document.getElementById('head');
       const head = getComputedStyle(headEl).display;
@@ -69,12 +70,16 @@ try {
       const openBtn = document.querySelector('.ph-open-lib');
       const r = openBtn.getBoundingClientRect();
       const winH = document.querySelector('.ph-win-view').getBoundingClientRect().height;
+      const looksBottom = document.querySelector('.ph-looks').getBoundingClientRect().bottom;
+      const footTop = document.querySelector('.ph-setup-foot').getBoundingClientRect().top;
       const leaveAll = [...document.querySelectorAll('button')].some((b) => /leave all/i.test(b.textContent || ''));
       const sourceText = document.querySelector('.ph-sources')?.textContent || '';
       const isLeft = document.documentElement.dataset.nav === 'left';
       const moreLook = document.querySelector('.ph-looks-more');
+      const guideInPreviews = [...document.querySelectorAll('.ph-win-frame')].some((f) => /The Guide/i.test(f.contentDocument?.querySelector('.shelf')?.textContent || ''));
       return {
-        isLeft, head, headH: headRect.height, headW: headRect.width, brandW, bareHead, winCount: wins.length, winH, frames, agents, restText, restSettings, externalInstalls, leaveAll, sourceText,
+        isLeft, head, headH: headRect.height, headW: headRect.width, brandW, bareHead, winCount: wins.length, winH, looksGap: Math.round(footTop - looksBottom), frames, agents, restText, restSettings, externalInstalls, leaveAll, sourceText,
+        guideInPreviews,
         moreLookText: moreLook?.textContent?.trim() || '', moreLookHref: moreLook?.getAttribute('href') || '',
         openInView: r.bottom <= window.innerHeight + 1 && r.top >= 0 && r.height >= 28,
         openBottom: Math.round(r.bottom),
@@ -86,6 +91,7 @@ try {
     if (check1280.winCount !== 6 || !check1280.frames.every((u) => u.includes('preview=1') && u.includes('nav=top')) || check1280.moreLookText !== 'More' || check1280.moreLookHref !== '#settings/look') {
       throw new Error('Expected 6 live preview windows and More link to Settings Look: ' + JSON.stringify(check1280));
     }
+    if (check1280.guideInPreviews) throw new Error('The Guide must not stand inside Make it yours theme preview windows');
     if (
       check1280.agents.length !== 2 ||
       check1280.agents[0].taken !== true ||
@@ -96,10 +102,42 @@ try {
     ) {
       throw new Error('Who may help must show only installed agents plus one quiet line to Settings for missing ones: ' + JSON.stringify(check1280));
     }
-    if (!check1280.openInView || check1280.openBottom < 720) throw new Error('Open your library must fit near the foot of 1280x800 without scrolling or leaving a large bottom void: ' + JSON.stringify({ openInView: check1280.openInView, openBottom: check1280.openBottom }));
+    if (!check1280.openInView || check1280.openBottom < 720 || check1280.looksGap > 100) {
+      throw new Error('1280x800 Make it yours must keep Open your library at the foot without a wide empty band below the look windows: ' + JSON.stringify({ openInView: check1280.openInView, openBottom: check1280.openBottom, looksGap: check1280.looksGap }));
+    }
     if (check1280.leaveAll) throw new Error('Leave all as they are must not appear beside Open your library');
     if (!check1280.sourceText.includes('Field Notes Vault')) throw new Error('Found vault missing: ' + check1280.sourceText);
     if (!check1280.sourceText.includes('Begin with ten books')) throw new Error('Begin with ten books must remain offered alongside found sources: ' + check1280.sourceText);
+
+    // Across wide, short, and compact desktop sizes (with 2 agents + 1 found folder), nothing scrolls, no look row is cut, and Open your library stays in view
+    for (const [w, h] of [[1024, 640], [1280, 721], [1366, 768], [1440, 780], [1536, 816], [1600, 768], [1920, 860], [1920, 960], [1920, 1032]]) {
+      await page.setViewportSize({ width: w, height: h });
+      const fit = await page.evaluate(() => {
+        const pageEl = document.querySelector('.page.pharos.is-setup');
+        const foot = document.querySelector('.ph-setup-foot').getBoundingClientRect();
+        const open = document.querySelector('.ph-open-lib').getBoundingClientRect();
+        const wins = [...document.querySelectorAll('.ph-win')].map((el) => {
+          const r = el.getBoundingClientRect();
+          const v = el.querySelector('.ph-win-view').getBoundingClientRect();
+          return { top: Math.round(r.top), bottom: Math.round(r.bottom), viewH: Math.round(v.height) };
+        });
+        const edge = document.getElementById('rail-edge');
+        const edgeR = edge && getComputedStyle(edge).display !== 'none' ? edge.getBoundingClientRect() : null;
+        const firstBand = document.querySelector('.ph-band')?.getBoundingClientRect();
+        return {
+          vw: window.innerWidth, vh: window.innerHeight,
+          scrollOverflow: pageEl.scrollHeight - pageEl.clientHeight,
+          openBottom: Math.round(open.bottom), openInView: open.bottom <= window.innerHeight + 1 && open.top >= 0,
+          allWinsClear: wins.every((x) => x.viewH >= 64 && x.bottom <= foot.top + 1 && x.bottom <= window.innerHeight + 1),
+          edgeClearOfRule: !edgeR || document.documentElement.dataset.railFolded !== 'true' || !firstBand || firstBand.left >= edgeR.right - 1,
+          minViewH: Math.min(...wins.map((x) => x.viewH)),
+        };
+      });
+      if (!fit.openInView || fit.scrollOverflow > 1 || !fit.allWinsClear || !fit.edgeClearOfRule) {
+        throw new Error(`Make it yours layout failed at ${w}x${h}: ` + JSON.stringify(fit));
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
 
     // Leaving all agents clears lastAgent.
     await page.locator('.ph-ag-toggle').nth(0).click();
