@@ -85,6 +85,7 @@ kit.registerTheme({
   reading: 'In the Library every book is a note: higher the later it was written among the books you have, with your manuscripts at the top and a diamond for a book without a year; filled when you have read it, with a dot in it while you are reading, and with a swell under it for your notes. On the reading page, Newsreader prose sits inside boxed Bodoni Moda bar numbers and system brackets; your notes stand on the right in vermilion Alegreya with a legato bar; agents stand on the left under coloured articulation bands — cadmium slur for Claude Code (Source Serif 4), ultramarine staccato dots for Codex (IBM Plex Mono), viridian glissando wave for Antigravity (Bricolage Grotesque) — with dotted brackets and crescendo hairpins for inferences.',
   decorate(main, ctx) { for (const draw of drawn) draw(main, ctx); },
   slots: {
+    bar: kit.later(() => import('./bar.js').then((m) => m.bar)),
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('800 100px "Bodoni Moda"', '0123456789')]).then(([m]) => m.day)),

@@ -50,7 +50,7 @@ export function look() {
       const { conflicts } = await api('GET', '/api/sync/conflicts'), s = await api('GET', '/api/sync/status');
       two = conflicts;
       missing = (s.placeholders || []).map(x => x.originalRelPath);
-      part = s.incomplete || [];
+      part = [...(s.incomplete || []), ...(s.placeholders || []).filter(x => x.openRoute)];
       mark();
       emit('versions:changed');
     } catch (e) { console.error(e); } // what was known stays

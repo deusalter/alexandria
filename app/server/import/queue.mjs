@@ -90,6 +90,13 @@ function compactWorkSummary(work) {
   return rest;
 }
 
+/** Whether a failed file cannot be read at all, so retrying the same bytes can never succeed. */
+function isPermanentFileError(rec, err) {
+  if (rec.sourceUrl) return false;
+  const code = err && typeof err.statusCode === 'number' ? err.statusCode : 0;
+  return code === 400 || code === 413 || code === 415 || code === 422;
+}
+
 function toPublicItem(rec) {
   const out = {
     id: rec.id,
@@ -103,6 +110,7 @@ function toPublicItem(rec) {
   if (rec.same) out.same = rec.same;
   if (rec.same && rec.sameReason) out.sameReason = rec.sameReason;
   if (rec.error) out.error = rec.error;
+  if (rec.state === 'failed' && rec.retryable === false) out.retryable = false;
   return out;
 }
 
@@ -344,6 +352,7 @@ export class ImportQueue extends EventEmitter {
         same: typeof r.same === 'string' ? r.same : undefined,
         sameReason: typeof r.sameReason === 'string' ? r.sameReason : undefined,
         error: typeof r.error === 'string' ? r.error : undefined,
+        retryable: r.retryable === false ? false : undefined,
         stagedPath: await heldIn(this.stagingDir, this._fromStoredPath(r.stagedPath)),
         sourcePath: this._fromStoredPath(r.sourcePath),
         sourceDir: this._fromStoredPath(r.sourceDir),
@@ -904,6 +913,7 @@ export class ImportQueue extends EventEmitter {
       }
       rec.state = 'waiting';
       rec.error = undefined;
+      rec.retryable = undefined;
       rec.same = undefined;
       rec.sameReason = undefined;
       await this._persist();
@@ -1095,6 +1105,7 @@ export class ImportQueue extends EventEmitter {
 
     rec.state = 'reading';
     rec.error = undefined;
+    rec.retryable = undefined;
     this._emitItem(rec);
 
     try {
@@ -1361,6 +1372,7 @@ export class ImportQueue extends EventEmitter {
       } else {
         rec.state = 'failed';
         rec.error = rec.error || formatImportError(err, rec.filename);
+        rec.retryable = this.notOurs.has(rec.id) || isPermanentFileError(rec, err) ? false : undefined;
         await this._persist();
         this._emitItem(rec);
       }
