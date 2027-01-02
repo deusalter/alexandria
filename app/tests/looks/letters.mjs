@@ -18,4 +18,4 @@ export async function prepare(dir) {
     reading: { bet: 'The chapter gives up alarm. It counts, and lets the count be wrong.', laws: [{ law: 'Nothing is likened to anything before it has been touched.' }], standing: 'Won.', chief: 'The end leaves too soon.', question: 'What does the draught smell of?', remarks, dropped: [] } });
   put(path.join(at, 'poetics.json'), { version: 1, entries: [{ id: 'm-00000001', kind: 'meant', by: 'you', date: day, says: 'The trade does the grieving. Nobody says what it felt like, only what it weighed.' }] });
 }
-export default async function ({ page }) { await page.waitForSelector('.lt-side > *, .sf-letter.lt-card'); await page.evaluate(() => document.fonts.ready); }
+export default async function ({ page }) { await page.waitForSelector('.lt-side > *, .sf-letter.lt-card, .lt-near'); await page.evaluate(() => document.fonts.ready); }
