@@ -29,7 +29,7 @@ async function glide(page, [x0, y0], [x1, y1], { steps = 10, stepMs = 12 } = {})
   }
 }
 
-async function openPeekedNotes(page, { reload = false } = {}) {
+async function openNotesList(page, { folded = false, reload = false } = {}) {
   const url = `${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/n/Loose.md`;
   if (reload) {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#library`, {
@@ -39,44 +39,47 @@ async function openPeekedNotes(page, { reload = false } = {}) {
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   await page.locator('.sheet .md-block').first().waitFor({ state: 'visible', timeout: 10000 });
 
-  // Fold the left bar if not already folded, move away, then glide to the left edge so it peeks as a floating bar.
   const alreadyFolded = await page.evaluate(() => document.documentElement.dataset.railFolded === 'true');
-  if (!alreadyFolded) {
+  if (folded && !alreadyFolded) {
     await page.locator('#rail-fold').click();
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 5000 });
+    await glide(page, [200, 300], [640, 300]);
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek !== 'true', null, { timeout: 5000 });
+  } else if (!folded && alreadyFolded) {
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded !== 'true', null, { timeout: 5000 });
   }
-  await glide(page, [200, 300], [640, 300]);
-  await page.waitForFunction(() => document.documentElement.dataset.railPeek !== 'true', null, { timeout: 5000 });
-  await glide(page, [140, 240], [2, 240]);
-  await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 5000 });
+  const host = folded ? '#main .nt-col' : '#rail-here';
   // If we were inside Harbour from an earlier drag, click Notes in the way back to return to root.
-  const crumb = page.locator('#rail-here .nc-crumb').first();
+  const crumb = page.locator(`${host} .nc-crumb`).first();
   if (await crumb.isVisible().catch(() => false)) {
     await crumb.click();
   }
-  await page.locator('#rail-here .nc-tree a.nc-note', { hasText: 'Loose' }).waitFor({ state: 'visible', timeout: 5000 });
+  await page.locator(`${host} .nc-tree a.nc-note`, { hasText: 'Loose' }).waitFor({ state: 'visible', timeout: 5000 });
+  return host;
 }
 
 /** Starts dragging Loose.md and hovers Harbour until Harbour opens (removing Loose.md's row from the DOM). */
-async function startDragAndOpenFolder(page) {
-  await page.evaluate(() => {
-    const noteRow = document.querySelector('#rail-here .nc-tree a.nc-note[data-id="Loose.md"]');
-    const folderRow = document.querySelector('#rail-here .nc-tree .nc-row[data-branch="Harbour"] > a.nc-dir');
-    if (!noteRow || !folderRow) throw new Error('missing note or folder row');
+async function startDragAndOpenFolder(page, host) {
+  await page.evaluate((h) => {
+    const noteRow = document.querySelector(`${h} .nc-tree a.nc-note[data-id="Loose.md"]`);
+    const folderRow = document.querySelector(`${h} .nc-tree .nc-row[data-branch="Harbour"] > a.nc-dir`);
+    if (!noteRow || !folderRow) throw new Error(`missing note or folder row in ${h}`);
     const dt = new DataTransfer();
     noteRow.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
     folderRow.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
-  });
+  }, host);
   // Wait for hover-to-open (650ms) to slide into Harbour and remove Loose.md's row from DOM.
   await page.waitForFunction(
-    () =>
-      Boolean(document.querySelector('#rail-here .nc-here-row[data-branch="Harbour"]')) &&
-      !document.querySelector('#rail-here .nc-tree a.nc-note[data-id="Loose.md"]'),
-    null,
+    (h) =>
+      Boolean(document.querySelector(`${h} .nc-here-row[data-branch="Harbour"]`)) &&
+      !document.querySelector(`${h} .nc-tree a.nc-note[data-id="Loose.md"]`),
+    host,
     { timeout: 5000 },
   );
-  const draggingDuring = await page.evaluate(() =>
-    Boolean(document.querySelector('#rail-here .nt-col.is-dragging-tree')),
+  const draggingDuring = await page.evaluate((h) =>
+    Boolean(document.querySelector(`${h}.nt-col.is-dragging-tree, ${h} .nt-col.is-dragging-tree`)),
+    host,
   );
   assert.equal(draggingDuring, true, 'drag state should be active after hovering into Harbour');
 }
@@ -86,90 +89,71 @@ function rectsOverlap(a, b) {
 }
 
 try {
-  await runner.check('releasing on the page after the dragged row disappears ends the drag, closes the floating bar, and resumes redraws', async () => {
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
-    await authenticateContext(ctx, srv);
-    const page = await ctx.newPage();
-    const errors = [];
-    page.on('pageerror', e => errors.push(e.message));
+  await runner.check('releasing on the page after the dragged row disappears ends the drag and resumes redraws (docked bar and folded page list)', async () => {
+    for (const [mode, folded, noteName] of [['docked', false, 'Arrived.md'], ['folded', true, 'ArrivedFolded.md']]) {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+      await authenticateContext(ctx, srv);
+      const page = await ctx.newPage();
+      const errors = [];
+      page.on('pageerror', e => errors.push(e.message));
 
-    await openPeekedNotes(page);
-    await startDragAndOpenFolder(page);
+      const host = await openNotesList(page, { folded });
+      await startDragAndOpenFolder(page, host);
 
-    // Move pointer onto the page with no buttons pressed (simulating releasing on the page where dragend did not bubble).
-    await glide(page, [140, 300], [760, 360]);
-    await page.evaluate(() => {
-      document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 760, clientY: 360, buttons: 0 }));
-    });
+      // Move pointer onto the page with no buttons pressed (simulating releasing on the page where dragend did not bubble).
+      await glide(page, [140, 300], [760, 360]);
+      await page.evaluate(() => {
+        document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 760, clientY: 360, buttons: 0 }));
+      });
 
-    await page.waitForFunction(
-      () => !document.querySelector('#rail-here .nt-col.is-dragging-tree'),
-      null,
-      { timeout: 5000 },
-    );
+      await page.waitForFunction(
+        () => !document.querySelector('.nt-col.is-dragging-tree'),
+        null,
+        { timeout: 5000 },
+      );
 
-    // Floating bar must close on its own without clicking the page!
-    await page.waitForFunction(
-      () => document.documentElement.dataset.railPeek !== 'true',
-      null,
-      { timeout: 5000 },
-    );
+      // Add a new note inside Harbour on disk -> list redraws without leaving Notes!
+      await fs.writeFile(path.join(notesDir, 'Harbour', noteName), `New note after ${mode} drag.\n`, 'utf8');
+      await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+      await page.locator(`${host} .nc-tree a.nc-note`, { hasText: noteName.replace('.md', '') }).waitFor({ state: 'visible', timeout: 8000 });
 
-    // Add a new note inside Harbour on disk, peek the bar again -> bar list redraws without leaving Notes!
-    await fs.writeFile(path.join(notesDir, 'Harbour', 'Arrived.md'), 'New note after drag.\n', 'utf8');
-    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
-    await glide(page, [140, 240], [2, 240]);
-    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 5000 });
-    await page.locator('#rail-here .nc-tree a.nc-note', { hasText: 'Arrived' }).waitFor({ state: 'visible', timeout: 8000 });
-
-    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
-    await ctx.close();
+      assert.deepEqual(errors, [], `${mode}: unexpected page errors: ${errors.join('; ')}`);
+      await ctx.close();
+    }
   });
 
   await runner.check('Escape, window blur, and document drop all end a drag whose source row was removed from the DOM', async () => {
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
-    await authenticateContext(ctx, srv);
-    const page = await ctx.newPage();
-    const errors = [];
-    page.on('pageerror', e => errors.push(e.message));
+    for (const folded of [false, true]) {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+      await authenticateContext(ctx, srv);
+      const page = await ctx.newPage();
+      const errors = [];
+      page.on('pageerror', e => errors.push(e.message));
 
-    // (a) Escape
-    await openPeekedNotes(page);
-    await startDragAndOpenFolder(page);
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(
-      () => !document.querySelector('#rail-here .nt-col.is-dragging-tree'),
-      null,
-      { timeout: 5000 },
-    );
+      // (a) Escape
+      let host = await openNotesList(page, { folded });
+      await startDragAndOpenFolder(page, host);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('.nt-col.is-dragging-tree'), null, { timeout: 5000 });
 
-    // (b) Window losing focus (blur)
-    await openPeekedNotes(page);
-    await startDragAndOpenFolder(page);
-    await page.evaluate(() => {
-      window.dispatchEvent(new Event('blur'));
-    });
-    await page.waitForFunction(
-      () => !document.querySelector('#rail-here .nt-col.is-dragging-tree'),
-      null,
-      { timeout: 5000 },
-    );
+      // (b) Window losing focus (blur)
+      host = await openNotesList(page, { folded });
+      await startDragAndOpenFolder(page, host);
+      await page.evaluate(() => { window.dispatchEvent(new Event('blur')); });
+      await page.waitForFunction(() => !document.querySelector('.nt-col.is-dragging-tree'), null, { timeout: 5000 });
 
-    // (c) Document-level drop outside the bar
-    await openPeekedNotes(page);
-    await startDragAndOpenFolder(page);
-    await page.evaluate(() => {
-      const dt = new DataTransfer();
-      document.body.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    });
-    await page.waitForFunction(
-      () => !document.querySelector('#rail-here .nt-col.is-dragging-tree'),
-      null,
-      { timeout: 5000 },
-    );
+      // (c) Document-level drop outside the bar
+      host = await openNotesList(page, { folded });
+      await startDragAndOpenFolder(page, host);
+      await page.evaluate(() => {
+        const dt = new DataTransfer();
+        document.body.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      });
+      await page.waitForFunction(() => !document.querySelector('.nt-col.is-dragging-tree'), null, { timeout: 5000 });
 
-    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
-    await ctx.close();
+      assert.deepEqual(errors, [], `folded=${folded}: unexpected page errors: ${errors.join('; ')}`);
+      await ctx.close();
+    }
   });
 
   await runner.check('hovering a row never re-wraps its name when the row menu sign appears', async () => {

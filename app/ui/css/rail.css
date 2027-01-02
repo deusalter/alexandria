@@ -1276,6 +1276,9 @@ html[data-nav="left"] .rail-foot-cut {
   opacity: 0 !important;
   pointer-events: none !important;
 }
+html[data-nav="left"] :is(.read-foot, .fd-foot, .gfoot) :focus-within {
+  transition-duration: 0ms !important;
+}
 
 /* Studio's first page (both table dashboard and legacy home): hide duplicate tools ONLY while docked;
    keep .tb-notes-anchor mounted so its folder chooser leaf (.tb-notes-leaf) can open from the bar's Notes control. */
