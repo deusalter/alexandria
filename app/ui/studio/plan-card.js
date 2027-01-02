@@ -66,9 +66,11 @@ export function makePlanCards(o) {
   const sendPlan = (id, n, payload, opts) =>
     api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${Number(n)}`, payload, opts);
 
+  const isNeutralFocus = (el) => !el || el === document || el === window || el === document.body || el === document.documentElement || el.id === 'main';
+
   function focusStillOnCard(num) {
     const active = document.activeElement;
-    if (!active || active === document.body || active === document.documentElement) return true;
+    if (isNeutralFocus(active)) return true;
     const cur = domByN.get(num);
     return Boolean(cur?.wrap?.contains(active));
   }
@@ -100,7 +102,7 @@ export function makePlanCards(o) {
 
   function onAwayFocus(e) {
     const t = e.target;
-    if (!t || t === document || t === window || t === document.body || t === document.documentElement) return;
+    if (isNeutralFocus(t)) return;
     noteMovedAway(t);
   }
 
@@ -153,7 +155,7 @@ export function makePlanCards(o) {
       if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
       const cur = domByN.get(num);
       const active = document.activeElement;
-      if (active && active !== document.body && active !== cur?.sheet && active !== cur?.wrap) {
+      if (active && !isNeutralFocus(active) && active !== cur?.sheet && active !== cur?.wrap) {
         if (active.matches('input, textarea, select, button, a, [contenteditable]')) return;
       }
       if (e.key !== 'Backspace' && e.key !== 'Enter' && e.key.length !== 1) return;
