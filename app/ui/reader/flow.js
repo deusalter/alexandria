@@ -1987,7 +1987,8 @@ export function makeFlow(scroller, o) {
     const inf = info.get(chapter.id) || {}, title = chapter.title || inf.title || '';
     if (chapter.titlePage) page.classList.add('title-leaf');
     const head = setOpening({ label: chapter.label ?? inf.label, title, lang: chapter.lang, way: differing([title], own)[0], drawn: !theirs(chapter.blocks), book: !chapter.titlePage && chapter.id === order[0] && bookOn(o.book, chapter, title), bookHref: o.bookHref, onBookOpen: o.onBookOpen, scanTitle: Boolean(o.scan && o.bookHref && chapter.id === order[0]) }); P.title = title; if (!title && !chapter.label && !inf.label) col.setAttribute('aria-label', 'Chapter');
-    // Where the keyboard comes back to: a passage, or the chapter's name. The whole chapter would do for the keys, but a screen reader is silent there.
+    // Where the keyboard comes back to: a passage, a marked sentence, or the chapter's name. The whole chapter would do for the keys, but a screen reader is silent there.
+    const QUIET_LAND = '[data-block]:not(.shut), mark[data-a]';
     const clearQuiet = (at) => {
       delete at.dataset.quietFocus;
       if (at._quietTimer) { clearTimeout(at._quietTimer); at._quietTimer = 0; }
@@ -1996,7 +1997,7 @@ export function makeFlow(scroller, o) {
       if (at._quietBlur) { at.removeEventListener('focusout', at._quietBlur); at._quietBlur = null; }
     };
     const armDashFade = (at) => {
-      if (!at.matches?.('[data-block]:not(.shut)')) return;
+      if (!at.matches?.(QUIET_LAND)) return;
       if (at._quietTimer) clearTimeout(at._quietTimer);
       at._quietTimer = setTimeout(() => {
         at._quietTimer = 0;
@@ -2004,7 +2005,7 @@ export function makeFlow(scroller, o) {
       }, 1400);
     };
     const setQuiet = (at) => {
-      if (!at.matches?.('[data-block]:not(.shut)')) return;
+      if (!at.matches?.(QUIET_LAND)) return;
       if (at._quietTimer) { clearTimeout(at._quietTimer); at._quietTimer = 0; }
       if (at._quietWake) { at.removeEventListener('focusout', at._quietWake); at.removeEventListener('keydown', at._quietWake); at._quietWake = null; }
       at.dataset.quietFocus = '';
@@ -2023,10 +2024,10 @@ export function makeFlow(scroller, o) {
       at.addEventListener('keydown', wake);
     };
     P.quietFocus = (at = document.activeElement) => {
-      if (at && P.col.contains(at) && at.matches?.('[data-block]:not(.shut)')) setQuiet(at);
+      if (at && P.col.contains(at) && at.matches?.(QUIET_LAND)) setQuiet(at);
     };
-    P.land = (block, { quiet = false } = {}) => {
-      const raw = (block != null && P.blocks.get(block)?.el) || head.querySelector('.text-title');
+    P.land = (block, { quiet = false, on = null } = {}) => {
+      const raw = (on && P.col.contains(on) ? on : null) || (block != null && P.blocks.get(block)?.el) || head.querySelector('.text-title');
       let el = raw?.textContent.trim() ? raw : null;
       if (type.turned && el && !seen(P, el)) {
         const titleEl = head.querySelector('.text-title');
@@ -2036,7 +2037,7 @@ export function makeFlow(scroller, o) {
       const at = el || col;
       clearQuiet(at);
       at.tabIndex = -1;
-      if (at.matches?.('[data-block]:not(.shut)')) {
+      if (at.matches?.(QUIET_LAND)) {
         const onBlur = () => {
           clearQuiet(at);
           if (at.getAttribute('tabindex') === '-1') at.removeAttribute('tabindex');
