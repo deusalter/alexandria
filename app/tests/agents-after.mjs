@@ -5,7 +5,7 @@ import path from 'node:path';
 import { deepStrictEqual as equal, ok } from 'node:assert';
 import { setConversationRunner } from '../server/agents.mjs';
 import { setBookLeftOut } from '../server/memory/book-left-out.mjs';
-import { setExclusion } from '../server/memory/index.mjs';
+import { setAllowance, setExclusion } from '../server/memory/index.mjs';
 import { answerCheck } from '../server/team/since.mjs';
 import { MS, check, open, standIn, end } from './helpers/letters.mjs';
 
@@ -41,6 +41,16 @@ await check('there is room for some of it, and what is told is told whole', asyn
   const a = await open(), long = (i) => `Statement ${i} ${'goes on about the founding of bells '.repeat(12)}and ends here ${i}.`; for (let i = 1; i <= 9; i++) await mean(a, long(i));
   let p = answering(); await ask(a); const its = [...p[0].matchAll(/Statement (\d)/g)].map((m) => m[1]); ok(its.length >= 3 && its.length < 9 && its[0] === '9', its.join()); for (const i of its) ok(p[0].includes(`ends here ${i}.`)); ok(p[0].includes('I counted seven.'), 'the page itself is there');
   p = answering(); await ask(a, quick); equal([...p[0].matchAll(/Statement (\d)/g)].map((m) => m[1]), ['9']);
+});
+
+await check('what an agent proposes to change is told of it too, and not once it is left out', async () => {
+  const a = await open(), suggest = () => a.ms('POST', '/suggestions/ask', { agent: 'claude', ask: 'Where does this fall short?', where: [{ n: 1 }] }); standIn(); const l = await a.read(); await a.ms('PATCH', `/letters/${l.id}/remarks/r1`, { state: 'left' }); await mean(a, AIM); await mean(a, 'The onion is the whole grief.', 2);
+  let p = answering('{"none":true}'); await suggest(); equal(p.length, 1); ok(p[0].includes(`<aim>\n- ${AIM}`) && p[0].includes(`<kept>\n- “${COIN}`), p[0].slice(0, 2500)); ok(!p[0].includes('The onion is the whole') && !p[0].includes('grander than the teller'));
+  const sent = fs.readFileSync(path.join(a.dir, 'privacy', 'outbound.jsonl'), 'utf8').trim().split('\n').map((x) => JSON.parse(x)).findLast((x) => x.purpose === 'suggestions'); ok(sent.items.some((i) => i.ref === `${MS}:after`), 'it is on record');
+  await setBookLeftOut(a.dir, MS, { ref: `${MS}:after`, kind: 'after', label: 'What it is after' }); p = answering('{"none":true}'); await suggest(); equal(p.length, 1); ok(!/<aim>|<kept>/.test(p[0]) && !p[0].includes('does the grieving'));
+  // Of a work that is closed but for this chapter, the chapter goes and nothing of what the work is after.
+  const b = await open(); await mean(b, AIM); await mean(b, HERE, 1); await setExclusion(b.dir, MS, true); await setAllowance(b.dir, `${MS}/01`, true); p = answering('{"none":true}'); const r = await b.ms('POST', '/suggestions/ask', { agent: 'claude', ask: 'Where does this fall short?', where: [{ n: 1 }] }); equal(p.length, 1, JSON.stringify(r).slice(0, 300)); ok(p[0].includes('I counted seven.') && !/<aim>|<kept>/.test(p[0]) && !p[0].includes('does the grieving'));
+  p = answering(); await ask(b); equal(p.length, 1); ok(!p[0].includes('does the grieving')); const calls = standIn(), its = await b.read(); equal(its.state, 'done', its.problem); ok(!calls.some((c) => c.prompt.includes('does the grieving')));
 });
 
 // An answer that says what it was told, and what becomes of it when that changes: asked further, asked anew, worked on.
