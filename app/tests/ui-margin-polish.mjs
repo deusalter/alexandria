@@ -213,8 +213,8 @@ try {
     await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")');
     await page.click('.selbar button:text-is("Explain")');
     await page.waitForSelector('.ex-leaf .ex-turn p');
-    if (await page.locator('.ex-leaf .ex-more').count()) {
-      await page.click('.ex-leaf .ex-more');
+    if (await page.locator('.ex-leaf .ex-more:not(.ex-again)').count()) {
+      await page.click('.ex-leaf .ex-more:not(.ex-again)');
       await page.waitForSelector('.ex-leaf .ex-turn[data-depth="more"] p');
     }
 
