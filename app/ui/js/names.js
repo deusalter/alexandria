@@ -1,14 +1,19 @@
 // The name of what the pointer rests on, or what the keys have come to: one quiet label in the theme, where the system
 // drew a small white one. `title` stays in the HTML. While the pointer is over its element it is only lent, so that the
 // system has nothing to draw, and it is given back when the pointer leaves.
+import { on } from './bus.js';
+
 export const WAIT = 500;
 export const RAIL_WAIT = 700;
+const MOVE_PX = 4;
 
 const lent = new Map(); // element → { text, added, watch }
 let label = null, timer = 0;
 let owed = null; // { el, frame, byKeys, box, since }: what a label is waited for or shown for
 let over = null; // what the pointer is over, with a name
 let at = { x: 0, y: 0 }; // where the pointer is, in this window
+let lastX = NaN, lastY = NaN, lastMoveTime = 0; // last genuine pointer movement, to spot synthetic pointerover under a still hand
+let quietAt = null; // where the pointer stood when a press or key hushed tips; synthetic pointerover there stays quiet until it moves
 let walked = false; // the keys last moved the focus, as Tab and the arrows do
 
 const titled = (el) => lent.has(el) || el.hasAttribute('title');
@@ -114,7 +119,7 @@ function boxOf(el, frame) {
 }
 
 const ACTIVE_MS = 3000;
-const QUIET_MS = 15000;
+const SLOW_MS = 15000;
 
 function pruneLent() {
   for (const el of [...lent.keys()]) if (!el.isConnected) giveBack(el);
@@ -127,6 +132,13 @@ function hush() {
   owed = null;
   putAway();
   pruneLent();
+}
+
+/** Silences pointer tips at the current spot until the pointer has really moved. */
+function quiet() {
+  quietAt = { x: at.x, y: at.y };
+  over = null;
+  hush();
 }
 
 /** `frame` is the frame the element is drawn in, when it is in one. */
@@ -190,31 +202,65 @@ function seen(el) {
   return xs.some((x) => ys.some((y) => el.contains(el.ownerDocument.elementFromPoint(x, y))));
 }
 
+/** Whether the control itself is actually visible (not hidden, faded away, inert, or covered). */
+function visible(el) {
+  if (!el?.isConnected) return false;
+  if (el.closest?.('[inert]')) return false;
+  if (typeof el.checkVisibility === 'function' && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) {
+    return false;
+  }
+  const cs = el.ownerDocument.defaultView?.getComputedStyle(el);
+  if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0.01)) return false;
+  return seen(el);
+}
+
+/** Whether the pointer still sits directly over `el` (not covered, slid away, or outside the window). */
+function underPointer(el, frame) {
+  const doc = el?.ownerDocument;
+  if (!doc || !el.isConnected) return false;
+  if (frame && !frame.contains(document.elementFromPoint(at.x, at.y))) return false;
+  const f = frame?.getBoundingClientRect();
+  const px = at.x - (f?.left || 0), py = at.y - (f?.top || 0);
+  const vw = doc.defaultView?.innerWidth || 0, vh = doc.defaultView?.innerHeight || 0;
+  if (px < 0 || py < 0 || px > vw || py > vh) return false;
+  const hit = doc.elementFromPoint(px, py);
+  return Boolean(hit && el.contains(hit));
+}
+
 function scheduleLook() {
   clearTimeout(timer);
   timer = 0;
   if (!owed || document.hidden) return;
   const age = performance.now() - (shown() ? (owed.shownAt || owed.since) : owed.since);
-  if (age >= QUIET_MS) return;
-  timer = setTimeout(look, age < ACTIVE_MS ? 50 : 250);
+  timer = setTimeout(look, age < ACTIVE_MS ? 50 : age < SLOW_MS ? 250 : 1000);
 }
 
-/** Looked at again and again while a label is owed: it goes when the thing moves, and comes once the thing lies still. */
+/** Checked while a label is owed: pointer tips go when the control moves, hides, or leaves the pointer, until it really moves. */
 function look() {
   timer = 0;
   if (!owed) return;
   const { el, frame, byKeys } = owed;
-  if (!el.isConnected || (frame && !frame.isConnected)) return hush();
+  if (!el.isConnected || (frame && !frame.isConnected)) return byKeys ? hush() : quiet();
   const box = boxOf(el, frame);
   if (box.some((v, i) => Math.abs(v - owed.box[i]) > 1)) {
+    if (!byKeys) return quiet();
     owed.box = box;
     owed.since = performance.now();
     owed.shownAt = 0;
     putAway();
     return scheduleLook();
   }
-  // What the pointer rests on is in sight; what the keys came to may since have been scrolled away from.
-  if (!textOf(el) || !box[2] || !box[3] || suppressedInRail(el) || (byKeys && !seen(el)) || (frame && !frame.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true }))) {
+  const hidden = !box[2] || !box[3] || !visible(el) || (frame && !visible(frame));
+  if (hidden || (!byKeys && !underPointer(el, frame))) {
+    if (!byKeys) return quiet();
+    if (shown()) {
+      owed.since = performance.now();
+      owed.shownAt = 0;
+    }
+    putAway();
+    return scheduleLook();
+  }
+  if (!textOf(el) || suppressedInRail(el)) {
     if (shown()) {
       owed.since = performance.now();
       owed.shownAt = 0;
@@ -245,6 +291,10 @@ function wait(el, frame, byKeys) {
 function away() {
   for (const el of [...lent.keys()]) giveBack(el);
   over = null;
+  quietAt = null;
+  lastX = NaN;
+  lastY = NaN;
+  lastMoveTime = 0;
   hush();
 }
 
@@ -253,33 +303,71 @@ export function watchNames(doc, frame = null) {
   const win = doc.defaultView;
   const place = (e) => {
     const f = frame?.getBoundingClientRect();
-    at = { x: e.clientX + (f?.left || 0), y: e.clientY + (f?.top || 0) };
+    const nx = e.clientX + (f?.left || 0), ny = e.clientY + (f?.top || 0);
+    const stepped = !Number.isFinite(lastX) || Math.hypot(nx - lastX, ny - lastY) > 0.5;
+    if (stepped) {
+      lastX = nx;
+      lastY = ny;
+      lastMoveTime = performance.now();
+    }
+    at = { x: nx, y: ny };
+    if (quietAt && Math.hypot(at.x - quietAt.x, at.y - quietAt.y) > MOVE_PX) quietAt = null;
+    return stepped;
   };
   const point = (e) => {
     if (e.pointerType === 'touch') return;
-    place(e);
+    const stepped = place(e);
     const names = chain(e.target);
     for (const el of [...lent.keys()]) if (!names.includes(el) && el.ownerDocument === doc) giveBack(el);
     names.forEach(lend);
     const el = names[0] || null;
+    if (quietAt) {
+      if (!el) over = null;
+      return;
+    }
     if (el === over) return;
+    const moving = stepped || performance.now() - lastMoveTime < 80;
+    if (over && !moving && !(el && over.contains(el))) return quiet();
     over = el;
     if (el) wait(el, frame, false);
     else hush();
   };
+  const onMove = (e) => {
+    if (e.pointerType === 'touch') return;
+    const wasQuiet = Boolean(quietAt);
+    place(e);
+    if (wasQuiet && !quietAt) point(e);
+    else if (owed && !owed.byKeys && !underPointer(owed.el, owed.frame)) point(e);
+  };
+  const onRoute = () => { walked = false; quiet(); };
   doc.addEventListener('pointerover', point, true);
   win.addEventListener('mouseover', point); // after the element's own listeners, which may only now have named it
-  doc.addEventListener('pointermove', place, { capture: true, passive: true });
+  doc.addEventListener('pointermove', onMove, { capture: true, passive: true });
   doc.addEventListener('pointerout', (e) => { if (!e.relatedTarget) away(); }, true);
-  doc.addEventListener('pointerdown', () => { walked = false; hush(); }, true);
-  doc.addEventListener('keydown', (e) => { walked = e.key === 'Tab' || e.key.startsWith('Arrow'); hush(); }, true);
+  doc.documentElement?.addEventListener('pointerleave', away);
+  doc.addEventListener('mouseleave', away);
+  doc.addEventListener('pointerdown', (e) => { place(e); walked = false; quiet(); }, true);
+  doc.addEventListener('pointerup', (e) => {
+    if (e.pointerType === 'touch') return;
+    place(e);
+    if (quietAt) quietAt = { x: at.x, y: at.y };
+  }, true);
+  doc.addEventListener('click', (e) => {
+    if (e.detail || e.clientX || e.clientY) place(e);
+    walked = false;
+    quiet();
+  }, true);
+  doc.addEventListener('keydown', (e) => { walked = e.key === 'Tab' || e.key.startsWith('Arrow'); quiet(); }, true);
   doc.addEventListener('scroll', look, { capture: true, passive: true }); // at once, not at the next look
   win.addEventListener('resize', () => { if (owed) look(); });
-  win.addEventListener('blur', hush);
+  win.addEventListener('hashchange', onRoute);
+  win.addEventListener('popstate', onRoute);
+  win.addEventListener('blur', quiet);
   doc.addEventListener('visibilitychange', () => { if (doc.hidden) away(); });
   // Under the keys nothing is lent: the system draws no name for them.
   doc.addEventListener('focusin', (e) => { if (walked && e.target.matches?.(':focus-visible') && titled(e.target)) wait(e.target, frame, true); }, true);
   doc.addEventListener('focusout', (e) => { if (owed?.el === e.target) hush(); }, true);
 }
 
+on('route', () => { walked = false; quiet(); });
 watchNames(document);

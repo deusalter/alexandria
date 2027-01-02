@@ -93,12 +93,13 @@ page.on('pageerror', (e) => pageErrors.push(e.stack || e.message));
 try {
   // 1. Scrolled Proof night 1920: crowded left margin auto-folds glosses -> folded answers show the question, NOT the agent label!
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#reader/${chId}`, { waitUntil: 'load' });
-  await page.waitForSelector('.book .margin .gloss');
-  await page.waitForFunction(() => document.querySelectorAll('.book .margin .gloss').length >= 6);
+  await page.waitForSelector('.book .blk');
   if (await page.locator('.book.turned').count()) {
     await page.click('.read-foot button:text-is("Pages")');
     await page.waitForSelector('.book.scrolled .blk');
   }
+  await page.waitForSelector('.book .margin .gloss');
+  await page.waitForFunction(() => document.querySelectorAll('.book .margin .gloss').length >= 6);
   await waitForCondition(() => page.evaluate(() => document.querySelectorAll('.book .margin .gloss.folded').length > 0), 'expected folded glosses in crowded margin', 6000);
 
   await runner.check('Folded margin answers show the question, not the agent label, and name the question for screen readers', async () => {

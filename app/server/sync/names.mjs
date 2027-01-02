@@ -24,10 +24,10 @@ const GIT_TOOL_CONFLICT_RE = /^(.+?)(?:_(BACKUP|BASE|LOCAL|REMOTE)_(\d+)|\.(BASE
 const GIT_ORIG_RE = /^(.+)\.orig$/;
 // Unambiguous OneDrive hostname suffix (case-SENSITIVE so ordinary titles like Shakespeare-Macbeth,
 // Essay-winter, or Intro-Machine-Learning never match!).
-const ONEDRIVE_HOST_CONFLICT_RE = /^(.+?)-((?:DESKTOP|LAPTOP|WIN)-[A-Z0-9]{4,16})(\.[^.]+)?$/;
+const ONEDRIVE_HOST_CONFLICT_RE = /^(.+?)-((?:DESKTOP|LAPTOP|WIN)-[A-Z0-9]{4,16})(?:-\d{1,2})?(\.[^.]+)?$/;
 // What Windows itself calls a computer. A name that somebody gave one (`Guide-LAPTOP-GAMING.md`) may be a title too,
 // so any other is ambiguous.
-const ONEDRIVE_WINDOWS_CONFLICT_RE = /^(.+?)-(DESKTOP-[A-Z0-9]{7}|LAPTOP-[A-Z0-9]{8}|WIN-[A-Z0-9]{11})(\.[^.]+)?$/;
+const ONEDRIVE_WINDOWS_CONFLICT_RE = /^(.+?)-(DESKTOP-[A-Z0-9]{7}|LAPTOP-[A-Z0-9]{8}|WIN-[A-Z0-9]{11})(?:-\d{1,2})?(\.[^.]+)?$/;
 // A named Mac hostname (`<Owner>-MacBook-Pro`, `<Owner>'s-MacBook-Air`, `<Name>-Mac-Studio`), as macOS sets by default.
 const ONEDRIVE_NAMED_MAC_CONFLICT_RE =
   /^(.+)-([A-Za-z0-9][A-Za-z0-9'’_.]{0,30}-(?:MacBook(?:-?(?:Pro|Air))?|iMac(?:-?Pro)?|Mac-?(?:Mini|Studio|Pro))(?:-?\d{1,2})?)(\.[^.]+)?$/;

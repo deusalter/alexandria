@@ -4,6 +4,9 @@
 a#two:hover { background: color-mix(in srgb, var(--ground-ink) 7%, var(--ground)); }
 :is(body.quiet, body.chrome-quiet, body.writing) #two:not(:hover):not(:focus) { opacity: .82; }
 p#two { color: var(--ground-soft); border-top-color: var(--tw-line); }
+#two.is-wait { top: max(0px, calc(var(--bar-h) - 1px)); right: auto; left: 50%; transform: translateX(-50%); }
+html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) #two.is-wait { left: calc(var(--rail-w) + (100vw - var(--rail-w)) / 2); }
+#busy-wait { position: fixed; z-index: 30; bottom: var(--s-3); right: var(--edge); margin: 0; padding: var(--s-2) var(--s-3); font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); background: var(--ground); border: 1px solid color-mix(in srgb, var(--ground-ink) 24%, transparent); pointer-events: none; }
 
 .page.two { height: 100%; display: grid; grid-template-rows: auto auto minmax(0, 1fr); padding: var(--s-5) 0 0; color: var(--ground-ink); --ink: var(--ground-ink); --ink-soft: var(--ground-soft); }
 .page.two > .mind-empty { grid-area: 1 / 1 / -1 / -1; }

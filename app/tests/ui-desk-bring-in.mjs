@@ -164,6 +164,13 @@ const checks = [
     });
     equal(preview, { text: 'The harbourmaster laid his brass divider and iron tally beside the ledger.', em: 'brass divider', strong: 'iron tally' }, 'italics and bold rendered cleanly without asterisks');
   }),
+  () => check('the preview shows lines, lists, tables and footnotes as they will stand, not their signs', async () => {
+    const { p, give } = await open();
+    await give('shapes.md', '# Salt\n\n## One\n\nRoses are red,  \nand *violets\nblue*.[^1]\n\n- rope\n- tar\n  - pitch\n\n| Ship | Hold |\n| --- | --- |\n| Tern | salt |\n\n[^1]: Said the keeper.\n');
+    await p.waitForSelector('.bring-piece table');
+    const seen = await p.evaluate(() => { const q = (s) => [...document.querySelectorAll('.bring-piece ' + s)].map((x) => x.textContent); return { lines: document.querySelector('.bring-piece > p').innerText, em: q('em'), items: q('li'), inner: q('li li'), cells: q(':is(th, td)'), note: q('.bring-note'), sup: q('sup'), signs: /[|*]|\[\^|^- |: Said/m.test(document.querySelector('.bring-text').innerText) }; });
+    equal(seen, { lines: 'Roses are red,\nand violets\nblue.1', em: ['violetsblue'], items: ['rope', 'tarpitch', 'pitch'], inner: ['pitch'], cells: ['Ship', 'Hold', 'Tern', 'salt'], note: ['1Said the keeper.'], sup: ['1', '1'], signs: false }, 'as they will stand');
+  }),
 ];
 try { for (const run of checks) await run(); await check('no errors on the page', () => equal(errors, [], 'errors')); }
 finally { await browser.close(); await server.stop(false); fs.rmSync(root, { recursive: true, force: true }); }

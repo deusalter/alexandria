@@ -10,6 +10,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { atomicWriteJson, readJsonIfExists, safeResolve, todayIso } from '../fs-atomic.mjs';
+import { parseFrontMatter } from '../front-matter.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { isSyncTempFile } from '../sync/names.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
@@ -62,7 +63,7 @@ const speaks = (print) => print.says ?? print.size >= 64;
 const awayOf = (key) => { const at = key.indexOf(' '); return [key.slice(0, at), key.slice(at + 1)]; };
 const UNSPACED = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u;
 /** Whether a text has a few words of its own, beside the signs of Markdown, the names of properties, and one for a date. */
-function saysMuch(buf) {
+export function saysMuch(buf) {
   if (buf.length > LITTLE) return true;
   const text = buf.toString('utf8')
     .replace(/^\uFEFF?---[ \t]*\r?\n([^]*?\n)??---[ \t]*(?=\r?\n|$)/, (all, its = '') => its.replace(/^[ \t]*[^\s:#-][^:\n]*:(?=\s)/gm, ' '))
@@ -195,8 +196,9 @@ async function readPrints(archiveDir) {
           : {},
       }))
     : [];
+  const aliasesWas = aliasesMapOf(raw.aliasesWas);
   if (raw.seen.length > 2000) await nextTurn();
-  return { ...raw, words, rest, dirs, away, copies, files: prints(raw.files), open: prints(raw.open), seen: paths(raw.seen), folders: paths(raw.folders), was: waysOf(raw.was), foldersWas: waysOf(raw.foldersWas) };
+  return { ...raw, words, rest, dirs, away, copies, aliasesWas, files: prints(raw.files), open: prints(raw.open), seen: paths(raw.seen), folders: paths(raw.folders), was: waysOf(raw.was), foldersWas: waysOf(raw.foldersWas) };
 }
 
 /** What is written there, or null when nothing is, or no JSON. Another program may hold the file for a moment: then it is not known, which is not the same as nothing. */
@@ -214,9 +216,52 @@ async function readCache(archiveDir) {
 
 const isStep = (x) => Array.isArray(x) && typeof x[0] === 'string' && Number.isFinite(x[1]);
 const waysOf = (raw) => new Map(Object.entries(raw || {}).map(([rel, to]) => [low(rel), { rel, to: Array.isArray(to) ? to.filter(isStep) : [] }]).filter(([, { to }]) => to.length));
-const asJson = ({ files, open, rest, words, seen, folders, was, foldersWas, rules, dirs, away, copies }) => {
+const aliasesMapOf = (raw) => new Map(
+  Object.entries(raw && typeof raw === 'object' ? raw : {})
+    .map(([rel, list]) => [low(rel), { rel, list: Array.isArray(list) ? list.filter((a) => typeof a === 'string' && a.trim()) : [] }])
+    .filter(([, { list }]) => list.length)
+);
+function mergeAliases(map, rel, list) {
+  if (!Array.isArray(list) || !list.length) return false;
+  const key = low(rel);
+  const existing = map.get(key) || { rel, list: [] };
+  const seen = new Set(existing.list.map(low));
+  let changed = false;
+  for (const item of list) {
+    const clean = typeof item === 'string' ? item.trim() : '';
+    if (!clean || seen.has(low(clean))) continue;
+    seen.add(low(clean));
+    existing.list.push(clean);
+    changed = true;
+  }
+  if (existing.list.length) map.set(key, existing);
+  return changed;
+}
+function aliasesOfBuf(rel, buf) {
+  if (!/\.(?:md|markdown)$/i.test(rel)) return [];
+  const text = buf.toString('utf8').replace(/^\uFEFF/, '');
+  if (!text.startsWith('---')) return [];
+  const { fm } = parseFrontMatter(text);
+  const raw = [];
+  for (const key of ['aliases', 'alias']) {
+    const v = fm[key];
+    if (Array.isArray(v)) raw.push(...v);
+    else if (typeof v === 'string' && v.trim()) raw.push(v);
+  }
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    const clean = String(item ?? '').trim();
+    if (!clean || seen.has(low(clean))) continue;
+    seen.add(low(clean));
+    out.push(clean);
+  }
+  return out;
+}
+const asJson = ({ files, open, rest, words, seen, folders, was, foldersWas, rules, dirs, away, copies, aliasesWas }) => {
   const plain = (ways) => Object.fromEntries([...ways.values()].map(({ rel, to }) => [rel, to]));
-  return { files, open, rest, words: Object.fromEntries(words), seen, folders, was: plain(was), foldersWas: plain(foldersWas), rules, dirs, away: Object.fromEntries(away), ...(copies?.length ? { copies } : {}) };
+  const plainAliases = aliasesWas?.size ? Object.fromEntries([...aliasesWas.values()].map(({ rel, list }) => [rel, list])) : null;
+  return { files, open, rest, words: Object.fromEntries(words), seen, folders, was: plain(was), foldersWas: plain(foldersWas), rules, dirs, away: Object.fromEntries(away), ...(copies?.length ? { copies } : {}), ...(plainAliases ? { aliasesWas: plainAliases } : {}) };
 };
 /** What the rules say about notes, in one word. Those about books, drafts or days change nothing here. */
 const saidBy = (rules) => hash(JSON.stringify([rules.items, rules.allow].map((list) => list.map((x) => x.ref).filter((ref) => ref.startsWith(NOTE) || ref.startsWith(FOLDER) || SCOPES.includes(ref)))));
@@ -268,12 +313,14 @@ function goAlong(ways, rels, moves, at) {
  */
 export async function formerNames(archiveDir) {
   const prints = await readPrints(archiveDir);
-  if (!prints) return { former: [], folders: [], last: [] };
+  if (!prints) return { former: [], folders: [], last: [], aliases: [] };
   const here = lowSet(prints.seen), dirs = lowSet(prints.folders);
+  const aliases = [...new Set([...(prints.aliasesWas?.values() || [])].flatMap((x) => x.list))];
   return {
     former: [...prints.was.values()].map(({ rel, to }) => ({ was: rel, now: cameOf(prints.was, rel).map(([end]) => end), here: here.has(low(rel)), at: to.at(-1)[1] })),
     folders: [...prints.foldersWas.values()].map(({ rel, to }) => ({ was: rel, here: dirs.has(low(rel)), at: to.at(-1)[1] })),
     last: Object.keys(prints.files),
+    aliases,
   };
 }
 
@@ -292,7 +339,11 @@ async function printOf(archiveDir, rel, known = null) {
     const stamp = stampOf(st);
     if (known?.hash && known.says !== undefined && known.stamp === stamp) return known;
     const its = { size: Number(st.size), time: Number(st.mtimeMs), stamp };
-    if (st.size <= LONG) { const buf = await fs.readFile(file); return { ...its, hash: hash(buf), says: saysMuch(buf) }; }
+    if (st.size <= LONG) {
+      const buf = await fs.readFile(file);
+      const aliases = aliasesOfBuf(rel, buf);
+      return { ...its, hash: hash(buf), says: saysMuch(buf), ...(aliases.length ? { aliases } : {}) };
+    }
     const handle = await fs.open(file);
     try {
       const { buffer, bytesRead } = await handle.read(Buffer.alloc(65536), 0, 65536, 0);
@@ -638,14 +689,17 @@ export async function movedInApp(archiveDir, from, to, isFolder, versions = []) 
     goAlong(was, notes, moves, at);
     goAlong(foldersWas, folders, [[from, to]], at);
     const next = (list) => [...new Set(list.map((rel) => now(rel) || rel))];
+    const movedAliases = new Map();
+    for (const { rel, list } of prints.aliasesWas?.values() || []) mergeAliases(movedAliases, now(rel) || rel, list);
     const rest = moved(prints.rest);
     if (prints.seen.length > 2000) await nextTurn();
-    await atomicWriteJson(safeResolve(archiveDir, ...CACHE), asJson({ ...prints, files: moved(prints.files), open: moved(prints.open), rest, seen: next(prints.seen), folders: next(prints.folders) }));
+    await atomicWriteJson(safeResolve(archiveDir, ...CACHE), asJson({ ...prints, files: moved(prints.files), open: moved(prints.open), rest, seen: next(prints.seen), folders: next(prints.folders), aliasesWas: movedAliases }));
     // Every way that leads to where it is now.
     const isNew = lowSet([...notes, ...folders].map((rel) => now(rel)));
     const targets = lowSet(moves.map(([, is]) => is));
     const along = (list) => Object.entries(moved(list)).filter(([rel]) => targets.has(low(rel)) || low(rel).startsWith(`${low(to)}/`));
-    return { at, now, ways: [was, foldersWas].map((ways) => [...ways].filter(([, { rel }]) => cameOf(ways, rel).some(([end]) => isNew.has(low(end))))), files: along(prints.files), open: along(prints.open), moved, next };
+    const movedAliasesAlong = [...movedAliases.values()].filter(({ rel }) => targets.has(low(rel)) || low(rel).startsWith(`${low(to)}/`));
+    return { at, now, ways: [was, foldersWas].map((ways) => [...ways].filter(([, { rel }]) => cameOf(ways, rel).some(([end]) => isNew.has(low(end))))), files: along(prints.files), open: along(prints.open), aliasesAlong: movedAliasesAlong, moved, next };
   }).catch(() => null);
   return async () => {
     if (!names) return;
@@ -664,20 +718,64 @@ export async function movedInApp(archiveDir, from, to, isFolder, versions = []) 
           ways.set(key, { ...one, to: [...all.values()].sort((a, b) => a[1] - b[1]) });
         }
       });
+      const aliasesWas = new Map();
+      for (const { rel, list } of prints.aliasesWas?.values() || []) mergeAliases(aliasesWas, names.now(rel) || rel, list);
+      for (const { rel, list } of names.aliasesAlong || []) mergeAliases(aliasesWas, rel, list);
       // And what its notes held: by that they are known when another program moves them on.
       const files = names.moved(prints.files), open = names.moved(prints.open);
       for (const [rel, print] of names.files) { files[rel] ||= open[rel] || print; delete open[rel]; }
       for (const [rel, print] of names.open) if (!files[rel]) open[rel] ||= print;
       const rest = names.moved(prints.rest);
       if (prints.seen.length > 2000) await nextTurn();
-      const next = asJson({ ...prints, files, open, rest, seen: names.next(prints.seen), folders: names.next(prints.folders) });
+      const next = asJson({ ...prints, files, open, rest, seen: names.next(prints.seen), folders: names.next(prints.folders), aliasesWas });
       if (JSON.stringify(next) !== kept) await atomicWriteJson(safeResolve(archiveDir, ...CACHE), next);
     }).catch(() => {});
   };
 }
 
+/** Remember aliases of a private markdown note before an in-app edit replaces its content. */
+export async function rememberNoteAliases(archiveDir, rel, oldContent) {
+  if (typeof oldContent !== 'string' || !/\.(?:md|markdown)$/i.test(rel)) return;
+  const oldAliases = aliasesOfBuf(rel, Buffer.from(oldContent, 'utf8'));
+  if (!oldAliases.length) return;
+  const rules = await readPrivacyDoc(archiveDir);
+  if (!isAbout(rules) || agentAccess(rules)(rel).allowed) return;
+  const existing = await readPrints(archiveDir).catch(() => null);
+  if (!existing) await learnNoteRules(archiveDir).catch(() => {});
+  await withArchiveLock(archiveDir, 'privacy', async () => {
+    const prints = await readPrints(archiveDir);
+    if (!prints) return;
+    if (mergeAliases(prints.aliasesWas, rel, oldAliases)) {
+      await atomicWriteJson(safeResolve(archiveDir, ...CACHE), asJson(prints));
+    }
+  }).catch(() => {});
+}
+
+const activeFollows = new Map();
+
+/** Wait for an active or pending rule-follow pass on `archiveDir`, capped at `maxMs`, only when one is underway. */
+export async function waitForNoteRules(archiveDir, { maxMs = 1000 } = {}) {
+  const entry = activeFollows.get(path.resolve(archiveDir));
+  if (!entry || !entry.pending()) return true;
+  const work = entry.flush();
+  if (!work) return true;
+  let timer = null;
+  try {
+    const done = await Promise.race([
+      work.then(() => true, () => false),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(false), maxMs);
+      }),
+    ]);
+    return done;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /** Lets the rules about notes follow them now, and again whenever a note or a rule changes. `await stop()` ends it. */
 export function followNoteRules(archiveDir, index) {
+  const key = path.resolve(archiveDir);
   let running = null;
   let again = false;
   let soon = null;
@@ -708,6 +806,7 @@ export function followNoteRules(archiveDir, index) {
       retry?.unref?.();
       wait = whole ? RETRY_MS : Math.min(wait * 2, 60_000);
     })();
+    return running;
   };
   let stopped = false;
   const ofRules = () => { soon ||= setTimeout(learn, Math.min(GATHER_MS, Math.max(SETTLE_MS, 2 * took))); };
@@ -718,12 +817,25 @@ export function followNoteRules(archiveDir, index) {
   index.on('change', onChange);
   const onFile = (rel) => (rel === 'privacy/exclusions.json' ? ofRules() : later());
   index.on('notes-or-rules', onFile);
-  const onRules = (dir) => { if (path.resolve(dir) === path.resolve(archiveDir)) ofRules(); };
+  const onRules = (dir) => { if (path.resolve(dir) === key) ofRules(); };
   rulesChanged.on('change', onRules);
+  const entry = {
+    pending: () => Boolean(running || soon),
+    flush: () => {
+      if (soon) {
+        clearTimeout(soon);
+        soon = null;
+        return learn();
+      }
+      return running;
+    },
+  };
+  activeFollows.set(key, entry);
   learn();
   return {
     async stop() {
       stopped = true;
+      if (activeFollows.get(key) === entry) activeFollows.delete(key);
       const due = soon;
       soon = null;
       clearTimeout(due);
@@ -905,7 +1017,7 @@ export async function learnNoteRules(archiveDir) {
       const beforeSig = await inspectRulesSig(path.resolve(archiveDir)).catch(() => null);
       for (const list of [next.items, next.allow]) list.sort((a, b) => a.ref.localeCompare(b.ref));
       await atomicWriteJson(safeResolve(archiveDir, ...RULES), next);
-      if (beforeSig?.ready) await noteOwnRulesWrite(archiveDir, beforeSig.sig).catch(() => {});
+      if (beforeSig?.ready) await noteOwnRulesWrite(archiveDir, beforeSig.sig, beforeSig.maxUpdatedMs).catch(() => {});
     }
     access = agentAccess(next);
     const named = lowSet(all.names);
@@ -962,13 +1074,26 @@ export async function learnNoteRules(archiveDir) {
       rest[rel] = print ? `${print.stamp} ${print.hash}` : stamp;
     });
     const { was = new Map(), foldersWas = new Map() } = prints || {};
+    const aliasesWas = new Map();
+    for (const { rel, list } of prints?.aliasesWas?.values() || []) mergeAliases(aliasesWas, rel, list);
+    for (const [rel, print] of Object.entries(files)) if (print?.aliases?.length) mergeAliases(aliasesWas, rel, print.aliases);
     const at = timeAfter(was, foldersWas);
     const cameWith = likeIn(come.filter((c) => !c.was && (c.isNew || speaks(c.print))), (c) => c.print);
     const seen = lowSet(prints?.seen || []);
     for (const [rel, print] of Object.entries(prints?.files || {})) {
+      if (print?.aliases?.length) mergeAliases(aliasesWas, rel, print.aliases);
       if (named.has(low(rel))) continue;
       const to = cameWith(print).map((c) => c.rel);
       if (to.length || seen.has(low(rel))) goes(was, rel, to, at);
+      if (to.length && aliasesWas.has(low(rel))) {
+        const list = aliasesWas.get(low(rel)).list;
+        for (const toRel of to) mergeAliases(aliasesWas, toRel, list);
+      }
+    }
+    for (const [from, to] of moves) {
+      for (const [key, { rel, list }] of [...aliasesWas]) {
+        if (key.startsWith(`${low(from)}/`)) mergeAliases(aliasesWas, [to, ...after(rel, from)].join('/'), list);
+      }
     }
     // One that was deleted, or changed too, went with its folder nevertheless.
     goAlong(was, endsOf(was).filter((rel) => !named.has(low(rel))), moves, at);
@@ -981,12 +1106,15 @@ export async function learnNoteRules(archiveDir) {
     const isOpen = ({ rel }) => cameOf(foldersWas, rel).every((end) => access(end[0], { isFolder: true }).allowed && !isOnItsWay(end, dirs));
     for (const x of [...was.values()].filter(isOver)) was.delete(low(x.rel));
     for (const x of [...foldersWas.values()].filter(isOpen)) foldersWas.delete(low(x.rel));
+    for (const [key, { rel }] of [...aliasesWas]) {
+      if (!isShut(rel) && !was.has(key)) aliasesWas.delete(key);
+    }
     // A folder that is on its way is known until its rule goes.
     const withRule = lowSet(foldersIn(next));
     const dirsNow = Object.fromEntries([...Object.entries(prints?.dirs || {}).filter(([file]) => !dirsAt.has(file)), ...dirsAt].filter(([, rel]) => withRule.has(low(rel))));
     // A later reading must start from the last completed set.
     if (![...held.values()].every(Boolean)) return false;
-    const now = asJson({ files, open, rest, words, seen: all.names, folders: all.folders, was, foldersWas, rules: saidBy(next), dirs: dirsNow, away, copies });
+    const now = asJson({ files, open, rest, words, seen: all.names, folders: all.folders, was, foldersWas, rules: saidBy(next), dirs: dirsNow, away, copies, aliasesWas });
     if (!prints || JSON.stringify(now) !== before) await atomicWriteJson(cache, now);
     return true;
   });

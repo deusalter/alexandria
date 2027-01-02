@@ -90,6 +90,10 @@ function bookStamp(workId) {
   ].join('\x1e');
 }
 
+on('state:changed', () => {
+  now?.reader?.syncPlace?.();
+});
+
 on('archive:changed', ({ changes } = {}) => {
   if (now?.suspended) {
     const workId = now.reader?.work;
@@ -152,7 +156,10 @@ const evidence = createEvidencePicker({ A, api, store, go });
 const trialStore = {
   get: (key, fallback) => store.get(key, fallback),
   when: (key) => store.when(key),
+  seq: (key) => store.seq(key),
   hasPlace: (textId) => store.hasPlace(textId),
+  hasReadingHistory: () => store.hasReadingHistory(),
+  ignoresDiskHistory: () => store.ignoresDiskHistory(),
   set: () => {},
   change: () => Promise.resolve(),
   settled: () => Promise.resolve(),
@@ -165,7 +172,7 @@ const context = (shell, { trial = false } = {}) => ({
       selection.removeAllRanges();
       selection.addRange(sel.range);
     }
-    openQuickAsk();
+    openQuickAsk({ unchosen: Boolean(sel?.unchosen) });
   },
   A, store: trial ? trialStore : store, trial, api, voice, chapter: id => openChapter(id).catch(e => missing(id, e)), stuck, announce, remember, glosses: P => { fold(P, lay); return saidBeside(P); }, go, original, local: window.localStorage, unsaved,
   scale: () => { fitScale(); return scale * textZoom(); },
@@ -318,6 +325,7 @@ export function mount(main, route, shell) {
   return {
     arriving: it.arriving,
     get page() { return it.page; },
+    get work() { return it.reader?.work || null; },
     follow: () => it.reader?.follow?.(),
     explainSaved: saved => it.reader?.explainSaved?.(saved),
     pageLabelFor: place => it.reader?.pageLabelFor?.(place) || '',

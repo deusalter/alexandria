@@ -21,6 +21,13 @@ const press = (p) => p.evaluate(() => { const { at, info } = AX.state.place.pres
 const saved = async (p) => { const [d] = await Promise.all([p.waitForEvent('download', { timeout: 60000 }), p.click('.press-do .primary')]); return { name: d.suggestedFilename(), head: fs.readFileSync(await d.path()).subarray(0, 5).toString('latin1') }; };
 
 const checks = [
+  () => check('Skip to the page lands on the first of the choices, not on Save', async () => {
+    const { p } = await open(LONG, {}, '#export/' + MS); await ready(p, 'pdf');
+    await p.focus('#skip'); await p.keyboard.press('Enter');
+    equal(await p.evaluate(() => [document.activeElement.getAttribute('role'), document.activeElement.getAttribute('aria-checked'), !!document.activeElement.closest('.press-kinds')]), ['radio', 'true', true], 'the chosen kind of file');
+    await p.keyboard.press('ArrowDown'); equal(await p.evaluate(() => document.activeElement.dataset.id), 'epub', 'and the arrows choose');
+    await p.close();
+  }),
   () => check('the chapter you came from, the beginning in one press, then the same place even across formats and a fresh visit', async () => {
     const { p } = await open(LONG, {}, '#studio/' + MS + '/02');
     await p.waitForSelector('.cm-content:focus'); await p.keyboard.press('Control+e'); await ready(p, 'pdf');

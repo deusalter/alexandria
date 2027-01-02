@@ -3,7 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isSyncedFolder } from '../check/files.mjs';
-import { legacyLocalKeysFor, localComputerKey } from './archive-meta.mjs';
+import { legacyLocalKeysFor, localComputerKey, localHistoryTag } from './archive-meta.mjs';
 
 const activeInstances = new Map(); // normalizedArchiveDir -> instanceId
 let ownMachineId = null;
@@ -70,9 +70,10 @@ export async function hasOtherComputerMark(archiveDir) {
     }
   }
 
-  const ownTag = await fs
+  const fileTag = await fs
     .readFile(path.join(base, '.alexandria', 'machine-id'), 'utf8')
     .then((s) => s.trim().toLowerCase(), () => '');
+  const ownTag = fileTag || localHistoryTag() || '';
   const tags = new Set();
   if (ownTag) tags.add(ownTag);
 
@@ -84,7 +85,7 @@ export async function hasOtherComputerMark(archiveDir) {
     if (!m) continue;
     const tag = m[1].toLowerCase();
     if (tag === 'cp' || /^cp-\d+$/.test(tag)) continue;
-    if (ownTag && tag !== ownTag) return true;
+    if (!ownTag || tag !== ownTag) return true;
     tags.add(tag);
     if (tags.size > 1) return true;
   }
@@ -95,7 +96,7 @@ export async function hasOtherComputerMark(archiveDir) {
     if (!e.isFile() || !e.name.endsWith('.jsonl')) continue;
     const tag = e.name.slice(0, -'.jsonl'.length).toLowerCase();
     if (!tag) continue;
-    if (ownTag && tag !== ownTag) return true;
+    if (!ownTag || tag !== ownTag) return true;
     tags.add(tag);
     if (tags.size > 1) return true;
   }

@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { waitForCondition, waitInPage } from './ui-harness.mjs';
 import path from 'node:path';
-import { openReader, equal, ok, keepsNothing } from './helpers/reader.mjs';
+import { openReader, equal, ok, keepsNothing, ensurePages } from './helpers/reader.mjs';
 import { createPageModel, makeBookPages } from '../ui/reader/book-pages.js';
 
 // ---- 1. Pure 80-chapter model invariants (monotonicity, zero visible jump, backward border, N of N, cache) ----
@@ -172,7 +172,7 @@ await t.restart();
 
 await check('80-chapter book: whole-book foot & folios in facing, scrolled, full screen, narrow; borders, last page N of N, type/window change, idle cache', async () => {
   // Start on chapter 43 (index 42, 42 % 7 === 0 -> 22 long paragraphs) so facing pages have full 2-page spreads.
-  const p = await t.page('#reader/t-eighty-43', { w: 1920, h: 1080, query: '?theme=proof&light=night', init: keepsNothing });
+  const p = await t.page('#reader/t-eighty-43', { w: 1920, h: 1080, query: '?theme=proof&light=night', init: keepsNothing, scroll: true });
   await p.evaluate(() => {
     window.__longTasks = [];
     if (typeof PerformanceObserver === 'function') {
@@ -307,7 +307,7 @@ await check('80-chapter book: whole-book foot & folios in facing, scrolled, full
 });
 
 await check('Moby-Dick Chapter 42 exact count after all chapters are counted: thousands comma, no tilde, Pages and Scrolled match', async () => {
-  const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, query: '?theme=proof&light=night' });
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, query: '?theme=proof&light=night', scroll: true });
   await p.waitForFunction(() => AX.state.page.bookPages?.complete, null, { timeout: 15000 });
   await p.reload();
   await p.waitForSelector('.book .blk');
@@ -343,7 +343,7 @@ await check('Moby-Dick Chapter 42 exact count after all chapters are counted: th
 });
 
 await check('Contents, Go to page (G), Search, Bookmarks, Marks, and Key list all use the same whole-book page numbers', async () => {
-  const p = await t.page('#reader/t-eighty-10', { w: 1920, h: 1080, query: '?theme=mordant&light=day', init: keepsNothing });
+  const p = await t.page('#reader/t-eighty-10', { w: 1920, h: 1080, query: '?theme=mordant&light=day', init: keepsNothing, scroll: true });
   await p.waitForFunction(() => /^[\d,]+ of ~?[\d,]+$/.test(document.querySelector('.read-n')?.textContent || ''));
 
   // Key list includes G for Go to page.
@@ -446,7 +446,7 @@ await check('Contents, Go to page (G), Search, Bookmarks, Marks, and Key list al
 });
 
 await check('Long >420-block chapter keeps estimate uncertain in Scrolled, then matches exact count after Pages measures it', async () => {
-  const p = await t.page('#reader/t-yes-1', { w: 1920, h: 1080, query: '?theme=proof&light=night', init: keepsNothing });
+  const p = await t.page('#reader/t-yes-1', { w: 1920, h: 1080, query: '?theme=proof&light=night', init: keepsNothing, scroll: true });
   await p.waitForSelector('.book.scrolled');
   await p.waitForFunction(() => /^[\d,]+ of ~?[\d,]+$/.test(document.querySelector('.read-n')?.textContent || ''));
   const scEst = await p.evaluate(() => ({
@@ -661,8 +661,7 @@ await check('doubled TOC entry opened in chapter 5 agrees across Reader foot, Co
   // from a detached 0x0 scroller — neither in memory nor across a restart on a new port.
   await q.evaluate(() => { location.hash = '#reader/t-moby-dick-42'; });
   await q.waitForFunction(() => AX.state.page?.id === 't-moby-dick-42');
-  await q.click('.read-foot button:text-is("Pages")');
-  await q.waitForSelector('.book.turned.spread');
+  await ensurePages(q, true, { spread: true });
   await q.waitForFunction(() => AX.state.page.bookPages?.complete && AX.state.page.bookPages?.certain, null, { timeout: 25000 });
   const facingTotal = await q.evaluate(() => AX.state.page.bookPages.total);
   const facingStr = facingTotal.toLocaleString('en-US');
