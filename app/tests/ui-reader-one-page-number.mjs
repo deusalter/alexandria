@@ -692,7 +692,7 @@ try {
       // Wait for any async cold chapter measurement triggered by Search's visible rows (loading page.css + fonts +
       // hyphenator + measuring in a private box) to populate breaks before reading the settled Search row.
       const wantChId = chapterWord === 'Alpha' ? r1Id : chapterWord === 'Beta' ? r2Id : r3Id;
-      await page.waitForFunction(async ({ wid, cid }) => {
+      await waitForCondition(async () => page.evaluate(async ({ wid, cid }) => {
         const [{ createBookPageModel }, { measuredChapterMaps }] = await Promise.all([
           import('/ui/js/places/book-pages-count.js'),
           import('/ui/js/found-headings.js'),
@@ -701,31 +701,10 @@ try {
         if (!w) return false;
         const m = createBookPageModel(w);
         return Boolean(m?.cachedBreaks?.[cid] || measuredChapterMaps(m, cid));
-      }, { wid: rangeId, cid: wantChId }, { timeout: 15000 });
-      await page.waitForTimeout(150);
+      }, { wid: rangeId, cid: wantChId }), `cold chapter measurement for ${wantChId}`, 15000);
+      await page.waitForTimeout(100);
       lastRows = await readRows();
-      const diag = await page.evaluate(async ({ wid, cid }) => {
-        const [{ createBookPageModel }, { measuredChapterMaps, estimatePageAt }] = await Promise.all([
-          import('/ui/js/places/book-pages-count.js'),
-          import('/ui/js/found-headings.js'),
-        ]);
-        const w = window.ALEXANDRIA?.get?.(wid);
-        const m = w ? createBookPageModel(w) : null;
-        const maps = m ? measuredChapterMaps(m, cid) : null;
-        const a = (window.ALEXANDRIA?.annotations || []).find((x) => x.textId === cid);
-        const hits = [...document.querySelectorAll('#finder .fi-hit')].map((el) => ({
-          id: el.id, sel: el.getAttribute('aria-selected'), under: el.querySelector('.fi-under')?.textContent?.trim(),
-        }));
-        return {
-          breaksLen: maps?.breaksByChapter?.get(cid)?.length ?? null,
-          hasPos: Boolean(maps?.blockPositions?.get(cid)),
-          est: w && a && m ? estimatePageAt(w, { textId: a.textId, block: a.target, start: a.start }, m, null, maps) : null,
-          ann: a ? { target: a.target, block: a.block, start: a.start } : null,
-          hits,
-        };
-      }, { wid: rangeId, cid: wantChId });
       const hit = lastRows.find((r) => r.group === wantGroup && r.under.includes('Soundings by Range') && r.page > 0 && r.under.includes(chapterWord));
-      if (hit) hit._diag = diag;
       await page.keyboard.press('Escape');
       await page.waitForFunction(() => !document.querySelector('#finder .fi-sheet'), null, { timeout: 5000 }).catch(() => {});
       return hit;
@@ -764,8 +743,7 @@ try {
     const coldBook = await readBookPageMarkPages();
     must(coldBook.alphaEnd > 1 && coldBook.beta > coldBook.alphaEnd && coldBook.epilogue > coldBook.beta,
       `expected distinct ordered cold Book page numbers, got ${JSON.stringify(coldBook)}`);
-    const allCold = { coldAlphaEndMarked, coldAlphaEndWords, coldAlphaStartWords, coldBetaMarked, coldBetaWords, coldEpiMarked, coldEpiWords, coldBook };
-    eq(coldAlphaEndMarked.page, coldBook.alphaEnd, `cold Search (Marked) Alpha long-para end disagrees with Book page (${JSON.stringify(allCold)})`);
+    eq(coldAlphaEndMarked.page, coldBook.alphaEnd, `cold Search (Marked) Alpha long-para end disagrees with Book page (${JSON.stringify({ coldAlphaEndMarked, coldBook })})`);
     eq(coldAlphaEndWords.page, coldBook.alphaEnd, `cold Search (In books) Alpha long-para end disagrees with Book page (${JSON.stringify({ coldAlphaEndWords, coldBook })})`);
     must(coldAlphaEndWords.page > coldAlphaStartWords.page,
       `cold Search (In books) word at end of long paragraph must land on a later page than start of same paragraph (${JSON.stringify({ coldAlphaStartWords, coldAlphaEndWords })})`);

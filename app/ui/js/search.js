@@ -97,7 +97,7 @@ function warmVisiblePages(slice) {
     seen.add(chId);
     const m = pageModelFor(x.work);
     if (!m?.hasPages || m.cachedBreaks?.[chId] || measuredChapterMaps(m, chId, A.get(chId)?.blocks)) continue;
-    jobs.push(ensureChapterMeasured(m, chId));
+    jobs.push(ensureChapterMeasured(m, chId, { isDead: () => !searching() }));
   }
   if (jobs.length) {
     Promise.all(jobs).then(results => {
