@@ -222,8 +222,9 @@ export function pickRecentWorkChange({ msId, stoppedN, asked, suggestions, lates
   for (const r of asked || []) {
     if (r.state !== 'running') continue;
     const who = askedWho(r), n = Number(r.about?.n) || stoppedN;
+    const many = Array.isArray(r.agents) && r.agents.length > 1;
     const atMs = Date.parse(r.asked || r.at || '') || nowMs;
-    return { kind: 'running', who, agent: r.agent || null, n, id: r.id || null, text: cleanText(r.ask || '', 84), atMs, at: new Date(atMs).toISOString() };
+    return { kind: 'running', who, many, agent: r.agent || null, n, id: r.id || null, text: cleanText(r.ask || '', 84), atMs, at: new Date(atMs).toISOString() };
   }
   const candidates = [];
   for (const s of (suggestions || []).slice(0, 6)) {
@@ -238,7 +239,8 @@ export function pickRecentWorkChange({ msId, stoppedN, asked, suggestions, lates
     if (r.state !== 'done' && r.state !== 'stopped') continue;
     const who = askedWho(r), n = Number(r.about?.n) || stoppedN;
     const atMs = Date.parse(r.ended || r.asked || r.at || '') || 0;
-    const say = cleanText(r.say || '', 84);
+    const partSays = Array.isArray(r.parts) ? r.parts.map((p) => cleanText(p?.say || '', 84)).filter(Boolean) : [];
+    const say = cleanText(r.say || '', 84) || cleanText(partSays.join(' · '), 84);
     const changeCount = Array.isArray(r.changes) ? r.changes.length : 0;
     const ask = cleanText(r.ask || '', 84);
     if (say) {

@@ -4,7 +4,8 @@ import { chapterNameAt, displayHeadingTitle, estimatePageAt, headingAt, headingW
    An address is #place/what?at=where. Every move is a real browser history entry carrying its number
    ({ ax: n }), so the app's Back is the browser's Back. */
 import { dec, enc } from './address.js';
-import { A, canOpen, chapterOf, date, defaultChapter, defaultText, firstChapterOf, isChapter, known, openChapter } from './archive.js';
+import { A, canOpen, chapterOf, date, defaultChapter, defaultText, isChapter, known, openChapter } from './archive.js';
+import { stoppedChapterOf } from '../studio/basics.js';
 import { emit, on } from './bus.js';
 import { pageRoots } from './dom.js';
 import { captureHeld, inSight } from './in-sight.js';
@@ -857,21 +858,9 @@ export const chapterCount = w => {
   if (hds.length) return hds.filter(h => !h.opening).length || hds.length;
   return w.chapterCount || (w.anchorTexts || []).length;
 };
-/** The chapter of a manuscript you wrote in last, or its first chapter. */
+/** The chapter of a manuscript where you stopped (shared with Studio dashboard, bar, and Continue). */
 export function lastChapterOf(w) {
-  if (!w) return null;
-  const chapters = w.chapters || [];
-  if (!chapters.length) return null;
-  const saved = store.get('place.' + w.id, null);
-  const placeN = saved && (!saved.kind || saved.kind === 'chapter') ? Number(saved.n) : 0;
-  const placeCh = Number.isInteger(placeN) && placeN > 0 ? chapters.find(c => Number(c.n) === placeN) : null;
-  const lastStudio = String(store.get('last.studio', '') || '');
-  const lastN = lastStudio.startsWith(w.id + '/') ? Number(lastStudio.slice(w.id.length + 1)) : 0;
-  const lastCh = Number.isInteger(lastN) && lastN > 0 ? chapters.find(c => Number(c.n) === lastN) : null;
-  if (placeCh && lastCh && placeCh !== lastCh && store.when('last.studio') > store.when('place.' + w.id)) return lastCh;
-  if (placeCh) return placeCh;
-  if (lastCh) return lastCh;
-  return firstChapterOf(w) || chapters[0] || null;
+  return stoppedChapterOf(w, store);
 }
 /** Whether a book or chapter id can currently be opened in the Reader. */
 export function readableId(id) {

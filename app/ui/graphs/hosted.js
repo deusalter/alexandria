@@ -219,6 +219,7 @@ export function hosted(g) {
   let folderNames = null; // what each named folder region is called, for finding
   let chosen = -1,
     chosenLink = -1,
+    chosenStrait = null,
     chosenChapter = null,
     regionLit = false,
     before = null, // the view you had when you began to follow something
@@ -290,7 +291,7 @@ export function hosted(g) {
     freed();
   };
   // The card is open while something is chosen, however it was chosen and wherever the view goes then.
-  const freed = () => g.freed && (chosen >= 0 || chosenLink >= 0) && g.freed(free());
+  const freed = () => g.freed && (chosen >= 0 || chosenLink >= 0 || chosenStrait) && g.freed(free());
   const home = () => {
     away = false;
     say({ type: 'graph.whole' });
@@ -325,7 +326,7 @@ export function hosted(g) {
     zoomNear(Math.exp(step), e.clientX, e.clientY);
   }, { passive: false });
   addEventListener('wheel', e => {
-    if (away && e.deltaY > 0 && (e.ctrlKey || Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.15) && chosen < 0 && chosenLink < 0 && g.atWhole?.()) home();
+    if (away && e.deltaY > 0 && (e.ctrlKey || Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.15) && chosen < 0 && chosenLink < 0 && !chosenStrait && g.atWhole?.()) home();
   }, { passive: true });
   addEventListener(
     'pointerdown',
@@ -338,7 +339,7 @@ export function hosted(g) {
   addEventListener('pointermove', e => pushed && e.buttons & 1 && Math.hypot(e.clientX - pushed[0], e.clientY - pushed[1]) > 4 && went(), true);
   addEventListener('resize', freed);
   // The app's card is there while something is chosen: the legend stands beside it.
-  const beside = () => document.documentElement.style.setProperty('--beside', `${chosen >= 0 || chosenLink >= 0 ? room.right : 0}px`);
+  const beside = () => document.documentElement.style.setProperty('--beside', `${chosen >= 0 || chosenLink >= 0 || chosenStrait ? room.right : 0}px`);
 
   function nodeCardPayload(i) {
     // Put notes, marks, citations, discoveries and linked passages ABOVE plain `contains` chapters.
@@ -429,11 +430,25 @@ export function hosted(g) {
   function linkCardPayload(k) {
     return { ...aboutLink(k), source: about(edges[k].source), target: about(edges[k].target) };
   }
+  function chapterCardPayload(ch, workIdx) {
+    const wNode = nodes[workIdx];
+    return {
+      id: ch.id,
+      title: ch.label ? `${wNode.label} · ${ch.label}` : ch.id,
+      kind: 'passage',
+      by: 'book',
+      year: wNode.year || null,
+      cluster: wNode.cluster,
+      tied: 1,
+      ties: [{ id: `in:${ch.id}`, kind: 'contains', by: 'book', why: null, discovery: null, to: about(workIdx) }],
+    };
+  }
   function choose(i, seek = false, at = null) {
     cancelOpening();
     cancelFlash(false);
     chosenChapter = null;
-    if (chosen < 0 && chosenLink < 0) before ??= { view: g.view(), away };
+    if (chosen < 0 && chosenLink < 0 && !chosenStrait) before ??= { view: g.view(), away };
+    if (chosenStrait) { chosenStrait = null; g.chooseStrait?.(null); }
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
     g.choose((chosen = i));
     beside();
@@ -449,20 +464,37 @@ export function hosted(g) {
     cancelOpening();
     cancelFlash(false);
     chosenChapter = null;
-    if (chosen < 0 && chosenLink < 0) before ??= { view: g.view(), away };
+    if (chosen < 0 && chosenLink < 0 && !chosenStrait) before ??= { view: g.view(), away };
+    if (chosenStrait) { chosenStrait = null; g.chooseStrait?.(null); }
     if (chosen >= 0) g.choose((chosen = -1));
     g.chooseLink((chosenLink = k));
     beside();
     bring([edges[k].source, edges[k].target]);
     say({ type: 'graph.link', link: linkCardPayload(k) });
   }
+  function chooseStrait(strait) {
+    if (!strait || !g.chooseStrait || !g.straitPayload) return;
+    cancelOpening();
+    cancelFlash(false);
+    chosenChapter = null;
+    if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
+    if (chosen >= 0) g.choose((chosen = -1));
+    before ??= { view: g.view(), away };
+    away = true;
+    chosenStrait = strait;
+    beside();
+    g.chooseStrait(strait, free());
+    freed();
+    say({ type: 'graph.strait', strait: g.straitPayload(strait, { about, aboutLink }) });
+  }
   /** Lets go of what is chosen. True if something was. */
   function clear({ back = false, quiet = false } = {}) {
     cancelOpening();
     const hadFlash = !!flashId;
     cancelFlash(false);
-    const had = chosen >= 0 || chosenLink >= 0 || regionLit || hadFlash;
+    const had = chosen >= 0 || chosenLink >= 0 || !!chosenStrait || regionLit || hadFlash;
     chosenChapter = null;
+    if (chosenStrait) { chosenStrait = null; g.chooseStrait?.(null); }
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
     if (chosen >= 0) g.choose((chosen = -1));
     if (regionLit || hadFlash) {
@@ -542,6 +574,7 @@ export function hosted(g) {
       cancelOpening();
       cancelFlash(false);
       chosenChapter = null;
+      if (chosenStrait) { chosenStrait = null; g.chooseStrait?.(null); }
       if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
       if (chosen >= 0) g.choose((chosen = -1));
       regionLit = false;
@@ -636,7 +669,8 @@ export function hosted(g) {
       g.light(words.length ? litSet : null);
       const foundFolders = fHits.map(({ f }) => ({ id: f.id, title: f.title, kind: f.kind, by: f.by, year: f.year, cluster: f.cluster }));
       const total = foundFolders.length + hits.length;
-      const merged = [...foundFolders, ...hits.slice(0, Math.max(0, FOUND - foundFolders.length)).map(about)].slice(0, FOUND);
+      const cap = Math.max(FOUND, Math.min(2000, Number(m.limit) || FOUND));
+      const merged = [...foundFolders, ...hits.slice(0, Math.max(0, cap - foundFolders.length)).map(about)].slice(0, cap);
       say({ type: 'graph.found', text: m.text, total, nodes: merged });
     },
     go(m) {
@@ -649,25 +683,13 @@ export function hosted(g) {
       if (collapsed) {
         regionLit = false;
         const { workIdx, ch } = collapsed;
-        const wNode = nodes[workIdx];
+        if (chosenStrait) { chosenStrait = null; g.chooseStrait?.(null); }
         if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
         chosenChapter = ch.id;
         g.choose((chosen = workIdx));
         beside();
         bring([workIdx]);
-        say({
-          type: 'graph.select',
-          node: {
-            id: ch.id,
-            title: ch.label ? `${wNode.label} · ${ch.label}` : ch.id,
-            kind: 'passage',
-            by: 'book',
-            year: wNode.year || null,
-            cluster: wNode.cluster,
-            tied: 1,
-            ties: [{ id: `in:${ch.id}`, kind: 'contains', by: 'book', why: null, discovery: null, to: about(workIdx) }],
-          },
-        });
+        say({ type: 'graph.select', node: chapterCardPayload(ch, workIdx) });
         return;
       }
       const f = folderById.get(m.id);
@@ -794,6 +816,7 @@ export function hosted(g) {
       zoomNear(1.85, x, y);
     },
     opened: (i, x, y) => openWithMotion(i, x, y, { instant: true }),
+    chooseStrait,
     /** A press that chooses nothing took you somewhere. */
     went,
     /** Another one took you back to where you see all of it. */
@@ -804,8 +827,11 @@ export function hosted(g) {
     ring,
     /** Updates the live graph in place without remounting the frame. */
     update(nextGraph, { renamedTo } = {}) {
-      const oldChosenId = chosen >= 0 ? nodes[chosen]?.id || null : null;
-      const oldNodeJson = chosen >= 0 && nodes[chosen] ? JSON.stringify(nodeCardPayload(chosen)) : null;
+      const oldChosenChapter = chosenChapter;
+      const oldChapterEntry = oldChosenChapter ? collapsedChapterById.get(oldChosenChapter) : null;
+      const oldChapterJson = oldChapterEntry ? JSON.stringify(chapterCardPayload(oldChapterEntry.ch, oldChapterEntry.workIdx)) : null;
+      const oldChosenId = !oldChosenChapter && chosen >= 0 ? nodes[chosen]?.id || null : null;
+      const oldNodeJson = !oldChosenChapter && chosen >= 0 && nodes[chosen] ? JSON.stringify(nodeCardPayload(chosen)) : null;
       const oldLink = chosenLink >= 0 && edges[chosenLink]
         ? {
             srcId: nodes[edges[chosenLink].source]?.id || null,
@@ -814,13 +840,34 @@ export function hosted(g) {
             json: JSON.stringify(linkCardPayload(chosenLink)),
           }
         : null;
+      const oldStrait = chosenStrait && g.straitPayload
+        ? { strait: chosenStrait, json: JSON.stringify(g.straitPayload(chosenStrait, { about, aboutLink })) }
+        : null;
       const mapId = id => (id && renamedTo?.get(id) ? renamedTo.get(id) : id);
       const mappedId = mapId(oldChosenId);
       g.graph = nextGraph;
       rebuildGraph(nextGraph);
       names = null;
       folderNames = null;
-      if (mappedId && where.has(mappedId)) {
+      if (oldChosenChapter) {
+        if (where.has(oldChosenChapter)) {
+          chosenChapter = null;
+          chosen = where.get(oldChosenChapter);
+          say({ type: 'graph.select', node: nodeCardPayload(chosen), refresh: true });
+        } else if (collapsedChapterById.has(oldChosenChapter)) {
+          const nextEntry = collapsedChapterById.get(oldChosenChapter);
+          chosen = nextEntry.workIdx;
+          chosenChapter = oldChosenChapter;
+          const nextPayload = chapterCardPayload(nextEntry.ch, nextEntry.workIdx);
+          if (JSON.stringify(nextPayload) !== oldChapterJson) {
+            say({ type: 'graph.select', node: nextPayload, refresh: true });
+          }
+        } else {
+          chosenChapter = null;
+          chosen = -1;
+          say({ type: 'graph.select', node: null });
+        }
+      } else if (mappedId && where.has(mappedId)) {
         chosen = where.get(mappedId);
         const nextPayload = nodeCardPayload(chosen);
         if (JSON.stringify(nextPayload) !== oldNodeJson) {
@@ -856,6 +903,20 @@ export function hosted(g) {
         }
       } else if (chosenLink >= edges.length) {
         chosenLink = -1;
+      }
+      if (oldStrait) {
+        const nextStrait = g.remapStrait?.(oldStrait.strait) || null;
+        chosenStrait = nextStrait;
+        if (chosenStrait) {
+          const nextStraitPayload = g.straitPayload(chosenStrait, { about, aboutLink });
+          if (JSON.stringify(nextStraitPayload) !== oldStrait.json) {
+            say({ type: 'graph.strait', strait: nextStraitPayload, refresh: true });
+          }
+        } else {
+          g.chooseStrait?.(null);
+          beside();
+          say({ type: 'graph.select', node: null });
+        }
       }
       say({ type: 'graph.index', nodes: indexNodes() });
     },

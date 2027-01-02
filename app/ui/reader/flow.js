@@ -197,11 +197,11 @@ export function makeFlow(scroller, o) {
           fld = Math.round(48 * scale);
         }
         op = spr ? m * 2 + fld : m;
-        const outerEdge = Math.round(36 * scale);
-        const textGap = Math.round(30 * scale);
+        const outerEdge = Math.round(26 * scale);
+        const textGap = Math.round(16 * scale);
         const roomSide = pOut - outerEdge - textGap;
         nar = roomSide < Math.round(120 * scale);
-        ovM = nar ? 0 : Math.min(roomSide, Math.round(220 * scale));
+        ovM = nar ? 0 : Math.min(roomSide, Math.round(260 * scale));
         mg = ovM;
         gtr = Math.round(14 * scale);
         const laptop = clamp((1040 - boxH) / 110, 0, 1);
@@ -267,10 +267,29 @@ export function makeFlow(scroller, o) {
   // How the pages lie, for what stands on them: the ribbon hangs between the words and what is written beside them.
   function lie() {
     const s = scroller.parentElement; s.classList.toggle('turning', type.turned); s.classList.toggle('full-book', !!geo.fullBook);
-    const rOff = geo.fullBook ? (geo.W + geo.open) / 2 + 22 * geo.scale : (geo.W + geo.open + (geo.narrow ? 30 : geo.gutter)) / 2;
-    const lOff = geo.fullBook ? (geo.W - geo.open) / 2 - 22 * geo.scale : (geo.W - geo.open - (geo.narrow ? 30 : geo.gutter)) / 2;
+    const halfRib = 6.5 * geo.scale, ribH = 54 * geo.scale, gap = 8 * geo.scale;
+    let rOff = geo.fullBook ? (geo.W + geo.open) / 2 + 22 * geo.scale : (geo.W + geo.open + (geo.narrow ? 30 : geo.gutter)) / 2;
+    rOff = Math.min(geo.W - 12 * geo.scale, rOff);
+    let lOff = geo.fullBook ? (geo.W - geo.open) / 2 - 22 * geo.scale : (geo.W - geo.open - (geo.narrow ? 30 : geo.gutter)) / 2;
+    lOff = Math.max(12 * geo.scale, lOff);
+    const corner = document.getElementById('rail-corner');
+    let hitsNav = false, navRight = 0;
+    if (corner && !corner.hidden) {
+      const hr = s.getBoundingClientRect(), cr = corner.getBoundingClientRect();
+      if (cr.width > 0 && cr.height > 0 && (cr.top - hr.top) < ribH && (cr.bottom - hr.top) > 0) {
+        navRight = cr.right - hr.left;
+        if (navRight > 0 && lOff - halfRib < navRight + gap) hitsNav = true;
+      }
+    }
+    const leftText = (geo.W - geo.open) / 2;
+    const hitsText = lOff + halfRib > leftText - 4 * geo.scale;
+    if ((hitsNav || hitsText) && geo.spread && geo.fold >= 24 * geo.scale) {
+      lOff = geo.W / 2 - geo.fold / 4;
+    } else if (hitsNav) {
+      lOff = Math.max(lOff, navRight + gap + halfRib);
+    }
     s.style.setProperty('--ribbon', Math.round(rOff) + 'px');
-    s.style.setProperty('--ribbon-left', Math.round(Math.max(12 * geo.scale, lOff)) + 'px');
+    s.style.setProperty('--ribbon-left', Math.round(lOff) + 'px');
   }
   function estBlockH(el, line, cpl) {
     if (el.matches('p.blk, .blk-quote')) return Math.max(1, Math.ceil((el._text?.length || 1) / cpl)) * line;
@@ -1987,13 +2006,47 @@ export function makeFlow(scroller, o) {
     const inf = info.get(chapter.id) || {}, title = chapter.title || inf.title || '';
     if (chapter.titlePage) page.classList.add('title-leaf');
     const head = setOpening({ label: chapter.label ?? inf.label, title, lang: chapter.lang, way: differing([title], own)[0], drawn: !theirs(chapter.blocks), book: !chapter.titlePage && chapter.id === order[0] && bookOn(o.book, chapter, title), bookHref: o.bookHref, onBookOpen: o.onBookOpen, scanTitle: Boolean(o.scan && o.bookHref && chapter.id === order[0]) }); P.title = title; if (!title && !chapter.label && !inf.label) col.setAttribute('aria-label', 'Chapter');
-    // Where the keyboard comes back to: a passage, or the chapter's name. The whole chapter would do for the keys, but a screen reader is silent there.
+    // Where the keyboard comes back to: a passage, a marked sentence, or the chapter's name. The whole chapter would do for the keys, but a screen reader is silent there.
+    const QUIET_LAND = '[data-block]:not(.shut), mark[data-a]';
     const clearQuiet = (at) => {
       delete at.dataset.quietFocus;
+      if (at._quietTimer) { clearTimeout(at._quietTimer); at._quietTimer = 0; }
       if (at._quietWake) { at.removeEventListener('focusout', at._quietWake); at.removeEventListener('keydown', at._quietWake); at._quietWake = null; }
+      if (at._quietEsc) { at.removeEventListener('keydown', at._quietEsc); at._quietEsc = null; }
+      if (at._quietBlur) { at.removeEventListener('focusout', at._quietBlur); at._quietBlur = null; }
     };
-    P.land = (block, { quiet = false } = {}) => {
-      const raw = (block != null && P.blocks.get(block)?.el) || head.querySelector('.text-title');
+    const armDashFade = (at) => {
+      if (!at.matches?.(QUIET_LAND)) return;
+      if (at._quietTimer) clearTimeout(at._quietTimer);
+      at._quietTimer = setTimeout(() => {
+        at._quietTimer = 0;
+        if (document.activeElement === at && !at.hasAttribute('data-quiet-focus')) setQuiet(at);
+      }, 1400);
+    };
+    const setQuiet = (at) => {
+      if (!at.matches?.(QUIET_LAND)) return;
+      if (at._quietTimer) { clearTimeout(at._quietTimer); at._quietTimer = 0; }
+      if (at._quietWake) { at.removeEventListener('focusout', at._quietWake); at.removeEventListener('keydown', at._quietWake); at._quietWake = null; }
+      at.dataset.quietFocus = '';
+      const wake = (e) => {
+        if (e.type === 'focusout') { clearQuiet(at); return; }
+        if (e.type === 'keydown' && /^(j|k|Tab|ArrowUp|ArrowDown)$/.test(e.key)) {
+          delete at.dataset.quietFocus;
+          at.removeEventListener('focusout', wake);
+          at.removeEventListener('keydown', wake);
+          at._quietWake = null;
+          armDashFade(at);
+        }
+      };
+      at._quietWake = wake;
+      at.addEventListener('focusout', wake);
+      at.addEventListener('keydown', wake);
+    };
+    P.quietFocus = (at = document.activeElement) => {
+      if (at && P.col.contains(at) && at.matches?.(QUIET_LAND)) setQuiet(at);
+    };
+    P.land = (block, { quiet = false, on = null } = {}) => {
+      const raw = (on && P.col.contains(on) ? on : null) || (block != null && P.blocks.get(block)?.el) || head.querySelector('.text-title');
       let el = raw?.textContent.trim() ? raw : null;
       if (type.turned && el && !seen(P, el)) {
         const titleEl = head.querySelector('.text-title');
@@ -2002,14 +2055,27 @@ export function makeFlow(scroller, o) {
       }
       const at = el || col;
       clearQuiet(at);
-      if (quiet) {
+      at.tabIndex = -1;
+      if (at.matches?.(QUIET_LAND)) {
+        const onBlur = () => {
+          clearQuiet(at);
+          if (at.getAttribute('tabindex') === '-1') at.removeAttribute('tabindex');
+        };
+        at._quietBlur = onBlur;
+        at.addEventListener('focusout', onBlur, { once: true });
+        const onEsc = (e) => { if (e.key === 'Escape' && !at.hasAttribute('data-quiet-focus')) setQuiet(at); };
+        at._quietEsc = onEsc;
+        at.addEventListener('keydown', onEsc);
+        if (quiet) setQuiet(at);
+        else armDashFade(at);
+      } else if (quiet) {
         at.dataset.quietFocus = '';
         const wake = (e) => { if (e.type === 'keydown' && /^(Escape|Shift|Control|Alt|Meta|ArrowLeft|ArrowRight|PageUp|PageDown| )$/.test(e.key)) return; clearQuiet(at); };
         at._quietWake = wake;
         at.addEventListener('focusout', wake);
         at.addEventListener('keydown', wake);
       }
-      at.tabIndex = -1; at.focus({ preventScroll: true });
+      at.focus({ preventScroll: true });
     };
     // Keep the anchor used by pagination, without an opening or drop capital.
     if (chapter.range || inf.range) {
@@ -3312,6 +3378,8 @@ export function makeFlow(scroller, o) {
     bookProgress: () => (active ? bookPlace() : 0),
     onStart(P) {
       if (geo.fullBook && geo.narrow) for (const it of P.items.right) if (it.kind === 'book' || it.kind === 'yours') it.open = false;
+      const ae = document.activeElement;
+      if (ae && P.col.contains(ae) && ae.matches?.('[data-block]:not(.shut)')) P.col.focus({ preventScroll: true });   // the dash does not fly with the leaf, and the keyboard stays with the page
       P.beyond?.replaceChildren();
       o.onTurn?.(P);
     },
@@ -3504,7 +3572,7 @@ export function makeFlow(scroller, o) {
     const moved = strayed();
     if (!moved) { pin(); return; }
     clearLanding();
-    held = null; lastUserAt = performance.now();
+    held = null; lastUserAt = performance.now(); active?.quietFocus?.();
     const y = scroller.scrollTop + geo.H * .4;
     let hit = active;
     if (moved) {
@@ -3533,9 +3601,10 @@ export function makeFlow(scroller, o) {
     tell(moved); active && active.onProgress?.(progress(active));
   };
   const onUser = () => { lastUserAt = performance.now(); };
+  const onPointerQuiet = () => { lastUserAt = performance.now(); active?.quietFocus?.(); };
   scroller.addEventListener('scroll', onScroll, { passive: true });
   scroller.addEventListener('pointermove', onUser, { passive: true });
-  scroller.addEventListener('pointerdown', onUser, { passive: true });
+  scroller.addEventListener('pointerdown', onPointerQuiet, { passive: true });
   window.addEventListener('keydown', onUser, { passive: true });
   // Turned: what the keyboard reaches on another page, a footnote's mark for one, the browser brings into view by itself,
   // and the pages stand cut in two. The page it is on is opened instead.
@@ -3664,7 +3733,7 @@ export function makeFlow(scroller, o) {
     clearLanding();
     arrive(); endCarry(); cancelNeighbors(); clearTimeout(facesTimer); facesTimer = 0; cancelAnimationFrame(told); clearTimeout(retry); clearTimeout(scrollAnimTimer); scrollAnimTimer = 0; scrollAnimActive = false;
     active?.page?.classList.remove('selecting-all');
-    ro.disconnect(); above.disconnect(); window.removeEventListener('resize', onWinResize); window.removeEventListener('keydown', onUser); scroller.removeEventListener('pointermove', onUser); scroller.removeEventListener('pointerdown', onUser); document.fonts.removeEventListener('loadingdone', faces);
+    ro.disconnect(); above.disconnect(); window.removeEventListener('resize', onWinResize); window.removeEventListener('keydown', onUser); scroller.removeEventListener('pointermove', onUser); scroller.removeEventListener('pointerdown', onPointerQuiet); document.fonts.removeEventListener('loadingdone', faces);
     for (const P of pages.values()) releaseOrnaments(P);
     if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); }
   }
@@ -3672,8 +3741,9 @@ export function makeFlow(scroller, o) {
     if (!suspended || dead) return false;
     suspended = false;
     syncRootClasses(geo);
+    lie();
     document.fonts.addEventListener('loadingdone', faces);
-    ro.observe(scroller); window.addEventListener('resize', onWinResize); window.addEventListener('keydown', onUser, { passive: true }); scroller.addEventListener('pointermove', onUser, { passive: true }); scroller.addEventListener('pointerdown', onUser, { passive: true });
+    ro.observe(scroller); window.addEventListener('resize', onWinResize); window.addEventListener('keydown', onUser, { passive: true }); scroller.addEventListener('pointermove', onUser, { passive: true }); scroller.addEventListener('pointerdown', onPointerQuiet, { passive: true });
     for (const P of pages.values()) if (P.page) above.observe(P.page);
     const k = scroller.clientWidth * 1e5 + scroller.clientHeight;
     return !geo || k !== size || geo.scale !== (o.scale?.() || 1);
@@ -3712,6 +3782,6 @@ export function makeFlow(scroller, o) {
     return hit ? { block: hit.block, page: hit.page, kind: hit.kind } : null;
   }
 
-  return { go, turn, turnSelecting, arrive, ending, edge, place, stands, scanPage, readingAnchor, rejoin, settle, unfold, stay, setType, reflow, resized, reveal, add, drop, swap, replaceBlock, updateChapter, suspend, resume, poseLeaf: (u, d) => leafBed.pose(u, d), get leafStats() { return leafBed.stats; }, syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), scroller, get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
-    destroy() { dead = true; suspended = true; pointerDown = false; clearLanding(); cancelNeighbors(); clearTimeout(facesTimer); facesTimer = 0; clearTimeout(retry); clearTimeout(scrollAnimTimer); scrollAnimTimer = 0; scrollAnimActive = false; if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); } leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); window.removeEventListener('resize', onWinResize); window.removeEventListener('keydown', onUser); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('pointermove', onUser); scroller.removeEventListener('pointerdown', onUser); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); scroller.removeEventListener('pointerdown', onPtrDown); for (const ev of ['pointerup', 'pointercancel', 'blur']) window.removeEventListener(ev, onPtrUp); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, onUserInterrupt); window.removeEventListener('keydown', onUserInterrupt); window.removeEventListener('keydown', onBandSelectKey, true); document.removeEventListener('selectionchange', onBandSelectionChange); cancelAnimationFrame(told); if (document.body?._lineMeasureHost) { document.body._lineMeasureHost.remove(); document.body._lineMeasureHost = null; } for (const P of pages.values()) releaseOrnaments(P); for (const c of scroller.querySelectorAll('canvas')) { c.width = 0; c.height = 0; } pages.clear(); } };
+  return { go, turn, turnSelecting, arrive, ending, edge, place, stands, scanPage, readingAnchor, rejoin, settle, unfold, stay, setType, reflow, resized, reveal, add, drop, swap, replaceBlock, updateChapter, suspend, resume, syncRibbon: lie, poseLeaf: (u, d) => leafBed.pose(u, d), get leafStats() { return leafBed.stats; }, syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), scroller, get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
+    destroy() { dead = true; suspended = true; pointerDown = false; clearLanding(); cancelNeighbors(); clearTimeout(facesTimer); facesTimer = 0; clearTimeout(retry); clearTimeout(scrollAnimTimer); scrollAnimTimer = 0; scrollAnimActive = false; if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); } leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); window.removeEventListener('resize', onWinResize); window.removeEventListener('keydown', onUser); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('pointermove', onUser); scroller.removeEventListener('pointerdown', onPointerQuiet); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); scroller.removeEventListener('pointerdown', onPtrDown); for (const ev of ['pointerup', 'pointercancel', 'blur']) window.removeEventListener(ev, onPtrUp); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, onUserInterrupt); window.removeEventListener('keydown', onUserInterrupt); window.removeEventListener('keydown', onBandSelectKey, true); document.removeEventListener('selectionchange', onBandSelectionChange); cancelAnimationFrame(told); if (document.body?._lineMeasureHost) { document.body._lineMeasureHost.remove(); document.body._lineMeasureHost = null; } for (const P of pages.values()) releaseOrnaments(P); for (const c of scroller.querySelectorAll('canvas')) { c.width = 0; c.height = 0; } pages.clear(); } };
 }

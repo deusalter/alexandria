@@ -14,37 +14,27 @@ export function noteLeaf(flow) {
     const pad = 8;
     return { left: r.left + pad, right: r.right - pad, top: r.top + pad, bottom: r.bottom - pad };
   };
-  function spreadSpot(rects, fallback, foot) {
-    const first = rects[0] || fallback;
-    if (!first) return null;
-    const spread = flow().geo.spread;
-    const isRight = (r) => spread && (r.left + r.right) / 2 > innerWidth / 2;
-    if (!spread) {
-      const list = rects.length ? rects : [first];
-      const top = Math.min(...list.map((r) => r.top)), bottom = Math.max(...list.map((r) => r.bottom));
-      return { line: { left: first.left, right: first.right, top, bottom }, right: false };
-    }
-    const leftRects = rects.filter((r) => !isRight(r));
-    const rightRects = rects.filter((r) => isRight(r));
-    // Single-page passage on a narrow spread: open on the facing page so the page being read stays unobstructed.
-    if (leftRects.length && !rightRects.length) {
-      const top = Math.min(...leftRects.map((r) => r.top)), bottom = Math.max(...leftRects.map((r) => r.bottom));
-      return { line: { left: first.left, right: first.right, top, bottom }, right: true };
-    }
-    if (rightRects.length && !leftRects.length) {
-      const top = Math.min(...rightRects.map((r) => r.top)), bottom = Math.max(...rightRects.map((r) => r.bottom));
-      return { line: { left: first.left, right: first.right, top, bottom }, right: false };
-    }
-    if (!leftRects.length && !rightRects.length) {
-      return { line: first, right: !isRight(first) };
-    }
-    // Cross-spread passage marked on both pages: choose whichever half leaves more clear vertical room away from marked lines.
-    const clearRoom = (rs) => {
-      const t = Math.min(...rs.map((r) => r.top)), b = Math.max(...rs.map((r) => r.bottom));
-      return { room: Math.max(t - 12, foot() - b), line: { left: rs[0].left, right: rs[0].right, top: t, bottom: b } };
-    };
-    const l = clearRoom(leftRects), r = clearRoom(rightRects);
-    return r.room >= l.room ? { line: r.line, right: true } : { line: l.line, right: false };
+  const boxOf = (list) => {
+    const left = Math.min(...list.map((r) => r.left));
+    const right = Math.max(...list.map((r) => r.right));
+    const top = Math.min(...list.map((r) => r.top));
+    const bottom = Math.max(...list.map((r) => r.bottom));
+    return { left, right, top, bottom, width: right - left, height: bottom - top };
+  };
+  function anchorOfRects(rects, fallback) {
+    const list = rects.length ? rects : (fallback ? [fallback] : []);
+    if (!list.length) return null;
+    if (!flow().geo.spread) return boxOf(list);
+    const host = flow().scroller?.closest?.('.reading-host.turning')?.getBoundingClientRect();
+    const mid = host ? host.left + host.width / 2 : innerWidth / 2;
+    const isRight = (r) => (r.left + r.right) / 2 > mid;
+    const leftRects = list.filter((r) => !isRight(r));
+    const rightRects = list.filter((r) => isRight(r));
+    if (leftRects.length && !rightRects.length) return boxOf(leftRects);
+    if (rightRects.length && !leftRects.length) return boxOf(rightRects);
+    const primary = boxOf(leftRects);
+    primary.otherPage = boxOf(rightRects);
+    return primary;
   }
   function show(page, it, ref, toggle = false, { allowUnder = false } = {}) {
     const { geo } = flow();
@@ -59,13 +49,11 @@ export function noteLeaf(flow) {
     const printed = it.kind === 'book', { el } = it, wasUnder = el.classList.contains('under');
     // A passage with italics in it, or over several paragraphs, is marked in several pieces.
     const pieces = () => { const all = printed ? [ref] : [...it.marks()]; return all.length ? all : [ref]; };
-    const foot = () => innerHeight - 54 * flow().geo.scale;
-    const spot = () => {
+    const line = () => {
       const raw = pieces().flatMap(m => [...m.getClientRects()]).filter(r => r.right > 0 && r.left < innerWidth && r.width);
       const visible = geo.fullBook ? raw : raw.filter(r => r.bottom > 0 && r.top < innerHeight);
-      return spreadSpot(visible.length ? visible : raw, null, foot);
+      return anchorOfRects(visible.length ? visible : raw, null);
     };
-    const line = () => spot()?.line;
     if (!line()) return false;
     current = it;
     if (it._fold) fold(it, false);
@@ -75,12 +63,11 @@ export function noteLeaf(flow) {
     const note = printed ? 'Note ' + ref.textContent : 'Your note';
     const leaf = openLeaf({
       host: page.page, anchor: line,
+      preferMargin: true,
+      preferFacing: true,
+      width: 360,
       snapLines: true,
-      bounds: () => {
-        const at = spot(), middle = innerWidth / 2;
-        if (!flow().geo.spread || !at) return paneBounds();
-        return { left: at.right ? middle + 12 : 12, right: at.right ? innerWidth - 12 : middle - 12, top: 12, bottom: foot() };
-      },
+      bounds: paneBounds,
       className: 'reference-leaf', label: note, body: el,
       focus: false, from: ref,
       ignoreOutside: target => {
@@ -108,7 +95,7 @@ export function noteLeaf(flow) {
         it._fromMouse = false;
         if (from && page.page.isConnected) {
           if (printed && (!flow().type.turned || page.seen(from))) from.focus({ preventScroll: true });
-          else { page.land(it.block, { quiet }); it.back?.(quiet); }
+          else if (!it.back?.(quiet)) page.land(it.block, { quiet });
         }
       },
     });
@@ -128,21 +115,19 @@ export function noteLeaf(flow) {
     }
     close();
     const { el } = it;
-    const foot = () => innerHeight - 54 * flow().geo.scale;
     const anchorTarget = () => {
       const a = it.find?.() || it.anchor;
       if (a && (a.isConnected || a.startContainer?.isConnected)) return a;
       return (it.block && page.blocks.get(it.block)?.el) || signBtn;
     };
-    const spot = () => {
+    const line = () => {
       const target = anchorTarget();
       const col = page.col.getBoundingClientRect();
       const topLim = Math.max(col.top, 0), botLim = Math.min(col.bottom, innerHeight);
       const raw = target?.getClientRects ? [...target.getClientRects()] : target?.getBoundingClientRect ? [target.getBoundingClientRect()] : [];
       const rects = raw.filter(r => r.width > 0 && r.height > 0 && r.right > col.left + 1 && r.left < col.right - 1 && r.bottom > topLim && r.top < botLim);
-      return spreadSpot(rects, signBtn?.getBoundingClientRect() || null, foot);
+      return anchorOfRects(rects, signBtn?.getBoundingClientRect() || null);
     };
-    const line = () => spot()?.line;
     if (!line()) return false;
     current = it;
     if (it._fold) fold(it, false);
@@ -162,12 +147,11 @@ export function noteLeaf(flow) {
     const leaf = openLeaf({
       host: page.page,
       anchor: line,
+      preferMargin: true,
+      preferFacing: true,
+      width: 360,
       snapLines: true,
-      bounds: () => {
-        const at = spot(), middle = innerWidth / 2;
-        if (!flow().geo.spread || !at) return paneBounds();
-        return { left: at.right ? middle + 12 : 12, right: at.right ? innerWidth - 12 : middle - 12, top: 12, bottom: foot() };
-      },
+      bounds: paneBounds,
       className: 'reference-leaf margin-card-leaf',
       agent: el.dataset.agent || null,
       label,

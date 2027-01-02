@@ -50,15 +50,27 @@ export function makeNotes(o) {
     const syncEmpty = () => words.toggleAttribute('data-empty', !words.textContent.replace(/\u200B/g, '').length);
     syncEmpty();
     const el = h('div', { class: 'note mk-you k-note', 'data-a': m.id }, words, h('div', { class: 'note-acts' }, cameFrom(m), h('button', { type: 'button', onclick: (e) => remove(page, m, { quiet: e?.detail !== 0 }) }, 'Remove')));
+    const noteRise = (top) => {
+      if (!it.open || flow().type.turned || el.classList.contains('under')) return top;
+      const s = o.scroller.getBoundingClientRect();
+      const foot = host.querySelector('.read-foot');
+      const fr = foot && !foot.hidden && !document.body.classList.contains('book-away') ? foot.getBoundingClientRect() : null;
+      const minTop = Math.max(s.top, headSpace().top) + 12;
+      const maxBot = Math.min(s.bottom, fr && fr.height > 0 ? fr.top : s.bottom) - 16;
+      const hNow = Math.max(el.getBoundingClientRect().height || 0, 56);
+      if (top + hNow <= maxBot && top >= minTop) return top;
+      return Math.max(minTop, Math.min(top, Math.max(minTop, maxBot - hNow)));
+    };
     const it = { el, find, marks, anchor: find() || own() || page.blocks.get(m.block)?.el || null, last: () => sign() || lastMark(), block: m.block, kind: 'yours', id: m.id };
+    const setOpen = (yes) => { it.open = yes; it.rise = yes ? noteRise : undefined; };
+    it._setOpen = setOpen;
     const lit = (yes) => marks().forEach((x) => x.classList.toggle('lit', yes));
     // Escape leaves you on the sentence the note is written at. A note left empty goes, so then the paragraph keeps the keys.
     it.back = (quiet) => {
       const mark = find();
-      if (!mark || !now().trim() || (flow().type.turned && !page.seen(mark))) return;
-      mark.tabIndex = -1;
-      if (quiet) { mark.dataset.quietFocus = ''; mark.addEventListener('focusout', () => delete mark.dataset.quietFocus, { once: true }); }
-      mark.focus({ preventScroll: true });
+      if (!mark || !now().trim() || (flow().type.turned && !page.seen(mark))) return false;
+      page.land(m.block, { quiet, on: mark });
+      return true;
     };
     el.addEventListener('pointerenter', () => lit(true)); el.addEventListener('pointerleave', () => lit(false));
     let timer = 0, pointerFocus = false, afterPointer = null;
@@ -85,7 +97,7 @@ export function makeNotes(o) {
       if (pointerFocus) { pointerFocus = false; it._fromMouse = true; }
       else if (!it._opening) it._fromMouse = false;
       it._opening = false;
-      it.open = true; lit(true); flow().settle(page);
+      setOpen(true); lit(true); flow().settle(page);
       cancelPointer();
       if (byPointer) {
         afterPointer = () => {
@@ -98,9 +110,9 @@ export function makeNotes(o) {
         if (el.parentElement?.classList.contains('brim')) bring(el, { caret: true });
       }
     });
-    words.addEventListener('blur', async (e) => { cancelPointer(); if (!e.relatedTarget || !el.contains(e.relatedTarget)) it.open = false; lit(false); if (!m.conflict) await keep(true); if (!dead) flow().settle(page); });
-    el.addEventListener('focusout', (e) => { if (!m.conflict && (!e.relatedTarget || !el.contains(e.relatedTarget)) && it.open && flow().geo.fullBook && flow().geo.narrow) { it.open = false; flow().settle(page); } });
-    words.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); if (it.leaf) { it.leaf.close(); return; } const quiet = !!it._fromMouse; it._fromMouse = false; it.open = false; words.blur(); page.land(m.block, { quiet }); it.back(quiet); } });
+    words.addEventListener('blur', async (e) => { cancelPointer(); if (!e.relatedTarget || !el.contains(e.relatedTarget)) setOpen(false); lit(false); if (!m.conflict) await keep(true); if (!dead) flow().settle(page); });
+    el.addEventListener('focusout', (e) => { if (!m.conflict && (!e.relatedTarget || !el.contains(e.relatedTarget)) && it.open && flow().geo.fullBook && flow().geo.narrow) { setOpen(false); flow().settle(page); } });
+    words.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); if (it.leaf) { it.leaf.close(); return; } const quiet = !!it._fromMouse; it._fromMouse = false; setOpen(false); words.blur(); if (!it.back(quiet)) page.land(m.block, { quiet }); } });
     m._words = words; m._syncEmpty = syncEmpty; return it;
   }
   function items(page) {
@@ -389,8 +401,10 @@ export function makeNotes(o) {
   const covers = (p, part) => p.block === part.block && p.start <= part.start && p.end >= part.end;
   const same = (page, part) => (page.chapter.marks || []).find((m) => covers(m, part) || m.further?.some(p => covers(p, part)));
 
-  async function mark(sel = current()) {
-    if (!sel) return; getSelection().removeAllRanges(); hide();
+  async function mark(sel = current(), { quiet = false } = {}) {
+    if (!sel) return;
+    if (quiet) P()?.quietFocus?.();
+    getSelection().removeAllRanges(); hide();
     const made = [];
     // Mark still keeps a separate entry per paragraph. Set the page only once, even for Select all.
     for (const [page, parts] of Map.groupBy(sel.parts, part => pageOf(part.el))) {
@@ -423,7 +437,7 @@ export function makeNotes(o) {
     if (m.further || flow().type.turned) showStart(page, it);
     const inLeaf = leaf.show(page, it, it.find());
     if (!inLeaf) {
-      it.open = true;
+      it._setOpen?.(true);
       it.el.hidden = false;
     }
     m._words.focus({ preventScroll: true });
@@ -653,7 +667,7 @@ export function makeNotes(o) {
     light(!part.start && part.el.matches('p.drop') ? part.el : null);
     const rect = boundsOf(sel.parts) || sel.range.getBoundingClientRect();
     const selAnchor = () => { const cur = current(); return cur ? (boundsOf(cur.parts) || cur.range.getBoundingClientRect()) : null; };
-    const markBtn = old ? word('Unmark', 'M', (e) => remove(page, old, { quiet: e?.detail !== 0 })) : word('Mark', 'M', () => mark());
+    const markBtn = old ? word('Unmark', 'M', (e) => remove(page, old, { quiet: e?.detail !== 0 })) : word('Mark', 'M', (e) => mark(undefined, { quiet: e?.detail !== 0 }));
     const noteBtn = word('Note', 'N', (e) => note(undefined, { byKey: e?.detail === 0 }));
     const copyBtn = word('Copy', null, () => copy());
     if (oneWord(sel)) {
@@ -714,7 +728,8 @@ export function makeNotes(o) {
     return wr.height ? { top: wr.bottom - lh, bottom: wr.bottom, height: lh } : null;
   }
 
-  // In scrolled reading a note (in the margin or under its paragraph) may stand below what you see or behind the foot.
+  // In scrolled reading a note in the right margin rises into sight without moving the book's text;
+  // an inline note under its paragraph or a long note being typed into still keeps the caret visible.
   function toSight(page, el, { caret = false } = {}) {
     if (flow().type.turned) {
       if (!el.classList.contains('under')) return;
@@ -722,6 +737,7 @@ export function makeNotes(o) {
       if (r.left < c.left || r.left >= c.right) flow().reveal(page, el);
       return;
     }
+    if (!caret && !el.classList.contains('under')) return;
     const s = o.scroller.getBoundingClientRect();
     const r = (caret && caretRect(el)) || el.getBoundingClientRect();
     if (!r.height) return;
@@ -739,7 +755,7 @@ export function makeNotes(o) {
     const s = getSelection(); if (s && !s.isCollapsed) return;
     const el = e.target.closest?.('mark.hl[data-a], .mark-sign[data-sign]'); if (!el || e.target.closest('.fnref')) return;
     const page = pageOf(el), ids = (el.dataset.a || el.dataset.sign || '').split(' '), ms = page.chapter.marks.filter((m) => ids.includes(m.id)), noted = ms.find((m) => m.note);
-    if (noted) { const it = page.items.right.find((x) => x.id === noted.id); if (it) { it._fromMouse = e.detail !== 0; it._opening = true; if (noted.further || flow().type.turned) showStart(page, it); if (leaf.show(page, it, it.find(), true, { allowUnder: true })) return; it._opening = false; it.open = true; it.el.hidden = false; flow().settle(page); if (it.el.parentElement?.classList.contains('brim')) bring(it.el); else toSight(page, it.el); it.el.classList.remove('flash'); void it.el.offsetWidth; it.el.classList.add('flash'); } return; }
+    if (noted) { const it = page.items.right.find((x) => x.id === noted.id); if (it) { it._fromMouse = e.detail !== 0; it._opening = true; if (noted.further || flow().type.turned) showStart(page, it); if (leaf.show(page, it, it.find(), true, { allowUnder: true })) return; it._opening = false; it._setOpen?.(true); it.el.hidden = false; flow().settle(page); if (it.el.parentElement?.classList.contains('brim')) bring(it.el); else toSight(page, it.el); it.el.classList.remove('flash'); void it.el.offsetWidth; it.el.classList.add('flash'); } return; }
     const m = ms[0]; if (!m) return; held = m; shownKey = null;
     const sel = () => {
       const parts = ranges({ ...m, textId: page.id }).map(p => ({ ...p, el: page.blocks.get(p.block).el }));
