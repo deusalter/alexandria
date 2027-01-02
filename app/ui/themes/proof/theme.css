@@ -100,6 +100,15 @@ html[data-theme=proof] .mk-agent.mk-inferred .who::after {
   content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px;
   border: 1.5px solid var(--a); border-radius: 50%; vertical-align: 0.08em; opacity: 0.78;
 }
+html[data-theme=proof] .book.turned.full-book:not(.narrow) .margin > .gloss.mk-agent:not(.is-expanded) {
+  padding-left: calc(15 * var(--u, 1px)) !important; padding-right: var(--s-1);
+}
+html[data-theme=proof] .book.turned.full-book:not(.narrow) .margin > .ex-sign .ex-sign-who {
+  font-size: calc(11 * var(--u, 1px)); letter-spacing: 0;
+}
+html[data-theme=proof] .book.turned.full-book:not(.narrow) .margin > .gloss.mk-agent.mk-inferred:not(.is-expanded) .who::after {
+  margin-left: 4px;
+}
 html[data-theme=proof] .mk-agent .label, html[data-theme=proof] .mk-agent .mk-name { color: var(--a); opacity: 1; }
 html[data-theme=proof] .mk-name[data-agent=claude] { color: var(--p-claude); }
 html[data-theme=proof] .mk-name[data-agent=codex] { color: var(--p-codex); }

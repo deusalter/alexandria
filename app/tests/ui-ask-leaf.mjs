@@ -531,15 +531,77 @@ try {
       return vis.map((el) => ({
         isExplain: el.classList.contains('ex-sign'),
         h: Math.round(el.getBoundingClientRect().height),
+        toggleH: el.querySelector('.gloss-toggle') ? Math.round(el.querySelector('.gloss-toggle').getBoundingClientRect().height) : 0,
         gxClamp: getComputedStyle(el.querySelector('.gx') || el).webkitLineClamp,
       }));
     });
     assert.ok(resting.length >= 2, `Expected both Explain and Ask resting cards in margin: ${JSON.stringify(resting)}`);
     for (const card of resting) {
       assert.ok(card.h <= 175, `Resting margin card must stay short (2-3 lines), got ${JSON.stringify(card)}`);
+      assert.ok(card.toggleH <= 30, `Resting card "Read the rest" control must stay on one line, got ${JSON.stringify(card)}`);
     }
     const combinedH = resting.reduce((sum, c) => sum + c.h, 0);
     assert.ok(combinedH <= 340, `Explain + Ask resting cards together must stay calm beside the spread (<= 340px), got ${combinedH}: ${JSON.stringify(resting)}`);
+
+    // Explain and Ask resting cards start their words at the exact same x (with the same gap to the theme's left strip)
+    // across Proof, Mordant, Legenda, Habitus, and TACET, and Proof's "Claude · Explained" stays on one line when width allows.
+    for (const theme of ['proof', 'mordant', 'legenda', 'habitus', 'tacet']) {
+      await page.evaluate((t) => window.AX.userSetTheme(t, { quiet: true }), theme);
+      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      await page.evaluate(() => document.fonts.ready);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const align = await page.evaluate(() => {
+        const vis = [...document.querySelectorAll('.book .margin > .gloss')].filter((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 40 && r.height > 20 && r.left >= 0 && r.right <= innerWidth;
+        });
+        const ex = vis.find((el) => el.classList.contains('ex-sign'));
+        const ask = vis.find((el) => !el.classList.contains('ex-sign'));
+        if (!ex || !ask) return { missing: true, count: vis.length };
+        const textRects = (node) => {
+          const rng = document.createRange();
+          const out = [];
+          const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+          while (walk.nextNode()) {
+            const n = walk.currentNode;
+            if (!n.nodeValue?.trim()) continue;
+            rng.selectNodeContents(n);
+            for (const r of rng.getClientRects()) if (r.width > 1 && r.height > 1) out.push(r);
+          }
+          return out;
+        };
+        const exWho = ex.querySelector('.ex-sign-who');
+        const exWhoRects = exWho ? textRects(exWho) : [];
+        const exLeadRects = textRects(ex.querySelector('.ex-sign-lead') || ex);
+        const askFirstEl = ask.querySelector(':scope > .gq') || ask.querySelector(':scope > .who') || ask;
+        const askFirstRects = textRects(askFirstEl);
+        const askWhoRects = textRects(ask.querySelector(':scope > .who') || ask);
+        const exWhoLines = new Set(exWhoRects.map((r) => Math.round(r.top / 4))).size;
+        return {
+          exCardLeft: Math.round(ex.getBoundingClientRect().left * 10) / 10,
+          askCardLeft: Math.round(ask.getBoundingClientRect().left * 10) / 10,
+          exPadLeft: Math.round(parseFloat(getComputedStyle(ex).paddingLeft) * 10) / 10,
+          askPadLeft: Math.round(parseFloat(getComputedStyle(ask).paddingLeft) * 10) / 10,
+          exTextLeft: exWhoRects[0] ? Math.round(exWhoRects[0].left * 10) / 10 : -1,
+          exLeadLeft: exLeadRects[0] ? Math.round(exLeadRects[0].left * 10) / 10 : -1,
+          askTextLeft: askFirstRects[0] ? Math.round(askFirstRects[0].left * 10) / 10 : -1,
+          askWhoLeft: askWhoRects[0] ? Math.round(askWhoRects[0].left * 10) / 10 : -1,
+          exWhoLines,
+        };
+      });
+      assert.ok(!align.missing, `${theme}: expected both Explain and Ask cards visible: ${JSON.stringify(align)}`);
+      assert.ok(Math.abs(align.exPadLeft - align.askPadLeft) <= 1, `${theme}: Explain and Ask padding-left must match: ${JSON.stringify(align)}`);
+      assert.ok(Math.abs(align.exTextLeft - align.askTextLeft) <= 1, `${theme}: Explain and Ask words must start at the same x: ${JSON.stringify(align)}`);
+      assert.ok(Math.abs(align.exLeadLeft - align.askTextLeft) <= 1, `${theme}: Explain summary and Ask words must start at the same x: ${JSON.stringify(align)}`);
+      if (theme === 'legenda') {
+        assert.ok(align.exTextLeft - align.exCardLeft >= 18, `Legenda Explain words must stand clear of the left strip: ${JSON.stringify(align)}`);
+      }
+      if (theme === 'proof') {
+        assert.equal(align.exWhoLines, 1, `Proof "Claude · Explained" must stay on one line at 1920: ${JSON.stringify(align)}`);
+      }
+    }
+    await page.evaluate(() => window.AX.userSetTheme('proof', { quiet: true }));
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'proof');
 
     // Clicking the resting Ask margin card opens its full conversation in the leaf.
     await page.locator('.book .margin > .gloss:not(.ex-sign)').last().click();

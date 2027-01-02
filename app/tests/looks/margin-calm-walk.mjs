@@ -1,8 +1,11 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
 // Look script for Items C, D, and E across Proof night, Mordant day, and Legenda night at 1920x1080 and 1280x800:
 //   1. Short Ask answer in leaf (single next action + More, quieter knows receipt)
 //   2. Resting Explain + Ask cards in the margin on the same sentence (question first, short 2-3 lines, calm spread)
 //   3. Scrolled view showing unfolded Question -> Agent -> Answer margin card
-export default async ({ page, shot }) => {
+export default async ({ page, shot, dir }) => {
   await page.route('**/api/agents', (route) =>
     route.fulfill({
       status: 200,
@@ -34,13 +37,21 @@ export default async ({ page, shot }) => {
     const prompt = b.prompt || (isExplain ? 'Explain this passage' : 'Why does he call it November in his soul?');
     const thread = {
       id: `s-calm-${n}`,
+      date: new Date().toLocaleDateString('sv'),
       ...(isExplain ? { kind: 'explain', explain: { depth: 'brief', wholePage: false } } : {}),
       agent: b.agent || 'claude',
       anchor: b.anchor || {},
       prompt,
       response: [text],
       turns: [{ id: `q-calm-${n}`, by: 'you', text: prompt, status: 'done' }, turn],
+      followups: [],
+      residue: { gloss: '', crossrefs: [], memory: [] },
     };
+    if (dir) {
+      const sumDir = path.join(dir, 'summons');
+      fs.mkdirSync(sumDir, { recursive: true });
+      fs.writeFileSync(path.join(sumDir, `${thread.id}.json`), JSON.stringify(thread, null, 2));
+    }
     const sse = [
       `event: started\ndata: ${JSON.stringify({ threadId: thread.id, turnId: turn.id, agent: thread.agent })}\n\n`,
       `event: delta\ndata: ${JSON.stringify({ text })}\n\n`,

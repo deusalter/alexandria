@@ -164,11 +164,13 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 .book .gloss:not([data-taken], [data-two]), .book .gloss[data-taken]:is(.is-cut, .is-expanded) { cursor: pointer; }
 /* Resting margin answers stay short (two or three lines) beside a calm spread and open on a press. */
 .book .margin > .gloss:not(.ex-sign, .is-expanded) { padding-block: calc(6 * var(--u, 1px)); }
+.book.turned.full-book:not(.narrow) .margin > .gloss:not(.ex-sign, .is-expanded) { padding-inline-end: var(--s-1); }
+.book .margin > .gloss:not(.ex-sign, .is-expanded) > .who { margin-bottom: calc(2 * var(--u, 1px)); }
 .book .margin > .gloss:not(.ex-sign, .is-expanded) > .gq .mk-asked { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .book .margin > .gloss:not(.ex-sign, .is-expanded) > .gx { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .book .margin > .gloss.has-q:not(.ex-sign, .is-expanded) > .gx { -webkit-line-clamp: 2; }
 .book .margin > .gloss:not(.ex-sign, .is-expanded) > .gx > p { margin: 0; }
-.book .margin > .gloss:not(.ex-sign, .is-expanded) > .gloss-toggle { margin-top: calc(2 * var(--u, 1px)); font-size: var(--t-1); line-height: 1.3; }
+.book .margin > .gloss:not(.ex-sign, .is-expanded) > .gloss-toggle { margin-top: calc(2 * var(--u, 1px)); min-height: calc(24 * var(--u, 1px)); font-size: var(--t-1); line-height: 1.3; text-align: start; white-space: nowrap; }
 .gloss .gloss-toggle[hidden] { display: none; }
 .book .margin > [hidden] { display: none; }
 /* No room for margins: they are there without width, at the edges of the text, so that a theme lays its paper under the text. */
