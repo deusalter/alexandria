@@ -826,6 +826,7 @@ export function syncRailState() {
     return;
   }
   html.dataset.nav = 'left';
+  refreshZoom();
   const writing = isStudioWriting();
   const reading = isReaderSurface();
   const over = isOverlayMode();
@@ -920,8 +921,10 @@ export function syncRailState() {
     } else if (!adoptedGraphFoot && here) {
       const slot = here.querySelector('.rh-graph-foot');
       if (slot) adoptGraphFoot(slot);
+      else deferredRailDraw = true;
     }
   }
+  syncFootOcclusion();
   lastRouteHash = curHash;
   lastRouteSurface = curSurface;
   const sig = `left|${over}|${folded}|${peeking}|${docked}`;
@@ -1453,6 +1456,7 @@ function releaseGraphFoot() {
     else footParent.append(foot);
   }
   if (active && active.isConnected) active.focus({ preventScroll: true });
+  if (isRailFloating()) syncFootOcclusion();
   emit('graph:foot');
   requestAnimationFrame(() => dispatchEvent(new Event('resize')));
 }
@@ -3295,6 +3299,12 @@ export function initRail() {
     }
   };
   new MutationObserver(syncSoon).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-light'] });
+  new MutationObserver(() => {
+    if ((textZoom() || 1) !== cachedZoom) {
+      refreshZoom();
+      syncSoon();
+    }
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
   new MutationObserver(syncSoon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   addEventListener('resize', () => { refreshZoom(); syncSoon(); }, { passive: true });
   on('route', () => { refreshZoom(); if (isRailOpen()) queueRailFace(); if (isRailFloating()) syncFootOcclusion(); });

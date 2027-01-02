@@ -16,7 +16,7 @@ import { authenticateContext, createRunner, createSampleEpub, importEpubApi, lau
 // In parts, side by side: the foot at 1920 and 2560 in ui-bar-foot-large, at 1280 in ui-bar-foot-small, under a narrow and a wide
 // bar in ui-bar-foot-widths; the project at 1920 in ui-bar-project-large, at 1280 and the card in ui-bar-project-small;
 // the ornaments of every theme in ui-bar-ornaments.
-const PARTS = { large: [/^Floating bar fades/], small: [/^Floating bar fades/], widths: [/^Narrow/], projects: [/^Studio PROJECT/], 'small projects': [/^Studio PROJECT/, /^Explain card/], ornaments: [/^All eleven themes keep bar ornaments/] };
+const PARTS = { large: [/^Floating bar fades/, /^Graph foot returns/], small: [/^Floating bar fades/, /^Graph foot returns/], widths: [/^Narrow/], projects: [/^Studio PROJECT/], 'small projects': [/^Studio PROJECT/, /^Explain card/], ornaments: [/^All eleven themes keep bar ornaments/] };
 
 export async function barFoot(part) {
 const mine = PARTS[part], ran = [];
@@ -230,10 +230,15 @@ try {
             await page.waitForTimeout(160);
           }
         } else {
-          await page.waitForSelector('.page.graph .gfoot', { timeout: 15000 });
+          // Since #2738, Graph's .gfoot stands inside #rail-here .rh-graph-foot while docked and returns to .page.graph when folded.
+          await page.waitForSelector('.page.graph', { timeout: 15000 });
+          await page.waitForSelector('.gfoot', { timeout: 15000 });
         }
 
         await foldBar(page);
+        if (kind === 'graph') {
+          await page.waitForSelector('.page.graph .gfoot:not(.in-rail)', { timeout: 5000 });
+        }
         await waitFootRestoredOpacity(page, footSel);
         const before = await measureFoot(page, footSel);
         assert.ok(before && before.items.length > 0, `${row.theme} ${row.vp.width} ${kind}: foot items missing`);
@@ -273,6 +278,75 @@ try {
         }
       }
     }
+  });
+
+  // 1b. Graph foot returns from #rail-here to .page.graph when the bar folds (by hand or via large type) at 1920 and 1280
+  await own.check(`Graph foot returns to the page when the bar folds at normal and large type (${part === 'small' ? '1280' : '1920'})`, async () => {
+    const vp = part === 'small' ? { width: 1280, height: 800 } : { width: 1920, height: 1080 };
+    const largeFont = part === 'small' ? '150%' : '200%';
+    await page.setViewportSize(vp);
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#graph`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.graph', { timeout: 15000 });
+    await page.waitForSelector('.gfoot', { timeout: 15000 });
+
+    // Start docked open at normal type
+    if (await page.evaluate(() => document.documentElement.dataset.railFolded === 'true')) {
+      await page.locator('#rail-fold').click();
+    }
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded !== 'true', null, { timeout: 5000 });
+    await page.waitForSelector('#rail-here .rh-graph-foot .gfoot.in-rail', { timeout: 6000 });
+
+    // Fold by hand: .gfoot must return to .page.graph > .graph-stage with Pictures and Days visible
+    await foldBar(page);
+    await page.waitForSelector('.page.graph > .graph-stage > .gfoot:not(.in-rail)', { timeout: 5000 });
+    const foldedNormal = await page.evaluate(() => {
+      const foot = document.querySelector('.page.graph > .graph-stage > .gfoot');
+      const pics = foot?.querySelector('a[href="#graph/pictures"]');
+      const days = foot?.querySelector('a[href="#graph/days"]');
+      const inRail = Boolean(document.querySelector('#rail-here .gfoot'));
+      return {
+        onStage: Boolean(foot && !foot.classList.contains('in-rail')),
+        inRail,
+        picsVisible: Boolean(pics && getComputedStyle(pics).display !== 'none' && pics.getBoundingClientRect().width > 0),
+        daysVisible: Boolean(days && getComputedStyle(days).display !== 'none' && days.getBoundingClientRect().width > 0),
+      };
+    });
+    assert.deepEqual(foldedNormal, { onStage: true, inRail: false, picsVisible: true, daysVisible: true }, `${vp.width} folded normal: ${JSON.stringify(foldedNormal)}`);
+
+    // Unfold: .gfoot returns into #rail-here .rh-graph-foot
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded !== 'true', null, { timeout: 5000 });
+    await page.waitForSelector('#rail-here .rh-graph-foot .gfoot.in-rail', { timeout: 6000 });
+
+    // Raise root font size (large type) without resizing the window: bar auto-folds and .gfoot returns to .page.graph immediately
+    await page.evaluate((fs) => { document.documentElement.style.fontSize = fs; }, largeFont);
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 5000 });
+    await page.waitForSelector('.page.graph > .graph-stage > .gfoot:not(.in-rail)', { timeout: 5000 });
+    const foldedLarge = await page.evaluate(() => {
+      const foot = document.querySelector('.page.graph > .graph-stage > .gfoot');
+      const pics = foot?.querySelector('a[href="#graph/pictures"]');
+      const days = foot?.querySelector('a[href="#graph/days"]');
+      const r = foot?.getBoundingClientRect();
+      return {
+        onStage: Boolean(foot && !foot.classList.contains('in-rail')),
+        inRail: Boolean(document.querySelector('#rail-here .gfoot')),
+        picsVisible: Boolean(pics && getComputedStyle(pics).display !== 'none' && pics.getBoundingClientRect().width > 0),
+        daysVisible: Boolean(days && getComputedStyle(days).display !== 'none' && days.getBoundingClientRect().width > 0),
+        onScreen: Boolean(r && r.width > 0 && r.height > 0 && r.left >= 0 && r.bottom <= window.innerHeight + 1),
+      };
+    });
+    assert.deepEqual(foldedLarge, { onStage: true, inRail: false, picsVisible: true, daysVisible: true, onScreen: true }, `${vp.width} large type (${largeFont}): ${JSON.stringify(foldedLarge)}`);
+
+    // Floating bar over large-type Graph fades .gfoot cleanly in place and restores it on leave
+    await hoverFloat(page);
+    await waitFootSettledOpacity(page, '.page.graph .gfoot');
+    await leaveFloat(page);
+    await waitFootRestoredOpacity(page, '.page.graph .gfoot');
+
+    // Return to normal type: bar docks again and .gfoot returns to #rail-here .rh-graph-foot
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded !== 'true', null, { timeout: 5000 });
+    await page.waitForSelector('#rail-here .rh-graph-foot .gfoot.in-rail', { timeout: 6000 });
   });
 
   // 2. Wide (460 px) and narrow (220 px) floating bar widths update foot fade accurately (including live resize)
