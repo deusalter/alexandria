@@ -16,7 +16,6 @@ import { sanitizeModelId } from '../agents/models.mjs';
 import { projectRules } from '../agents/project-rules.mjs';
 import { httpError } from '../http.mjs';
 import { storeVersionText } from '../manuscripts/versions.mjs';
-import { bookAllowance } from '../memory/book-left-out.mjs';
 import { previewOutbound, recordOutbound } from '../memory/privacy.mjs';
 import { registerArchiveHook } from '../runtime-hooks.mjs';
 import { settingsPending, SETTINGS_ARRIVING_MESSAGE } from '../sync/archive-meta.mjs';
@@ -26,6 +25,7 @@ import { gather, placeIn, standsNow } from './material.mjs';
 import { inWords, measure } from './measure.mjs';
 import { checkPrompt, doubterPrompt, editorPrompt, letterPrompt, strangerPrompt } from './prompts.mjs';
 import { accountFrom, corrected, notInPages, readingFrom, settled } from './reading.mjs';
+import { lookAgain, numbersOf, ofChapter, ofMark, restsOf, sameNumbers, together as allOf } from './rests.mjs';
 import { changeLetter, getLetter, listLetters, newLetter } from './store.mjs';
 import { touchstonesFor } from './touchstones.mjs';
 
@@ -38,11 +38,17 @@ const SHUT = 'Something that was read for this is no longer open to agents.';
 // ---------- who is at work ----------
 
 const works = new Map();
-const theirs = (archiveDir) => { const key = path.resolve(archiveDir); if (!works.has(key)) works.set(key, { closing: false, at: new Map() }); return works.get(key); };
+const theirs = (archiveDir) => { const key = path.resolve(archiveDir); if (!works.has(key)) works.set(key, { closing: false, coming: 0, at: new Map() }); return works.get(key); };
 const at = (archiveDir, ms, id) => theirs(archiveDir).at.get(`${ms}/${id}`);
 export const isReading = (archiveDir, ms, id) => Boolean(at(archiveDir, ms, id));
+/** The answers that are being written: archive and letter -> { controller, done }. They are talk.mjs's. */
+export const talks = new Map(), talkKey = (archiveDir, ms, id) => `${path.resolve(archiveDir)}\n${ms}/${id}`;
+export const isTalking = (archiveDir, ms, id) => talks.has(talkKey(archiveDir, ms, id));
 /** A letter as it is shown: what was at work when the app closed stands as stopped. */
-const shown = (archiveDir, ms, it) => (it.state === 'running' && !isReading(archiveDir, ms, it.id) ? { ...it, state: 'stopped' } : it);
+const shown = (archiveDir, ms, it) => ({
+  ...it, ...(it.state === 'running' && !isReading(archiveDir, ms, it.id) && { state: 'stopped' }),
+  ...(it.talk && { talk: it.talk.map((t) => (t.state === 'running' && !isTalking(archiveDir, ms, it.id) ? { ...t, state: 'stopped' } : t)) }),
+});
 
 // ---------- dividing the pages ----------
 
@@ -95,8 +101,8 @@ export async function askForLetter(archiveDir, ms, body) {
   await assertAgentAllowedOnArchive(archiveDir, wanted.agent);
   const plan = await planLetter(archiveDir, ms, body);
   if (plan.tooLong) throw httpError(413, 'That is too much for one letter. Choose fewer chapters.');
-  free(archiveDir);
-  const { model, ...rest } = wanted, it = await newLetter(archiveDir, ms, { ...rest, ...(model && { model }), calls: plan.calls, state: 'running', step: 'cold', made: 0, talk: [] });
+  const { model, ...rest } = wanted, { manuscript } = await getDraft(archiveDir, ms);
+  const it = await coming(archiveDir, () => newLetter(archiveDir, ms, { ...rest, ...(model && { model }), ...numbersOf(manuscript), calls: plan.calls, state: 'running', step: 'cold', made: 0, talk: [] }));
   begin(archiveDir, ms, it.id);
   return getLetter(archiveDir, ms, it.id);
 }
@@ -104,9 +110,11 @@ export async function askForLetter(archiveDir, ms, body) {
 function free(archiveDir) {
   const room = theirs(archiveDir);
   if (room.closing) throw httpError(503, 'Alexandria is closing.');
-  if (room.at.size >= AT_ONCE) throw httpError(409, 'Your pages are being read already. Wait until that is done.');
+  if (room.at.size + room.coming >= AT_ONCE) throw httpError(409, 'Your pages are being read already. Wait until that is done.');
   return room;
 }
+/** A place among those at work is taken before anything is written down, and given up again when that fails. */
+async function coming(archiveDir, fn) { const room = free(archiveDir); room.coming++; try { return await fn(); } finally { room.coming--; } }
 function begin(archiveDir, ms, id) {
   const room = free(archiveDir), it = { controller: new AbortController(), done: null };
   room.at.set(`${ms}/${id}`, it);
@@ -126,8 +134,11 @@ export async function goOnWithLetter(archiveDir, ms, id) {
   const it = shown(archiveDir, ms, await getLetter(archiveDir, ms, id));
   if (it.state !== 'stopped') throw httpError(409, 'There is nothing to go on with.');
   await assertAgentAllowedOnArchive(archiveDir, it.agent);
-  free(archiveDir);
-  await changeLetter(archiveDir, ms, id, (x) => { x.state = 'running'; delete x.problem; });
+  await coming(archiveDir, () => changeLetter(archiveDir, ms, id, (x) => {
+    if (isReading(archiveDir, ms, id)) throw httpError(409, 'There is nothing to go on with.'); // asked for twice
+    x.state = 'running'; delete x.problem;
+  }));
+  if (isReading(archiveDir, ms, id)) throw httpError(409, 'There is nothing to go on with.');
   begin(archiveDir, ms, id);
   return getLetter(archiveDir, ms, id);
 }
@@ -135,13 +146,13 @@ export async function goOnWithLetter(archiveDir, ms, id) {
 // ---------- one call ----------
 
 /**
- * The one place where a prompt leaves. pages: the chapters of it, looked at again by the privacy rules of this moment; derived:
- * what was made of them earlier, in which nothing may stand that has been closed since.
+ * The one place where a prompt leaves. chapters: those whose words are in it; rests: everything else that went into it or into
+ * what was made earlier, all looked at again by the rules of this moment; derived: what was made earlier, in which no words may
+ * stand that have been closed since.
  */
-export async function callFor(archiveDir, ms, id, { agent, model, ask: said = '', signal, chapters, items = [], derived = '', clean, prompt, purpose = 'letter', rules = false }) {
+export async function callFor(archiveDir, ms, id, { agent, model, ask: said = '', signal, chapters, rests = [], items = [], derived = '', clean, prompt, purpose = 'letter', rules = false }) {
   if (signal?.aborted) throw new Error('Stopped.');
-  const allow = await bookAllowance(archiveDir, ms);
-  if (chapters.some((c) => !allow.mayGo(c.ref, 'chapter'))) throw httpError(409, SHUT);
+  if (!await lookAgain(archiveDir, ms)([...chapters.map((c) => ofChapter(ms, c.n)), ...rests])) throw httpError(409, SHUT);
   if (derived && !await clean(derived)) throw httpError(409, SHUT);
   const sent = [...chapters.map((c) => ({ ref: c.ref, manuscriptId: ms, kind: 'chapter', title: c.title || `Chapter ${c.n}`, text: c.sent })), ...items];
   const seen = await previewOutbound(archiveDir, { agent, prompt: said, place: 'studio', contextItems: sent });
@@ -166,19 +177,20 @@ async function readable(call, read, name) {
 async function run(archiveDir, ms, id, signal) {
   let it = await getLetter(archiveDir, ms, id);
   const { agent, model } = it, name = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }[agent], room = ROOM[agent];
-  const material = await gather(archiveDir, ms, it.about), { paragraphs, chapters } = material, told = it.cold ? {} : await material.told(id);
-  // Written on since it was stopped: then the pages are read from the beginning, and not half of them as they were.
+  const material = await gather(archiveDir, ms, it.about), { paragraphs, chapters } = material;
+  // Written on since it was stopped, or something closed that it rests on: then the pages are read from the beginning, and nothing
+  // that was made of them is used again.
   const revs = Object.fromEntries(chapters.map((c) => [c.n, c.rev]));
-  if (!it.read || chapters.some((c) => it.read[c.n]?.rev !== c.rev)) {
+  if (!it.read || chapters.some((c) => it.read[c.n]?.rev !== c.rev) || !sameNumbers(material.manuscript, it) || !await lookAgain(archiveDir, ms)(restsOf(ms, it))) {
     const read = {};
     for (const c of chapters) read[c.n] = { ...(await storeVersionText(archiveDir, ms, c.n, c.raw)), rev: revs[c.n], words: sum(paragraphs.filter((p) => p.chapter === c.n).map((p) => count(p.text))) };
-    it = await changeLetter(archiveDir, ms, id, (x) => { Object.assign(x, { read, step: 'cold', made: 0, ...(told.within && { within: told.within }) }); delete x.took; });
+    it = await changeLetter(archiveDir, ms, id, (x) => { delete x.numbering; Object.assign(x, { read, step: 'cold', made: 0, ...numbersOf(material.manuscript), rests: chapters.map((c) => ofChapter(ms, c.n)) }); delete x.took; });
   }
   let took = it.took || {};
   const keep = async (step, fn) => { it = await changeLetter(archiveDir, ms, id, (x) => { x.step = step; x.took ||= {}; fn?.(x); }); took = it.took; };
   const call = async (part, prompt, more = {}) => {
     const inIt = new Set(part.map((p) => p.chapter)), its = chapters.filter((c) => inIt.has(c.n)).map((c) => ({ ...c, sent: part.filter((p) => p.chapter === c.n).map((p) => p.text).join('\n\n') }));
-    const text = await callFor(archiveDir, ms, id, { agent, model, signal, chapters: its, clean: material.clean, prompt, ...more });
+    const text = await callFor(archiveDir, ms, id, { agent, model, signal, chapters: its, clean: material.clean, prompt, rests: restsOf(ms, it), ...more });
     await changeLetter(archiveDir, ms, id, (x) => { x.made = (x.made || 0) + 1; });
     return text;
   };
@@ -195,13 +207,16 @@ async function run(archiveDir, ms, id, signal) {
   const moments = momentsOf(account);
   if (it.cold) return finish({ moments, account: summary(account) });
 
-  const stones = await touchstonesFor(archiveDir, paragraphs.map((p) => p.text).join('\n\n')), marks = stones.loved.map((s) => ({ ref: s.ref, workId: s.workId, textId: s.textId, kind: 'mark', title: s.from, text: s.text }));
+  // What the editor is told besides is looked up when the stranger is done, and written down before anybody hears of it.
+  const told = await material.told(id);
+  const stones = await touchstonesFor(archiveDir, ms, paragraphs.map((p) => p.text).join('\n\n')), marks = stones.loved.map((s) => ({ ref: s.ref, workId: s.workId, textId: s.textId, kind: 'mark', title: s.from, text: s.text }));
+  await keep('reading', (x) => { x.rests = allOf(restsOf(ms, x), told.rests, [...stones.loved, ...stones.others].filter((s) => s.ref).map(ofMark)); });
   const parts = stretches(paragraphs, room), readings = [...(took.readings || [])];
   const settledOnes = [...(took.settled || [])], spoken = [told.poetics, told.around, told.earlier, told.since].filter(Boolean).join('\n\n');
   for (let i = settledOnes.length; i < parts.length; i++) {
     const part = parts[i], facts = inWords(measure(part)), its = account.map((a) => JSON.stringify(a)).join('\n');
     if (!readings[i]) {
-      await keep('reading');
+      if (i) await keep('reading');
       readings[i] = await readable(() => call(part, editorPrompt({ name, paragraphs: part, title: material.title, poetics: told.poetics, around: told.around, earlier: told.earlier, since: told.since, touchstones: stones.loved, stranger: its, facts, ask: it.ask }), { ask: it.ask, items: marks, derived: [spoken, its].filter(Boolean).join('\n\n'), rules: true }), (t) => readingFrom(t, part), name);
       await keep('doubting', (x) => { x.took.readings = readings; });
     }
@@ -212,7 +227,7 @@ async function run(archiveDir, ms, id, signal) {
   const reading = together(settledOnes);
 
   // The letter has all pages before it when they fit, and otherwise the paragraphs that something was said of.
-  const named = new Set([...reading.remarks, ...reading.seen].map((r) => r.p)), pages = signs(paragraphs) <= room ? paragraphs : paragraphs.filter((p) => named.has(p.n)), notes = { ...reading, dropped: undefined };
+  const named = new Set([...reading.remarks, ...reading.seen].map((r) => r.p)), some = paragraphs.filter((p) => named.has(p.n)), pages = signs(paragraphs) <= room ? paragraphs : some.length ? some : parts[0], notes = { ...reading, dropped: undefined };
   const derived = [told.poetics, stranger, JSON.stringify(notes)].filter(Boolean).join('\n\n');
   let letter = took.letter;
   if (!letter) {

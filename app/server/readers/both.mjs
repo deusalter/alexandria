@@ -9,12 +9,15 @@ export function oneLetter(a, b) {
   const far = (x) => STEPS[x.state] ?? 0, first = far(a) === far(b) ? (a.made || 0) === (b.made || 0) ? pick(a, b, (x) => x.ended || x.at) : (a.made || 0) > (b.made || 0) ? a : b : far(a) > far(b) ? a : b, out = structuredClone(first), other = first === a ? b : a;
   if (a.seen || b.seen) out.seen = true;
   const talk = new Map();
-  for (const t of [...(a.talk || []), ...(b.talk || [])]) { const was = talk.get(t.id); talk.set(t.id, was ? (was.state === 'running' ? t : t.state === 'running' ? was : pick(was, t, (x) => x.at)) : t); }
+  for (const t of [...(a.talk || []), ...(b.talk || [])]) { const was = talk.get(t.id); talk.set(t.id, !was ? t : was.state === 'running' && t.state !== 'running' ? t : t.state === 'running' && was.state !== 'running' ? was : pick(was, t, (x) => x.at)); }
   // A question and its answer were put down in the same moment: the order within one computer stays.
   const order = new Map([...(first.talk || []), ...(other.talk || [])].map((t, i) => [t.id, i]).reverse());
   out.talk = [...talk.values()].sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : order.get(x.id) - order.get(y.id)));
   const theirs = new Map((other.reading?.remarks || []).map((r) => [r.id, r]));
   for (const r of out.reading?.remarks || []) { const o = theirs.get(r.id); if (o && String(o.set || '') > String(r.set || '')) { r.state = o.state; r.set = o.set; } }
+  // What either was told counts for both, since what was said on either is in it now.
+  const rests = new Map([...(a.rests || []), ...(b.rests || [])].filter(isObject).map((r) => [text(r), r]));
+  if (rests.size) out.rests = [...rests.keys()].sort().map((k) => rests.get(k));
   out.at = a.at > b.at ? a.at : b.at;
   return out;
 }

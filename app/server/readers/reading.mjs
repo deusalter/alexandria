@@ -7,7 +7,7 @@ const MOST_REMARKS = 9;
 const line = (s, most) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, most) : '');
 const list = (x) => (Array.isArray(x) ? x.filter((y) => y && typeof y === 'object') : []);
 // Sign for sign, so that a place found in the one is the same place in the other.
-const flat = (s) => s.replace(/[‘’ʼ]/g, "'").replace(/[“”„«»]/g, '"').replace(/[–—]/g, '-').replace(/[\u00A0\n\t]/g, ' ').toLowerCase();
+const flat = (s) => s.replace(/[‘’ʼ]/g, "'").replace(/[“”„«»]/g, '"').replace(/[–—]/g, '-').replace(/[\u00A0\n\t]/g, ' ').replace(/\p{L}/gu, (c) => { const l = c.toLowerCase(); return l.length === c.length ? l : c; });
 
 /** The JSON in an answer, whatever is written around it, or null. */
 export function jsonIn(text) {
@@ -28,17 +28,20 @@ export function placeOf(paragraphs, quote, p = null) {
   const parts = String(quote || '').replace(/^["“”'‘’\s]+|["“”'‘’\s]+$/g, '').split(/\s*(?:…|\.\.\.|\[[^\]]*\])\s*/).map((x) => x.trim()).filter((x) => x.length > 2);
   if (!parts.length) return null;
   const order = [...paragraphs].sort((a, b) => Math.abs(a.n - (p ?? a.n)) - Math.abs(b.n - (p ?? b.n)));
+  const without = (s) => s.replace(/[*_]/g, '');
   for (const bare of [false, true]) {
+    const its = bare ? parts.map(without).filter((x) => x.trim()) : parts;
+    if (!its.length) return null;
     for (const it of order) {
       // Emphasis is left out of both in the second round; `at` leads back to the places in the text as it stands.
       const at = []; let text = '';
       for (let i = 0; i < it.text.length; i++) if (!bare || !/[*_]/.test(it.text[i])) { at.push(i); text += it.text[i]; }
       const hay = flat(text); let from = -1, next = 0, ok = true;
-      for (const part of parts) {
-        const i = hay.indexOf(flat(bare ? part.replace(/[*_]/g, '') : part), next);
+      for (const part of its) {
+        const i = hay.indexOf(flat(part), next);
         if (i < 0) { ok = false; break; }
         if (from < 0) from = i;
-        next = i + (bare ? part.replace(/[*_]/g, '') : part).length;
+        next = i + part.length;
       }
       if (ok) return { p: it.n, from: at[from], to: at[next - 1] + 1 };
     }

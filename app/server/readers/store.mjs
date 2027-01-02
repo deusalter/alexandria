@@ -14,6 +14,7 @@ import { atomicWriteJson, moveToTrash, readJsonIfExists, safeResolve } from '../
 import { httpError } from '../http.mjs';
 import { assertManuscriptId, manuscriptDir, manuscriptMetaPath } from '../manuscripts/paths.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
+import { numbersOf } from './rests.mjs';
 
 const LETTER = /^l-\d{4}-\d{2}-\d{2}-[a-f0-9]{6}$/, ENTRY = /^m-[a-f0-9]{8}$/;
 export const isLetterId = (id) => typeof id === 'string' && LETTER.test(id);
@@ -102,9 +103,9 @@ async function changePoetics(archiveDir, ms, fn) {
   return locked(archiveDir, ms, async () => {
     const file = poeticsFile(archiveDir, ms);
     let raw = null;
-    try { raw = JSON.parse(await fs.readFile(file, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') await moveToTrash(archiveDir, file).catch(() => {}); } // somebody's hand was in it: it is not written over
+    try { raw = JSON.parse(await fs.readFile(file, 'utf8')); if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('no list of ours'); } catch (e) { raw = null; if (e.code !== 'ENOENT') await moveToTrash(archiveDir, file).catch(() => {}); } // somebody's hand was in it: it is not written over
     const entries = Array.isArray(raw?.entries) ? raw.entries : [], out = await fn(entries);
-    await atomicWriteJson(file, { ...(raw && typeof raw === 'object' ? raw : {}), version: 1, entries });
+    await atomicWriteJson(file, { ...raw, version: 1, entries });
     await tellOfFiles(archiveDir, [file]).catch(() => {});
     return out;
   });
@@ -122,9 +123,9 @@ const chapterOf = (n) => (Number.isInteger(n) && n > 0 ? { n } : {});
  * What you mean, in your words, for the whole work or for a chapter (n), and for a place in it (place: { before, words, after, at }).
  * from: the letter and the remark it answers.
  */
-export const addMeant = (archiveDir, ms, { says, n, place = null, from = null, by = null }) => changePoetics(archiveDir, ms, (entries) => {
+export const addMeant = (archiveDir, ms, { says, n, place = null, from = null, by = null }) => changePoetics(archiveDir, ms, async (entries) => {
   if (entries.filter((x) => !x?.gone).length >= MOST_ENTRIES) throw httpError(409, 'There is no room for more here. Take out what is settled.');
-  const e = { id: `m-${crypto.randomBytes(4).toString('hex')}`, kind: by ? READ : MEANT, by: by || 'you', date: now(), says: wordsOf(says), ...chapterOf(n), ...(place?.words && { place }), ...(from && { from }) };
+  const e = { id: `m-${crypto.randomBytes(4).toString('hex')}`, kind: by ? READ : MEANT, by: by || 'you', date: now(), says: wordsOf(says), ...chapterOf(n), ...(n && numbersOf(await readJsonIfExists(manuscriptMetaPath(archiveDir, ms), {}))), ...(place?.words && { place }), ...(from && { from }) };
   entries.push(e);
   return e;
 });

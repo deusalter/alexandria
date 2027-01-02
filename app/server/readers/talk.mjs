@@ -2,17 +2,16 @@
 // by reasons and by the words of the page, and by nothing else.
 import { assertAgentAllowedOnArchive, normalizeAgentId } from '../agents/cli.mjs';
 import { httpError } from '../http.mjs';
-import { callFor, letterNow, newTurnId } from './letters.mjs';
+import { callFor, letterNow, newTurnId, talkKey as keyOf, talks } from './letters.mjs';
 import { gather } from './material.mjs';
 import { answerPrompt } from './prompts.mjs';
 import { answerFrom } from './reading.mjs';
-import { addMeant, changeLetter, dropMeant, getLetter, getPoetics, MEANT } from './store.mjs';
+import { restsOf, sameNumbers, together } from './rests.mjs';
+import { addMeant, changeLetter, changeMeant, dropMeant, getLetter, getPoetics, MEANT } from './store.mjs';
 import { registerArchiveHook } from '../runtime-hooks.mjs';
 import path from 'node:path';
 
 const MOST_SAID = 6000, MOST_TALK = 24;
-const talks = new Map(); // archive, letter -> { controller, done }
-const keyOf = (archiveDir, ms, id) => `${path.resolve(archiveDir)}\n${ms}/${id}`;
 const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
 
 /** You say something to a letter, or to one remark in it. The answer comes in the background, into the letter. */
@@ -43,15 +42,17 @@ export async function sayTo(archiveDir, ms, id, body) {
 }
 
 async function answer(archiveDir, ms, id, { agent, model, remark, said, before, signal, put }) {
-  const it = await getLetter(archiveDir, ms, id), material = await gather(archiveDir, ms, it.about), told = await material.told(id), { paragraphs, chapters } = material;
+  const it = await getLetter(archiveDir, ms, id), material = await gather(archiveDir, ms, it.about), told = await material.told(id), { paragraphs, chapters } = material, rests = together(restsOf(ms, it), told.rests);
+  if (!sameNumbers(material.manuscript, it)) throw httpError(409, 'The chapters have other numbers now. Have them read again.');
   const talk = before.filter((t) => t.text && t.state !== 'stopped').slice(-MOST_TALK), open = it.reading.remarks.filter((r) => r.state === 'open').map((r) => ({ quote: r.place.words, kind: r.kind, says: r.says }));
   const stranger = JSON.stringify({ ...it.account, moments: (it.moments || []).map((m) => ({ quote: m.place.words, state: m.state, says: m.says })) });
   const prompt = answerPrompt({ name: NAMES[agent], paragraphs, letter: it.letter, remarks: open, about: remark && { quote: remark.place.words, kind: remark.kind, says: remark.says }, talk, said, title: material.title, poetics: told.poetics, stranger });
-  const derived = [told.poetics, stranger, it.letter, ...open.map((r) => `${r.quote}\n${r.says}`), ...talk.map((t) => t.text)].filter(Boolean).join('\n\n');
+  const derived = [told.poetics, stranger, it.letter, ...[...open, ...(remark ? [{ quote: remark.place.words, says: remark.says }] : [])].map((r) => `${r.quote}\n${r.says}`), ...talk.map((t) => t.text)].filter(Boolean).join('\n\n');
   for (let i = 0; i < 2; i++) {
-    const got = answerFrom(await callFor(archiveDir, ms, id, { agent, model, ask: said, signal, chapters: chapters.map((c) => ({ ...c, sent: paragraphs.filter((p) => p.chapter === c.n).map((p) => p.text).join('\n\n') })), derived, clean: material.clean, prompt, purpose: 'letter', rules: true }));
+    const got = answerFrom(await callFor(archiveDir, ms, id, { agent, model, ask: said, signal, chapters: chapters.map((c) => ({ ...c, sent: paragraphs.filter((p) => p.chapter === c.n).map((p) => p.text).join('\n\n') })), rests, derived, clean: material.clean, prompt, purpose: 'letter', rules: true }));
     if (!got) continue;
     await put({ state: 'done', text: got.says, brought: got.brought, stand: got.stand, ...(got.meant && { meant: got.meant }) }, (x) => {
+      x.rests = together(restsOf(ms, x), rests);
       // Only the editor takes back a remark of its own. It stays in the letter, struck, so that you see that it did.
       const r = remark && got.remark === 'withdrawn' && x.reading.remarks.find((y) => y.id === remark.id);
       if (r?.state === 'open') Object.assign(r, { state: 'withdrawn', set: new Date().toISOString() });
@@ -62,7 +63,6 @@ async function answer(archiveDir, ms, id, { agent, model, remark, said, before, 
 }
 
 export async function stopTalk(archiveDir, ms, id) { const job = talks.get(keyOf(archiveDir, ms, id)); if (job) { job.controller.abort(); await job.done; } return letterNow(archiveDir, ms, id); }
-export const isTalking = (archiveDir, ms, id) => talks.has(keyOf(archiveDir, ms, id));
 
 const STATES = ['open', MEANT, 'left', 'done'];
 /**
@@ -75,8 +75,10 @@ export async function settleRemark(archiveDir, ms, id, remarkId, body) {
   const it = await getLetter(archiveDir, ms, id), r = it.reading?.remarks.find((x) => x.id === remarkId);
   if (!r) throw httpError(404, 'That remark is not here.');
   const from = { letter: id, remark: remarkId }, old = (await getPoetics(archiveDir, ms)).find((e) => e.from?.letter === id && e.from?.remark === remarkId);
+  const says = typeof body.says === 'string' && body.says.trim() ? body.says : '';
   if (old && state !== MEANT) await dropMeant(archiveDir, ms, old.id);
-  if (!old && state === MEANT) await addMeant(archiveDir, ms, { says: typeof body.says === 'string' && body.says.trim() ? body.says : 'This is meant as it stands.', n: r.n, place: r.place, from });
+  if (old && state === MEANT && says) await changeMeant(archiveDir, ms, old.id, { says });
+  if (!old && state === MEANT) await addMeant(archiveDir, ms, { says: says || 'This is meant as it stands.', n: r.n, place: r.place, from });
   await changeLetter(archiveDir, ms, id, (x) => { const y = x.reading.remarks.find((z) => z.id === remarkId); y.state = state; y.set = new Date().toISOString(); });
   return letterNow(archiveDir, ms, id);
 }
