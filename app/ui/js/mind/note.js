@@ -13,9 +13,10 @@ import { store } from '../store.js';
 import { coming, slot } from '../themes.js';
 import { dayAt, iso, toDay } from './daybook.js';
 import { noteRule } from '../project-rules.js';
-import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, markMovingAway, movesAhead, newName, nowOpen, parent, renameInLevels, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade, savedNoteScroll, saveNoteScroll } from './folders.js';
+import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, markMovingAway, movesAhead, newName, nowMade, nowOpen, parent, renameInLevels, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade, savedNoteScroll, saveNoteScroll } from './folders.js';
 import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
 import { backlinkList, margin, sameName } from './margin.js';
+import { attachLinkHover } from './link-hover.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { folderWord } from './filing.js';
@@ -23,6 +24,7 @@ import { arrow, openMenu } from '../menu.js';
 import { linksOf, placeAfter, placeIn, renderEmbed, spotAt, writtenBase } from './embed.js';
 import { noteNames } from './link-names.js';
 import { outline } from './outline.js';
+import { restoreRemoval } from './choose.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, OPEN, useAsTemplate, withName } from './templates.js';
 import { failed } from './undo.js';
@@ -139,6 +141,7 @@ export async function note(P, at) {
         folder = /^\.\.?\//.test(to) ? walk(home, parent(to)) : to.includes('/') ? parent(to) : home;
       const made = await api('POST', '/api/notes/file', { folder, title: to.split('/').pop(), content: '' });
       forget();
+      nowMade(made.note.path);
       lead(made.note.path);
     } catch (e) {
       failed(e);
@@ -1091,7 +1094,9 @@ export async function note(P, at) {
   addEventListener('beforeunload', onBeforeUnload);
   addEventListener('pagehide', onPageHide);
   document.addEventListener('visibilitychange', onVis);
+  const stopHover = attachLinkHover(body.el, scroll);
   function finish() {
+    stopHover();
     done();
     back?.();
     removeEventListener('beforeunload', onBeforeUnload);
@@ -1112,7 +1117,9 @@ const saverOf = P => async () => {
       failed(e);
     }
   };
-/** Anything that is not a note: a picture, or its name and a way to have it. */
+const CODE_TEXT = /\.(py|json|jsonc|js|mjs|cjs|ts|tsx|jsx|css|scss|less|html|htm|xml|yaml|yml|toml|ini|cfg|conf|sh|bash|zsh|ps1|sql|r|rb|go|rs|c|h|cc|cpp|hpp|java|kt|swift|lua|tex|bib|log|diff|patch)$/i;
+const MAX_CODE_BYTES = 512 * 1024;
+/** Anything that is not a note: a picture, a readable code/data file, or its name and a way to have it. */
 function file(P, n) {
   const name = P.path.split('/').pop(),
     save = saverOf(P);
@@ -1185,6 +1192,38 @@ function file(P, n) {
       };
     }
     else leaf.append(player(raw(P.path), name, P.stop));
-  } else P.leaf.append(PICTURE.test(name) ? h('div', { class: 'ns-file' }, picture(P.path, { alt: name })) : only());
+  } else if (PICTURE.test(name)) {
+    P.leaf.append(h('div', { class: 'ns-file' }, picture(P.path, { alt: name })));
+  } else if (CODE_TEXT.test(name)) {
+    let was = '';
+    const code = h('code');
+    const pre = h('pre', { class: 'ns-code', dir: 'ltr' }, code);
+    const copy = b('Copy', () => navigator.clipboard?.writeText(was).then(() => toast('Copied.'), () => failed(new Error('Could not copy.'))));
+    const leaf = (turns = h('div', { class: 'ns scroller is-pdf', tabindex: '0', 'aria-label': name }, h('div', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, name), copy, b('Save a copy', save)), pre));
+    P.leaf.append(leaf);
+    const read = async () => {
+      const got = await fetch(raw(P.path), { cache: 'no-store' });
+      if (!got.ok) throw new Error();
+      const len = Number(got.headers.get('content-length') || 0);
+      if (len > MAX_CODE_BYTES) return null;
+      const text = await got.text();
+      if (text.length > MAX_CODE_BYTES || text.includes('\0')) return null;
+      return text;
+    };
+    const first = read()
+      .then(text => {
+        if (!P.page.isConnected) return;
+        if (text === null) return leaf.replaceWith(only(true));
+        code.textContent = was = text;
+      })
+      .catch(() => P.page.isConnected && leaf.replaceWith(only(true)));
+    P.follow = async () => {
+      await first;
+      if (!pre.isConnected) return;
+      const now = await read().catch(() => null);
+      if (now === null || now === was) return;
+      code.textContent = was = now;
+    };
+  } else P.leaf.append(only());
   margin(P, n, turns, null);
 }
