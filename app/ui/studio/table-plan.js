@@ -270,6 +270,18 @@ export function planToCardText(plan) {
   return parts.join('\n\n');
 }
 
+/** Plain prose for read-only plan slips and cards: omits the editor's "Stage: …" line. */
+export function planPreviewText(plan) {
+  if (!plan) return '';
+  const parts = [];
+  const summary = String(plan.plan || plan.summary || '').trim();
+  if (summary) parts.push(summary);
+  for (const s of plan.scenes || []) { if (String(s || '').trim()) parts.push(String(s).trim()); }
+  for (const t of plan.lines || plan.threads || []) { if (String(t || '').trim()) parts.push(String(t).trim()); }
+  for (const q of plan.questions || []) { if (String(q || '').trim()) parts.push(String(q).trim()); }
+  return parts.join('\n\n');
+}
+
 export function hasPlanCardContent(plan) {
   if (!plan) return false;
   return Boolean(
@@ -356,68 +368,4 @@ export function reconcileOrderForUndo(prevOrder, liveParts, liveChapters) {
     if (!seen.has(n)) { seen.add(n); restored.push({ ...live }); }
   }
   return buildOrderPayload(liveParts, restored);
-}
-
-let pendingTyping = null;
-let typingTimer = 0;
-let capturingTyping = false;
-
-function onPendingKey(e) {
-  if (!pendingTyping) { stopTypingCapture(); return; }
-  if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
-  const t = e.target;
-  if (t?.closest?.('#head, #hand, #finder, .dlg, input, textarea, select, [contenteditable]')) return;
-  if (e.key === 'Backspace') {
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    pendingTyping.text = pendingTyping.text.slice(0, -1);
-    return;
-  }
-  if (e.key.length === 1) {
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    pendingTyping.text += e.key;
-  }
-}
-
-function stopTypingCapture() {
-  clearTimeout(typingTimer);
-  typingTimer = 0;
-  if (capturingTyping && typeof document !== 'undefined') {
-    document.removeEventListener('keydown', onPendingKey, true);
-    capturingTyping = false;
-  }
-}
-
-export function queueTableTyping(msId, n, ch) {
-  if (pendingTyping && pendingTyping.msId === msId && pendingTyping.n === Number(n)) {
-    pendingTyping.text += ch;
-  } else {
-    pendingTyping = { msId, n: Number(n), text: ch };
-  }
-  if (!capturingTyping && typeof document !== 'undefined') {
-    document.addEventListener('keydown', onPendingKey, true);
-    capturingTyping = true;
-  }
-  clearTimeout(typingTimer);
-  typingTimer = setTimeout(clearTableTyping, 6000);
-}
-
-export function clearTableTyping() {
-  pendingTyping = null;
-  stopTypingCapture();
-}
-
-export const hasTableTyping = () => Boolean(pendingTyping);
-
-export function consumeTableTyping(view, msId, currentN) {
-  if (!pendingTyping || !view) return false;
-  const held = pendingTyping;
-  clearTableTyping();
-  if (held.msId !== msId || (currentN != null && Number(currentN) !== held.n)) return false;
-  if (!held.text) { view.focus(); return true; }
-  const pos = view.state.selection.main.head;
-  view.dispatch({ changes: { from: pos, to: pos, insert: held.text }, selection: { anchor: pos + held.text.length }, userEvent: 'input.type' });
-  view.focus();
-  return true;
 }

@@ -8,7 +8,7 @@ import { mock } from 'node:test';
 
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteFile } from '../server/fs-atomic.mjs';
-import { listHistoryDays, recordHistoryActivity, startHistoryScheduler, stopHistoryScheduler } from '../server/history/engine.mjs';
+import { captureArchiveSnapshot, listHistoryDays, recordHistoryActivity, startHistoryScheduler, stopHistoryScheduler } from '../server/history/engine.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -94,6 +94,18 @@ try {
     stopHistoryScheduler(a.dir);
     await a.pass(60);
     assert.equal(await a.copies(), 0);
+  });
+
+  await check('auto snapshot stops cleanly when shouldStop triggers and succeeds gently across many notes', async () => {
+    const dir = path.join(tmpRoot, 'gentle');
+    await ensureArchiveLayout(dir);
+    await Promise.all(Array.from({ length: 24 }, (_, i) => atomicWriteFile(path.join(dir, 'memory', 'notes', `Note-${i + 1}.md`), `Body ${i + 1}\n`)));
+    const cancelled = await captureArchiveSnapshot(dir, { auto: true, day: '2026-12-21', machineTag: 'm-1', shouldStop: () => true });
+    assert.equal(cancelled, null, 'stopped snapshot returns null without writing manifest');
+    assert.equal((await listHistoryDays(dir)).days.length, 0);
+    const done = await captureArchiveSnapshot(dir, { auto: true, day: '2026-12-21', machineTag: 'm-1' });
+    assert.equal(done.day, '2026-12-21');
+    assert.equal((await listHistoryDays(dir)).days.length, 1);
   });
 } finally {
   mock.timers.reset();
