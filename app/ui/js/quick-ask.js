@@ -302,7 +302,16 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       type: 'button',
       class: 'mbt qk-retry-draft',
       onclick: () => {
-        const q = activeFailedDraft?.question || line.value;
+        const fail = activeFailedDraft;
+        const q = fail?.question || line.value;
+        const have = usableAgents(knownAgentList() || []);
+        const named = addressee(q, have);
+        const retryAgent = !named && fail?.agent && have.includes(fail.agent) ? fail.agent : null;
+        if (retryAgent) {
+          session.agent = retryAgent;
+          answerEl.dataset.agent = retryAgent;
+          leaf.setAgent(retryAgent);
+        }
         activeFailedDraft = null;
         errorEl.hidden = true;
         retryRow.hidden = true;
@@ -700,8 +709,9 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       if (closed) return;
       renderFailure();
       if (!session.answer && !unloading) {
-        offerDraft(session.rawQuestion || session.question, {
-          question: session.question,
+        const keptQ = session.rawQuestion || session.question;
+        offerDraft(keptQ, {
+          question: keptQ,
           agent: session.agent,
           error: session.error || '',
           errorCode: session.failSaid?.code || null,
@@ -717,8 +727,9 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       if (!session.answer) {
         renderFailure();
         if (!unloading) {
-          offerDraft(session.rawQuestion || session.question, {
-            question: session.question,
+          const keptQ = session.rawQuestion || session.question;
+          offerDraft(keptQ, {
+            question: keptQ,
             agent: session.agent,
             error: session.error || 'No answer came.',
             at: new Date().toISOString(),
@@ -840,8 +851,9 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
           curSession.seen = false;
           rememberPending(curSession);
           if (!curSession.answer && !unloading) {
-            curSession.onSaveDraft?.(curSession.rawQuestion || curSession.question, {
-              question: curSession.question,
+            const keptQ = curSession.rawQuestion || curSession.question;
+            curSession.onSaveDraft?.(keptQ, {
+              question: keptQ,
               agent: curSession.agent,
               error: curSession.error || '',
               errorCode: curSession.failSaid?.code || null,
@@ -871,8 +883,9 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
           curSession.seen = false;
           rememberPending(curSession);
           if (!curSession.answer && !unloading) {
-            curSession.onSaveDraft?.(curSession.rawQuestion || curSession.question, {
-              question: curSession.question,
+            const keptQ = curSession.rawQuestion || curSession.question;
+            curSession.onSaveDraft?.(keptQ, {
+              question: keptQ,
               agent: curSession.agent,
               error: curSession.error || '',
               errorCode: curSession.failSaid?.code || null,
