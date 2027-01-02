@@ -1080,6 +1080,7 @@ async function reply({
   image = null,
   typed = '',
   quick = false,
+  leftOutWorkId = null,
 }, run) {
   const instructions = rules?.grant && { grant: rules.grant, only: !useMcp };
   if (instructions) {
@@ -1119,6 +1120,7 @@ async function reply({
         ...(instructions && { instructions }),
         ...(image ? { image } : {}),
         ...(quick ? { quick } : {}),
+        ...(leftOutWorkId ? { leftOutWorkId } : {}),
       });
       if (signal?.aborted) {
         const err = new Error('Stopped before the reply finished.');
@@ -1216,6 +1218,7 @@ async function reply({
           instructions,
           useMcp: Boolean(useMcp && resolvedArchiveDir),
           mayRead: picture?.path || null,
+          leftOutWorkId,
           env: childEnv,
         });
       }

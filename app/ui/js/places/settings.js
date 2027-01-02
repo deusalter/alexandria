@@ -423,7 +423,8 @@ function agents(host) {
   function drawRows() {
     if (!found) return;
     const taken = new Set(takenIds(found)), usable = usableAgents(found);
-    const visible = showAll || !usable.length
+    if (!usable.length) showAll = true;
+    const visible = showAll
       ? AGENTS
       : AGENTS.filter(id => taken.has(id) || fresh.includes(id) || external.includes(id) || touched.has(id));
     rows.forEach(({ id, ctrl, said, at }) => {
@@ -903,7 +904,7 @@ function about(host) {
     ),
     handRule('set-about', 'set-rule-about'),
     colophon,
-    more,
+    ...(more ? [more] : []),
     built,
   );
   return news && news.stop;
