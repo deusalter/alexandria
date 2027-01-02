@@ -836,7 +836,7 @@ function about(host) {
     ),
     handRule('set-about', 'set-rule-about'),
     colophon,
-    more,
+    ...(more ? [more] : []),
     built,
   );
   return news && news.stop;
