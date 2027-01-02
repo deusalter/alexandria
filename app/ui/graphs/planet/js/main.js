@@ -93,14 +93,8 @@ window.addEventListener('message', async (ev) => {
   const replyTo = ev.source || (window.parent !== window ? window.parent : null);
   try {
     const instant = performance.now() - lastRevertAt <= 1000;
-    const results = await AG.direct(msg.list, { instant });
-    const refused = [];
-    let applied = 0;
-    results.forEach((r, idx) => {
-      if (r.ok) applied++;
-      else refused.push({ index: idx, verb: String(msg.list[idx]?.verb || ''), reason: String(r.why || 'Directive refused.') });
-    });
-    if (replyTo && typeof replyTo.postMessage === 'function') replyTo.postMessage({ type: 'graph.directed', ok: refused.length === 0, applied, refused }, '*');
+    const res = await mine.direct(msg.list, (sub) => AG.direct(sub, { instant }), { instant });
+    if (replyTo && typeof replyTo.postMessage === 'function') replyTo.postMessage({ type: 'graph.directed', ok: res.ok, applied: res.applied, refused: res.refused }, '*');
   } catch (err) {
     if (replyTo && typeof replyTo.postMessage === 'function') replyTo.postMessage({ type: 'graph.directed', ok: false, applied: 0, refused: [{ index: 0, verb: String(msg.list[0]?.verb || ''), reason: String(err.message || 'Directive failed.') }] }, '*');
   }
@@ -184,13 +178,13 @@ async function boot() {
   $('#btn-legend').addEventListener('click', () => { userInput(); toggleLeaf('legend'); });
   window.graph = {
     wear, ...mine.through(came.door),
-    direct: (list) => { if (!PARAM.errata && $('#errata').classList.contains('on')) toggleLeaf('errata', false); sched.wake(); return AG.direct(list, { instant: performance.now() - lastRevertAt <= 1000 }); },
+    direct: (list) => { if (!PARAM.errata && $('#errata').classList.contains('on')) toggleLeaf('errata', false); sched.wake(); const instant = performance.now() - lastRevertAt <= 1000; return mine.direct(list, (sub) => AG.direct(sub, { instant }), { instant }); },
     compose: (ask, agent, target) => AG.compose(ask, agent, target ? parseTarget(target) : undefined),
     brief: () => AG.brief(), verbs: VERBS, refused: REFUSED,
     log: () => AG.G.log.map((e) => ({ ...e.d, ok: e.ok, reason: e.why, why: e.why, said: e.say })),
-    stepBack: () => { sched.wake(); return !!AG.stepBack(); },
-    revert: () => { lastRevertAt = performance.now(); AG.revertAll(); sched.wake(); },
-    untouched: (on) => { sched.wake(); return setUntouched(on ?? !S.untouched); },
+    stepBack: () => { sched.wake(); return mine.stepBack(() => !!AG.stepBack()); },
+    revert: () => { lastRevertAt = performance.now(); mine.revert(() => AG.revertAll()); sched.wake(); },
+    untouched: (on) => { sched.wake(); return mine.untouched(on ?? !S.untouched, (v) => setUntouched(v)); },
   };
   window.__planet = { W, S, R, C, AG, get L() { return L; }, pickAt: (x, y) => pickAt(x, y), recP: (i) => recP(i), timings: W.timings, buildMs: performance.now() - tb };
   console.log(`[planet] n=${W.N} edges=${W.E} massifs=${W.C} summits=${W.heads.length} routes=${W.routes.length} seas=${W.seas.length} land=${(W.landShare * 100).toFixed(0)}% build ${(performance.now() - tb).toFixed(0)} ms`, JSON.stringify(W.timings));
