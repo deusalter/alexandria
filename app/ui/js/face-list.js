@@ -18,7 +18,8 @@ export function faceList({ store, voice, book, words, size, host, before, previe
   el.dataset.voice = voice;
   if (before) before.before(el); else host.append(el);
   if (size) el.style.setProperty('--sample', size + 'px');
-  const sample = (words?.trim() || classic).replace(/\s+/g, ' ').slice(0, 120);
+  const rawSample = (words?.trim() || classic).replace(/\s+/g, ' ');
+  const sample = rawSample.length > 120 ? rawSample.slice(0, 120).replace(/\s+\S*$/, '') : rawSample;
   let last;
   function tryFace(id, face) {
     if (closed || last === (face || id)) return;

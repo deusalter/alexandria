@@ -150,63 +150,72 @@ try {
       { theme: 'mordant', light: 'day', width: 1920, height: 1080 },
       { theme: 'mordant', light: 'day', width: 1280, height: 800 },
     ];
-    for (const c of cases) {
-      await page.setViewportSize({ width: c.width, height: c.height });
-      await page.goto(`${srv.baseUrl}/ui/index.html?theme=${c.theme}&light=${c.light}&nohint#reader/${ch1}`, { waitUntil: 'load' });
-      await page.waitForSelector('.book.scrolled .blk', { timeout: 15000 });
-      if (await page.evaluate(() => document.documentElement.dataset.railFolded === 'true')) {
-        await page.locator('#rail-edge').click();
-      }
-      await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
+    try {
+      for (const c of cases) {
+        await page.setViewportSize({ width: c.width, height: c.height });
+        await page.goto(`${srv.baseUrl}/ui/index.html?theme=${c.theme}&light=${c.light}&nohint#reader/${ch1}`, { waitUntil: 'load' });
+        await page.waitForSelector('.book.scrolled .blk', { timeout: 15000 });
+        if (await page.evaluate(() => document.documentElement.dataset.railFolded === 'true')) {
+          await page.locator('#rail-edge').click();
+        }
+        await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
 
-      // Search panel (F) starts at the bar's edge and is directly clickable
-      await page.keyboard.press('f');
-      await page.waitForSelector('.page-panel:not([hidden]) .pp-find', { timeout: 8000 });
-      await page.waitForTimeout(260);
-      const searchGeo = await page.evaluate(() => {
-        const h = document.getElementById('head').getBoundingClientRect();
-        const p = document.querySelector('.page-panel:not([hidden])');
-        const pr = p.getBoundingClientRect();
-        const inp = p.querySelector('.pp-find').getBoundingClientRect();
-        const hit = document.elementFromPoint(Math.round(inp.left + inp.width / 2), Math.round(inp.top + inp.height / 2));
-        return { headR: Math.round(h.right), panelL: Math.round(pr.left), inpL: Math.round(inp.left), hitInPanel: Boolean(hit && p.contains(hit)) };
-      });
-      assert.ok(searchGeo.panelL >= searchGeo.headR - 1, `Search panel behind left bar (${c.theme} ${c.width}): ${JSON.stringify(searchGeo)}`);
-      assert.equal(searchGeo.hitInPanel, true, `Search input covered by left bar (${c.theme} ${c.width}): ${JSON.stringify(searchGeo)}`);
-
-      // Notes tab inside .page-panel also stays clear of the bar
-      const notesTab = page.locator('.page-panel .pp-tabs button:has-text("Notes")');
-      if (await notesTab.count()) {
-        await notesTab.click();
-        const notesGeo = await page.evaluate(() => {
+        // Search panel (F) starts at the bar's edge and is directly clickable
+        await page.keyboard.press('f');
+        await page.waitForSelector('.page-panel:not([hidden]) .pp-find', { timeout: 8000 });
+        await page.waitForTimeout(260);
+        const searchGeo = await page.evaluate(() => {
           const h = document.getElementById('head').getBoundingClientRect();
-          const pr = document.querySelector('.page-panel:not([hidden])').getBoundingClientRect();
-          return { headR: Math.round(h.right), panelL: Math.round(pr.left) };
+          const p = document.querySelector('.page-panel:not([hidden])');
+          const pr = p.getBoundingClientRect();
+          const inp = p.querySelector('.pp-find').getBoundingClientRect();
+          const hit = document.elementFromPoint(Math.round(inp.left + inp.width / 2), Math.round(inp.top + inp.height / 2));
+          return { headR: Math.round(h.right), panelL: Math.round(pr.left), inpL: Math.round(inp.left), hitInPanel: Boolean(hit && p.contains(hit)) };
         });
-        assert.ok(notesGeo.panelL >= notesGeo.headR - 1, `Notes panel behind left bar (${c.theme} ${c.width}): ${JSON.stringify(notesGeo)}`);
-      }
-      await page.keyboard.press('Escape');
-      await page.waitForSelector('.page-panel', { state: 'hidden', timeout: 5000 });
+        assert.ok(searchGeo.panelL >= searchGeo.headR - 1, `Search panel behind left bar (${c.theme} ${c.width}): ${JSON.stringify(searchGeo)}`);
+        assert.equal(searchGeo.hitInPanel, true, `Search input covered by left bar (${c.theme} ${c.width}): ${JSON.stringify(searchGeo)}`);
 
-      // Type sheet (Y) and the reading column stay completely clear of the open bar
-      await page.keyboard.press('y');
-      await page.waitForSelector('.type-sheet:not([hidden])', { timeout: 8000 });
-      await page.waitForTimeout(260);
-      const typeGeo = await page.evaluate(() => {
-        const h = document.getElementById('head').getBoundingClientRect();
-        const ts = document.querySelector('.type-sheet:not([hidden])').getBoundingClientRect();
-        const col = document.querySelector('.book .column').getBoundingClientRect();
-        return { headR: Math.round(h.right), colL: Math.round(col.left), colR: Math.round(col.right), tsL: Math.round(ts.left), tsR: Math.round(ts.right), vw: innerWidth };
-      });
-      assert.ok(typeGeo.tsL >= typeGeo.headR - 1, `Type sheet behind left bar (${c.theme} ${c.width}): ${JSON.stringify(typeGeo)}`);
-      assert.ok(typeGeo.colL >= typeGeo.headR - 1, `Reading column shifted under left bar when Type opened (${c.theme} ${c.width}): ${JSON.stringify(typeGeo)}`);
-      assert.ok(typeGeo.colR <= typeGeo.tsL + 1, `Reading column overlapped Type sheet (${c.theme} ${c.width}): ${JSON.stringify(typeGeo)}`);
-      await page.keyboard.press('Escape');
-      await page.waitForSelector('.type-sheet', { state: 'hidden', timeout: 5000 });
-    }
-    if (await page.evaluate(() => document.documentElement.dataset.railFolded !== 'true')) {
-      await page.locator('#rail-fold').click();
-      await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+        // Notes tab inside .page-panel also stays clear of the bar
+        const notesTab = page.locator('.page-panel .pp-tabs button:has-text("Notes")');
+        if (await notesTab.count()) {
+          await notesTab.click();
+          const notesGeo = await page.evaluate(() => {
+            const h = document.getElementById('head').getBoundingClientRect();
+            const pr = document.querySelector('.page-panel:not([hidden])').getBoundingClientRect();
+            return { headR: Math.round(h.right), panelL: Math.round(pr.left) };
+          });
+          assert.ok(notesGeo.panelL >= notesGeo.headR - 1, `Notes panel behind left bar (${c.theme} ${c.width}): ${JSON.stringify(notesGeo)}`);
+        }
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('.page-panel', { state: 'hidden', timeout: 5000 });
+
+        // Type sheet (Y) and the reading column stay completely clear of the open bar and of each other
+        const beforeCol = await page.evaluate(() => {
+          const col = document.querySelector('.book .column').getBoundingClientRect();
+          return { colL: Math.round(col.left), colR: Math.round(col.right), colTop: Math.round(col.top), colH: Math.round(col.height) };
+        });
+        await page.keyboard.press('y');
+        await page.waitForSelector('.type-sheet:not([hidden])', { timeout: 8000 });
+        await page.waitForTimeout(260);
+        const typeGeo = await page.evaluate(() => {
+          const h = document.getElementById('head').getBoundingClientRect();
+          const ts = document.querySelector('.type-sheet:not([hidden])').getBoundingClientRect();
+          const col = document.querySelector('.book .column').getBoundingClientRect();
+          const layout = document.querySelector('.reading-host')?.dataset.typeLayout || '';
+          return { headR: Math.round(h.right), colL: Math.round(col.left), colR: Math.round(col.right), colTop: Math.round(col.top), colH: Math.round(col.height), tsL: Math.round(ts.left), tsR: Math.round(ts.right), vw: innerWidth, layout };
+        });
+        assert.ok(typeGeo.tsL >= typeGeo.headR - 1, `Type sheet behind left bar (${c.theme} ${c.width}): ${JSON.stringify(typeGeo)}`);
+        assert.ok(typeGeo.colL >= typeGeo.headR - 1, `Reading column shifted under left bar when Type opened (${c.theme} ${c.width}): ${JSON.stringify(typeGeo)}`);
+        assert.ok(typeGeo.colR <= typeGeo.tsL + 1, `Reading column overlapped Type sheet (${c.theme} ${c.width}): ${JSON.stringify(typeGeo)}`);
+        assert.ok(Math.abs(typeGeo.colTop - beforeCol.colTop) <= 1 && Math.abs(typeGeo.colH - beforeCol.colH) <= 1, `Reading column reflowed vertically when Type opened (${c.theme} ${c.width}): before=${JSON.stringify(beforeCol)} after=${JSON.stringify(typeGeo)}`);
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('.type-sheet', { state: 'hidden', timeout: 5000 });
+      }
+    } finally {
+      if (await page.evaluate(() => document.documentElement.dataset.railFolded !== 'true')) {
+        await page.locator('#rail-fold').click();
+        await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+      }
     }
   });
 
