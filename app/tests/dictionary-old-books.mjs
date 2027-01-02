@@ -457,20 +457,32 @@ await check('sentence context decides before book age, while book age still deci
   const cases = [
     // Sentence wins over default / age in old books
     ['spleen', 'fain to prevent harm and calm his', 'without let or hindrance;', { year: 1851 }, /resentful anger/i, /abdominal|organ/i, '1851 calm his spleen'],
+    ['spleen', 'He sought to vent his', 'upon the clerk.', { year: 1847 }, /resentful anger/i, /abdominal|organ/i, '1847 vent his spleen'],
     ['spleen', 'The surgeon examined the', 'beside the stomach.', { year: 1851 }, /organ.*stomach/i, /resentful anger/i, '1851 anatomical spleen'],
     ['spleen', 'He tried to calm his', 'before replying.', { year: 2020 }, /resentful anger/i, /abdominal|organ/i, '2020 calm his spleen'],
     ['fancy', 'He might take a', 'to mine—heavens! look at that tomahawk!', { year: 1851 }, /predisposition to like/i, /imagination or fantasy/i, 'Moby-Dick take a fancy to'],
+    ['fancy', 'I take a great', 'to your sister.', { year: 1813 }, /predisposition to like/i, /imagination or fantasy/i, '1813 take a great fancy to'],
     ['fancy', 'But that which takes my', 'most, in the heroic class, is the good humor', { year: 1841 }, /predisposition to like/i, /imagination or fantasy/i, 'Essays takes my fancy'],
     ['fancy', 'Let them gnash on, according to their', ',', { year: 1321 }, /imagination or fantasy/i, null, 'Divine Comedy open fancy uses age'],
     ['fancies', 'But at last all these', 'yielded to that one portentous something', { year: 1851 }, /imagination or fantasy/i, /many people believe that is false/i, 'Moby-Dick fancies not tripped by something'],
-    ['languor', 'I nearly sank to the ground through', 'and extreme weakness.', { year: 1818 }, /lack of energy|inactivity/i, /relaxed comfortable/i, 'Frankenstein languor and weakness'],
+    ['languor', 'I nearly sank to the ground through', 'and extreme weakness.', { year: 1818 }, /lack of (?:interest or )?energy|inactivity/i, /relaxed comfortable/i, 'Frankenstein languor and weakness'],
     ['contained', 'The first', 'strong spirits, and was handed to Queequeg', { year: 1851 }, /include or contain/i, /hold in restraint/i, 'Moby-Dick contained strong spirits'],
     ['bases', 'place us on the bottom, Close to the', 'of the rough-hewn rock', { year: 1321 }, /bottom or lowest part/i, /military/i, 'Divine Comedy bottom bases'],
     ['pass', 'He showed his written', 'granting permission to enter.', { year: 1851 }, /written leave|permission|authorization/i, /mountains/i, '1851 written pass not forced to mountain pass'],
+    ['passes', 'not strictly confined to a single subject, but', 'from one to another with the natural freedom of conversation.', { year: -370 }, /go across or through|move past/i, /\(sports\)|throwing the ball/i, 'Phaedrus passes from one to another'],
+    ['passes', 'The road', 'from one valley to another.', { year: 1850 }, /go across or through|move past/i, /\(sports\)|throwing the ball/i, '1850 road passes from one valley to another'],
+    ['awful', 'by an', 'and unspeakable intimation with his twisted hand', { year: 1851 }, /causing fear or dread/i, /exceptionally bad/i, 'Moby-Dick awful and unspeakable'],
+    ['wit', 'His', 'was in his own power', { year: 1841 }, /mental ability/i, /evoke laughter/i, 'Emerson wit in his own power'],
+    ['running', 'The', 'of the business wore him out.', { year: 1850 }, /administering or being in charge/i, /traveling on foot/i, '1850 running of the business'],
+    ['running', 'The', 'of the farm took all his strength.', { year: 1850 }, /administering or being in charge/i, /traveling on foot/i, '1850 running of the farm'],
+    ['running', 'The', 'of the house fell to her.', { year: 1850 }, /administering or being in charge/i, /traveling on foot/i, '1850 running of the house'],
+    ['running', 'The', 'of an inn kept him busy.', { year: 1850 }, /administering or being in charge/i, /traveling on foot/i, '1850 running of an inn'],
     ['coffer', 'A gilded', 'recessed into the domed ceiling.', { year: 1851 }, /sunken panel.*ceiling or dome/i, /chest/i, '1851 ceiling coffer'],
     ['wit', 'His sharp', 'provoked laughter across the table.', { year: 1818 }, /evoke laughter/i, /mental ability/i, '1818 wit with laughter'],
     ['let', 'He served a', 'that struck the tennis net.', { year: 1900 }, /serve that strikes the net/i, /hindrance|retarding/i, '1900 tennis let'],
+    ['dole', 'a weekly', 'of bread and coals', { year: 1788 }, /share of money or food or clothing/i, /grief|sorrow/i, '1788 weekly dole of bread and coals'],
     ['dole', 'He received his weekly', 'of food and clothing from the parish charity.', { year: 1790 }, /share of money or food or clothing/i, /grief|sorrow/i, '1790 charity dole'],
+    ['physic', 'A vigorous', 'cleared his bowels.', { year: 1790 }, /purging medicine|bowels/i, /science of medicine/i, '1790 physic cleared his bowels'],
   ];
   const misses = [];
   for (const [word, before, after, opts, expectRe, forbidRe, note] of cases) {

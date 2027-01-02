@@ -320,7 +320,7 @@ const ANACHRONISMS = [
   // American football, baseball (<= 1920)
   [1920, /\((?:baseball|american football)\)|\b(?:football team|baseball diamond|ballplayer|pitcher stands|touching all four bases|advancing the ball by running|pitched ball into fair territory|end of an inning|on base at the end|home plate|base hit|strikeout|outfielder|shortstop|fastball)\b/i, /\b(?:baseball|football|pitcher|inning|touchdown|quarterback|batter)\b/i],
   // Golf, lawn tennis / table tennis (<= 1900)
-  [1900, /\b(?:golfer|golf shot|golf ball|tennis or table tennis|tie in tennis|hitting a golf)\b/i, /\b(?:golf|golfer|tennis|racket|racquet|court)\b/i],
+  [1900, /\b(?:golfer|golf shot|golf ball|golf or tennis|tennis or table tennis|tie in tennis|hitting a golf)\b/i, /\b(?:golf|golfer|tennis|racket|racquet|court)\b/i],
   // Motor vehicles / automobiles / motorboats (<= 1900)
   [1900, /\b(?:motor vehicles?|automobiles?|motorboat|police car|car in which policemen|car\b.*engine)\b/i, /\b(?:motor|automobile|garage|petrol|gasoline)\b/i],
   // Telephone (<= 1875)

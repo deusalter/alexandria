@@ -379,6 +379,17 @@ export function inferPos(word, before, after, can, hasPos, opts = null) {
         && (next === 'to' || PREPS.has(next) || TO_OBJ.has(next) || DET.has(next) || PRON.has(next) || ADV_AFTER.has(next) || INTRANS_AFTER.has(next) || /(?:ing)$/.test(next) || (next.endsWith('ly') && hasPos(next, 'r')))) {
       return { pos: 'verb', sure: false };
     }
+    // 3rd-person singular finite verb in pre-1950 books ("The road passes from one valley to another",
+    // "not strictly confined to a single subject, but passes from one to another").
+    const thirdSingVerb = oldBook && w.length > 3 && w.endsWith('s') && !/(?:ss|us|is|ous)$/.test(w);
+    if (thirdSingVerb && !hasComma && next && next !== 'of' && (PREPS.has(next) || next === 'to' || ADV_AFTER.has(next) || INTRANS_AFTER.has(next) || PERSON_OBJ.has(next) || REFLEXIVE.has(next))) {
+      if (tokens.length === 2 && DET.has(prev2) && !CLOSED.has(prev) && !prev.endsWith('s') && hasPos(prev, 'n') && !hasPos(prev, 'a')) {
+        return { pos: 'verb', sure: false };
+      }
+      if ((prev === 'but' || ((prev === 'and' || prev === 'or') && /,\s*(?:and|or)\s*$/i.test(rawBefore))) && (!prev2 || !prev2.endsWith('s'))) {
+        return { pos: 'verb', sure: false };
+      }
+    }
   }
 
   return { pos: null, sure: false };
