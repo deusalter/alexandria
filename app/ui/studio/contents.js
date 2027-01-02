@@ -125,10 +125,6 @@ export function makeContents(o) {
   const written = new Set(); el.addEventListener('input', (e) => { if (e.target !== notes.search) written.add(e.target); }); el.addEventListener('change', (e) => written.delete(e.target), true);
   const clearCardWritten = () => { for (const x of [...written]) if (card.contains(x)) written.delete(x); };
   const commit = (idle = false) => { for (const x of [...written]) { if (idle && x === document.activeElement) continue; written.delete(x); x.dispatchEvent(new Event('change')); } };
-  const onPageHide = () => commit();
-  const onVis = () => { if (document.visibilityState === 'hidden') commit(); };
-  addEventListener('pagehide', onPageHide);
-  document.addEventListener('visibilitychange', onVis);
 
   function renderSwitcher() {
     const all = o.projects?.() || [], curId = o.msId;

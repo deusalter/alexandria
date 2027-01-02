@@ -454,12 +454,39 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
     paint();
   }
   const near = (pos, dir) => (dir < 0 ? blocks.findLastIndex(b => b.end <= pos) : blocks.findIndex(b => b.start >= pos));
+  function openEdgeProp(blockIndex, fromEnd = false) {
+    if (blocks[blockIndex]?.kind !== 'front') return false;
+    const frontEl = el.children[blockIndex];
+    const all = frontEl ? [...frontEl.querySelectorAll('.md-prop')] : [];
+    const dir = fromEnd ? -1 : 1;
+    for (let j = fromEnd ? all.length - 1 : 0; j >= 0 && j < all.length; j += dir) {
+      if (editProp(blockIndex, all[j])) return true;
+    }
+    return false;
+  }
+  function enterFirstBody(atEndOfBlock = true) {
+    const i = blocks.findIndex((b, idx) => b.kind !== 'front' && !el.querySelector(`:scope > [data-i="${idx}"].is-name`));
+    if (i < 0) atEnd();
+    else enter(i, atEndOfBlock ? blocks[i].end - blocks[i].start : 0);
+  }
   /** Out of this block into the one above or below it. */
   function step(dir) {
     const { start, end, box } = open,
       x = caretSpot(box, box.selectionStart).x;
     close();
-    const i = near(dir < 0 ? start : end, dir);
+    let i = near(dir < 0 ? start : end, dir);
+    while (i >= 0) {
+      if (blocks[i].kind === 'front') {
+        if (openEdgeProp(i, dir < 0)) return;
+        i = near(dir < 0 ? blocks[i].start : blocks[i].end, dir);
+        continue;
+      }
+      if (dir < 0 && i > 0 && blocks[i - 1]?.kind === 'front' && el.children[i]?.classList.contains('is-name')) {
+        i = near(blocks[i].start, -1);
+        continue;
+      }
+      break;
+    }
     if (i < 0) {
       if (dir > 0) atEnd();
       else ctx.up && ctx.up();
@@ -496,7 +523,7 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       const i = blocks.findLastIndex(b => b.end <= open.start);
       if (i < 0) return;
       e.preventDefault();
-      if (blocks[i].kind === 'table') return step(-1); // it would be words of its last line
+      if (blocks[i].kind === 'table' || blocks[i].kind === 'front') return step(-1); // it would be words of its last line
       const from = blocks[i].end,
         to = open.start;
       close();
@@ -610,8 +637,16 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       if (move) {
         const frontEl = el.children[blockIndex];
         const all = frontEl ? [...frontEl.querySelectorAll('.md-prop')] : [];
-        const nextIdx = all.findIndex(p => p.dataset.propKey === key) + move;
-        if (all[nextIdx]) editProp(blockIndex, all[nextIdx]);
+        const curIdx = all.findIndex(p => p.dataset.propKey === key);
+        let moved = false;
+        for (let j = curIdx + move; j >= 0 && j < all.length; j += move) {
+          if (editProp(blockIndex, all[j])) { moved = true; break; }
+        }
+        if (!moved) {
+          if (move > 0) enterFirstBody(false);
+          else if (ctx.up) ctx.up();
+          else el.focus({ preventScroll: true });
+        }
       } else if (pendingPropKey) {
         const nextKey = pendingPropKey;
         pendingPropKey = null;
@@ -631,6 +666,8 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); finish(true, 0, true); }
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false, 0, true); }
       else if (e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); finish(true, e.shiftKey ? -1 : 1); }
+      else if (e.key === 'ArrowDown' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); e.stopPropagation(); finish(true, 1); }
+      else if (e.key === 'ArrowUp' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); e.stopPropagation(); finish(true, -1); }
       else if (e.key === 'F2') {
         e.preventDefault(); e.stopPropagation();
         finish(true);
@@ -674,6 +711,15 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
   });
   el.addEventListener('mousedown', e => {
     if (activeProp) {
+      const rawBtn = e.target.closest?.('.md-props-raw');
+      if (rawBtn) {
+        e.preventDefault();
+        const idx = activeProp.blockIndex;
+        activeProp.finish(true);
+        const fb = blocks[idx];
+        if (fb && fb.kind === 'front') edit(fb, 0, el.children[idx]);
+        return;
+      }
       const nextProp = e.target.closest?.('.md-prop');
       if (nextProp && nextProp.dataset.propKey && nextProp.dataset.propKey !== activeProp.key && !e.target.closest('a, button, input')) {
         pendingPropKey = nextProp.dataset.propKey;
@@ -1408,13 +1454,12 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       const index = blocks.findLastIndex(b => moved(b.start) <= at);
       return el.querySelector(':scope > [data-i="' + index + '"]')?.getBoundingClientRect().top;
     },
-    start() {
+    start({ front = false } = {}) {
       const begin = next?.src === src ? next.to : null;
       next = null;
       if (begin != null) return write(begin);
-      const i = blocks.findIndex((b, idx) => b.kind !== 'front' && !el.querySelector(`:scope > [data-i="${idx}"].is-name`));
-      if (i < 0) atEnd();
-      else enter(i, blocks[i].end - blocks[i].start);
+      if (front && openEdgeProp(0, false)) return;
+      enterFirstBody(true);
     },
     set(t) {
       src = plain(t);

@@ -6,7 +6,7 @@ import { afterYou, emit, on } from '../bus.js';
 import { h, orWords } from '../dom.js';
 import { inSight, putBack, recall } from '../in-sight.js';
 import { keyed } from '../commands.js';
-import { announce, clearToast, nothing, toast } from '../pieces.js';
+import { announce, clearToast, nothing, nowhere, toast } from '../pieces.js';
 import { go, guardAutoScroll, isAutoPicked, placeName, replace } from '../router.js';
 import { capitals } from '../script.js';
 import { state } from '../state.js';
@@ -31,6 +31,7 @@ import { linksOf, placeAfter, placeIn, renderEmbed, spotAt, writtenBase } from '
 import { noteNames } from './link-names.js';
 import { outline } from './outline.js';
 import { restoreRemoval } from './choose.js';
+import { mergeText } from './merge.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, OPEN, useAsTemplate, withName } from './templates.js';
 import { failed } from './undo.js';
@@ -803,6 +804,7 @@ export async function note(P, at) {
         fit();
       }
       nowOpen()?.redrawColumn?.(false);
+      if (nowhere()) (P.page.isConnected ? title : nowOpen()?.page?.querySelector('.ns-title, .sheet'))?.focus({ preventScroll: true });
       const undo = async () => {
         if (refused || P.path !== to) return;
         if (P.page.isConnected) await write();
@@ -839,6 +841,10 @@ export async function note(P, at) {
           nowOpen()?.redrawColumn?.(true);
         }
         toast('Put back.');
+        if (nowhere()) {
+          if (P.page.isConnected && title.isConnected) title.focus({ preventScroll: true });
+          else nowOpen()?.page?.querySelector('.ns-title, .sheet')?.focus({ preventScroll: true });
+        }
       };
       (P.page.isConnected ? inTurn(undo) : undo()).catch(failed);
     };
@@ -921,12 +927,17 @@ export async function note(P, at) {
   title.addEventListener('focus', () => { titleEdited = false; });
   title.addEventListener('input', () => { keepaliveSent = null; titleEdited = true; fit(); nameIn(); });
   title.addEventListener('keydown', e => {
-    if (e.key === 'Enter' || (e.key === 'ArrowDown' && title.selectionStart === title.value.length)) {
+    const down = e.key === 'ArrowDown' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && (
+      title.selectionStart === title.value.length ||
+      (!title.value.slice(title.selectionEnd).includes('\n') && title.scrollHeight <= (parseFloat(getComputedStyle(title).lineHeight) || 32) * 1.6)
+    );
+    if (e.key === 'Enter' || down) {
       e.preventDefault();
-      body.start();
+      body.start(down ? { front: true } : undefined);
     } else if (e.key === 'Escape') {
+      e.preventDefault();
       unnamed();
-      title.blur();
+      body.el.focus({ preventScroll: true });
     }
   });
   title.addEventListener('blur', () => { titleEdited = false; inTurn(() => rename(true)); });

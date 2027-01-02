@@ -8,7 +8,7 @@ import { closeArchiveIndex } from '../server/index-db.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { dryRunObsidianVault, importObsidianVault } from '../server/notes/obsidian.mjs';
 import { templatePlaces } from '../server/notes/obsidian-scan.mjs';
-import { listTemplates, renderTemplateText, saveTemplate, trashTemplate } from '../server/notes/templates.mjs';
+import { createTemplate, getTemplate, listTemplates, renderSavedTemplate, renderTemplateText, restoreTemplate, saveTemplate, trashTemplate } from '../server/notes/templates.mjs';
 
 let failed = 0;
 const check = async (name, fn) => {
@@ -154,6 +154,74 @@ try {
     for (const [name, said] of Object.entries(bad)) {
       const v = put(path.join(tmp, 'bad-' + name), { '.obsidian/templates.json': said, 'Templates/A.md': 'x\n', 'Notes/B.md': 'y\n' });
       assert.deepEqual((await dryRunObsidianVault(archive, { vaultPath: v })).folders.map(f => f.suggest), ['notes', 'notes'], name);
+    }
+  });
+  await check('a template brought in from Obsidian with default: true does not become the default until chosen', async () => {
+    const a = path.join(tmp, 'default-archive');
+    fs.mkdirSync(a);
+    try {
+      await createTemplate(a, { name: 'Mine', kind: 'note', content: 'My default note\n', isDefault: true });
+      const NOTE_TPL = '---\ndefault: true\ntags: [imported]\n---\nImported note\n';
+      const DAY_TPL = '---\ndefault: yes\n---\nImported day\n';
+      const CONFLICT_TPL = '---\ndefault: true\n---\nConflict copy\n';
+      const v = put(path.join(tmp, 'default-vault'), {
+        '.obsidian/templates.json': '{"folder":"Meta/Forms"}',
+        '.obsidian/daily-notes.json': '{"template":"Meta/Forms/DefaultDay"}',
+        'Meta/Forms/DefaultNote.md': NOTE_TPL,
+        'Meta/Forms/DefaultDay.md': DAY_TPL,
+        'Meta/Forms/Mine.md': CONFLICT_TPL,
+      });
+      const d = await dryRunObsidianVault(a, { vaultPath: v });
+      const report = await importObsidianVault(a, { vaultPath: v, folders: proposed(d) });
+      assert.equal(report.errors.length, 0);
+      assert.equal(report.conflicts.length, 1);
+      const conflictId = report.conflicts[0].kept.replace(/^templates\//, '');
+
+      // Imported template files stay verbatim byte for byte on disk.
+      assert.equal(fs.readFileSync(path.join(a, 'templates/note/DefaultNote.md'), 'utf8'), NOTE_TPL);
+      assert.equal(fs.readFileSync(path.join(a, 'templates/day/DefaultDay.md'), 'utf8'), DAY_TPL);
+      assert.equal(fs.readFileSync(path.join(a, report.conflicts[0].kept), 'utf8'), CONFLICT_TPL);
+
+      // None of the imported templates becomes default; the user's own default remains.
+      const listed = (await listTemplates(a)).templates;
+      const byId = Object.fromEntries(listed.map(t => [t.id, t]));
+      assert.equal(byId['note/Mine.md'].isDefault, true);
+      assert.equal(byId['note/DefaultNote.md'].isDefault, false);
+      assert.equal(byId['day/DefaultDay.md'].isDefault, false);
+      assert.equal(byId[conflictId].isDefault, false);
+      assert.equal((await getTemplate(a, 'note/DefaultNote.md')).isDefault, false);
+      assert.equal((await getTemplate(a, 'day/DefaultDay.md')).isDefault, false);
+      assert.equal((await renderSavedTemplate(a, { kind: 'note' })).template?.id, 'note/Mine.md');
+      assert.equal((await renderSavedTemplate(a, { kind: 'day' })).template, null);
+
+      // Editing page content or renaming an unchosen imported template still does not make it default.
+      const edited = await saveTemplate(a, 'note/DefaultNote.md', { page: '---\ntags: [imported]\n---\nEdited imported\n' });
+      assert.equal(edited.isDefault, false);
+      const renamed = await saveTemplate(a, 'day/DefaultDay.md', { name: 'Daily Imported' });
+      assert.equal(renamed.id, 'day/Daily Imported.md');
+      assert.equal(renamed.isDefault, false);
+      assert.equal((await renderSavedTemplate(a, { kind: 'day' })).template, null);
+
+      // Trashing and restoring an unchosen imported template (even to a numbered sibling) keeps it non-default.
+      const trashed = await trashTemplate(a, 'day/Daily Imported.md');
+      await createTemplate(a, { name: 'Daily Imported', kind: 'day', content: 'Fresh day\n' });
+      const restored = await restoreTemplate(a, trashed.trashedTo);
+      assert.equal(restored.id, 'day/Daily Imported 2.md');
+      assert.equal(restored.isDefault, false);
+      assert.equal((await renderSavedTemplate(a, { kind: 'day' })).template, null);
+
+      // Explicitly choosing the imported template as default works and survives a later re-import.
+      const chosen = await saveTemplate(a, 'note/DefaultNote.md', { isDefault: true });
+      assert.equal(chosen.isDefault, true);
+      assert.equal((await getTemplate(a, 'note/Mine.md')).isDefault, false);
+      assert.equal((await renderSavedTemplate(a, { kind: 'note' })).template?.id, 'note/DefaultNote.md');
+      const d2 = await dryRunObsidianVault(a, { vaultPath: v });
+      await importObsidianVault(a, { vaultPath: v, folders: proposed(d2) });
+      assert.equal((await getTemplate(a, 'note/DefaultNote.md')).isDefault, true);
+      assert.equal((await renderSavedTemplate(a, { kind: 'note' })).template?.id, 'note/DefaultNote.md');
+    } finally {
+      await closeNoteIndex(a);
+      await closeArchiveIndex(a);
     }
   });
 } finally {
