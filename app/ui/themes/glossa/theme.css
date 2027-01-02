@@ -595,8 +595,8 @@ html[data-nav="left"][data-theme=glossa] #head {
 }
 html[data-nav="left"][data-theme=glossa] #places { border-bottom-color: transparent; }
 html[data-nav="left"][data-theme=glossa] #tools { border-top-color: transparent; }
-html[data-nav="left"][data-theme=glossa] #places .place.here { color: var(--accent); font-style: italic; background: transparent; }
-html[data-nav="left"][data-theme=glossa] #places .place.here::after { display: none; }
+html[data-nav="left"][data-theme=glossa] #places :is(.place, .rail-morning).here { color: var(--accent); font-style: italic; background: transparent; }
+html[data-nav="left"][data-theme=glossa] #places :is(.place, .rail-morning).here::after { display: none; }
 @media (forced-colors: active) {
-  html[data-nav="left"][data-theme=glossa] #places .place.here::after { display: block; }
+  html[data-nav="left"][data-theme=glossa] #places :is(.place, .rail-morning).here::after { display: block; }
 }

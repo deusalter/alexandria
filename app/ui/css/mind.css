@@ -118,6 +118,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nts .mk-you { color: inherit; font-style: normal; }
 .nt-col { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); min-height: 0; }
 .nc-top { display: flex; align-items: center; height: var(--action-h); margin-top: var(--s-3); border-bottom: 1px solid var(--rule); }
+.nc-top .nc-new { flex: none; font-weight: 500; }
 .nc-top .mbt:last-child { margin-right: calc(-1 * var(--s-3)); }
 .nc-top:focus-within { border-color: var(--focus, var(--accent)); }
 .nc-find { flex: 1; min-width: 0; border: 0; background: none; color: inherit; font: var(--t-3)/1 var(--f-label); padding: 0; height: 100%; }
