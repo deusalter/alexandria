@@ -81,10 +81,12 @@ export function makePlanCards(o) {
       watchingAway = true;
       document.addEventListener('focusin', onAwayFocus, true);
       document.addEventListener('pointerdown', onAwayPointer, true);
+      document.addEventListener('wheel', onAwayWheel, { capture: true, passive: true });
     } else if (!need && watchingAway) {
       watchingAway = false;
       document.removeEventListener('focusin', onAwayFocus, true);
       document.removeEventListener('pointerdown', onAwayPointer, true);
+      document.removeEventListener('wheel', onAwayWheel, { capture: true });
     }
   }
 
@@ -110,6 +112,13 @@ export function makePlanCards(o) {
     const t = e.target;
     if (!t) return;
     noteMovedAway(t);
+  }
+
+  function onAwayWheel(e) {
+    if (!e || (!e.deltaY && !e.deltaX) || loadState === 'loaded') return;
+    pendingFocus.clear();
+    stopKeyCapture({ flushToKeeper: true });
+    syncAwayWatch();
   }
 
   function stopKeyCapture({ flushToKeeper = false } = {}) {

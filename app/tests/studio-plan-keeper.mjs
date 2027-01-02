@@ -561,11 +561,12 @@ await check('pre-read queued plan letters survive leaving, failed reads with bac
   releaseRead();
   await readP;
   await Promise.resolve();
-  assert.equal(mem.size, 0, 'stored pending key cleared once read folded letters into keeper draft');
+  assert.equal(mem.size, 1, 'stored pending key stays in browser storage until PUT succeeds on disk');
   assert.equal(srv.pending.length, 1, 'PUT fired immediately after read when user left');
   assert.equal(srv.pending[0].payload.plan, 'Hold the sluice. Watch the lanterns.');
   srv.deliver(0, 'normal');
   assert.equal(await settleP, true, 'settle resolves true once combined plan is saved');
+  assert.equal(mem.size, 0, 'stored pending key cleared only after PUT succeeded on disk');
   assert.equal(srv.getRaw('ms-slow', 2).plan, 'Hold the sluice. Watch the lanterns.');
 
   // 2. Failed GET /plans while away preserves pendingText, schedules backoff retry, and saves once read succeeds
@@ -614,6 +615,82 @@ await check('pre-read queued plan letters survive leaving, failed reads with bac
   assert.equal(rec.how, 'sent', 'new window recovered and saved pre-reload typed letters');
   assert.equal(mem.size, 0, 'storage cleared after recovery');
   assert.equal(srv.getRaw('ms-rel', 3).plan, 'Existing plan. Typed before reload.');
+
+  // 4. Letters typed while a recovery read is in flight survive if that recovery read fails
+  const kPrev = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: fakeStorage });
+  srv.otherWrite('ms-rec-fail', 2, 'Base plan.');
+  kPrev.queuePending('ms-rec-fail', 2, ' Old reload.', { send: srv.send });
+  const kCur = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: fakeStorage });
+  const storedRecFail = kCur.storedPendingEntries(fakeStorage);
+  assert.equal(storedRecFail.length, 1);
+  let rejectRecRead;
+  let recReadStarted;
+  const recReadBegan = new Promise((r) => { recReadStarted = r; });
+  let shouldRecReadFail = true;
+  const recFailApi = (method, url, payload) => {
+    if (method === 'GET') {
+      if (shouldRecReadFail) {
+        return new Promise((_resolve, reject) => {
+          rejectRecRead = () => { const e = new Error('Server offline'); e.status = 500; reject(e); };
+          recReadStarted();
+        });
+      }
+      return Promise.resolve({ plans: { '02': srv.getRaw('ms-rec-fail', 2) }, emptyRev: srv.EMPTY_REV });
+    }
+    const p = srv.send('ms-rec-fail', 2, payload);
+    queueMicrotask(() => srv.deliver(0, 'normal'));
+    return p;
+  };
+  const recFailP = kCur.recoverStoredPending(storedRecFail[0].key, { api: recFailApi, local: fakeStorage });
+  await recReadBegan;
+  // While the recovery GET is slow, the user types more for the same chapter
+  kCur.queuePending('ms-rec-fail', 2, ' Fresh typed.', {
+    read: () => recFailApi('GET'),
+    send: (id, n, payload) => recFailApi('PUT', '', payload),
+  });
+  rejectRecRead();
+  const recFailRes = await recFailP;
+  assert.equal(recFailRes.how, 'no', 'failed recovery read reports no');
+  assert.equal(kCur.hasUnsaved('ms-rec-fail'), true, 'freshly typed letters stay unsaved after failed recovery read');
+  assert.equal(kCur.pendingTextOf('ms-rec-fail', 2), ' Fresh typed.', 'freshly typed letters stay in memory');
+  const allStoredText = [...mem.values()].join(' ');
+  assert.ok(allStoredText.includes(' Old reload.'), 'older recovered letters stayed in storage');
+  assert.ok(allStoredText.includes(' Fresh typed.'), 'freshly typed letters were persisted to storage');
+  // Once the server recovers, both old and fresh letters land behind the plan and storage empties
+  shouldRecReadFail = false;
+  assert.equal(await kCur.settle('ms-rec-fail'), true, 'later settle saves both old and fresh letters');
+  assert.equal(srv.getRaw('ms-rec-fail', 2).plan, 'Base plan. Old reload. Fresh typed.');
+  assert.equal(mem.size, 0, 'storage cleared once both sets of letters are on disk');
+
+  // 5. Recovered letters stay in storage if GET succeeds and PUT fails, surviving window shut until save succeeds
+  const kPutOld = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: fakeStorage });
+  srv.otherWrite('ms-put-fail', 4, 'Stone quay.');
+  kPutOld.queuePending('ms-put-fail', 4, ' Keep until saved.', { send: srv.send });
+  const kPutMid = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: fakeStorage });
+  const storedPutFail = kPutMid.storedPendingEntries(fakeStorage);
+  assert.equal(storedPutFail.length, 1);
+  let failPut = true;
+  const putFailApi = (method, url, payload) => {
+    if (method === 'GET') return Promise.resolve({ plans: { '04': srv.getRaw('ms-put-fail', 4) }, emptyRev: srv.EMPTY_REV });
+    const p = srv.send('ms-put-fail', 4, payload);
+    queueMicrotask(() => srv.deliver(0, failPut ? '500' : 'normal'));
+    return p;
+  };
+  const putFailRes = await kPutMid.recoverStoredPending(storedPutFail[0].key, { api: putFailApi, local: fakeStorage });
+  assert.equal(putFailRes.how, 'no', 'failed PUT during recovery reports no');
+  assert.equal(srv.getRaw('ms-put-fail', 4).plan, 'Stone quay.', 'disk still has old plan after 500');
+  assert.equal(mem.size, 1, 'recovered letters stay in storage when PUT fails');
+  assert.ok([...mem.values()][0].includes(' Keep until saved.'), 'storage still carries the recovered letters');
+
+  // Simulate shutting the window right after the failed PUT: a brand-new keeper recovers and saves them
+  failPut = false;
+  const kAfterShut = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel, storage: fakeStorage });
+  const afterShutEntries = kAfterShut.storedPendingEntries(fakeStorage);
+  assert.equal(afterShutEntries.length, 1, 'new window after shut still sees unsaved recovered letters');
+  const afterShutRes = await kAfterShut.recoverStoredPending(afterShutEntries[0].key, { api: putFailApi, local: fakeStorage });
+  assert.equal(afterShutRes.how, 'sent', 'new window saves recovered letters once PUT succeeds');
+  assert.equal(srv.getRaw('ms-put-fail', 4).plan, 'Stone quay. Keep until saved.');
+  assert.equal(mem.size, 0, 'storage cleared only after PUT confirmed letters are on disk');
 });
 
 console.log(`${passed + failed} checks, failed: ${failed}`);

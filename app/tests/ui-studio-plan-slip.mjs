@@ -780,6 +780,52 @@ await studioSuite(({ t, check, open, here, within }) => [
     await pReload.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved-plans ')));
     await pReload.close();
 
+    // 5. Scrolling away by the wheel alone while the plan is being read keeps scroll and focus where you went
+    const longText = Array.from({ length: 65 }, (_, i) =>
+      `Paragraph ${i + 1}: The outer weir kept its slow current along the wet granite.`
+    ).join('\n\n');
+    const aLong = await t.archive({
+      title: 'The Long Weir',
+      kind: 'novel',
+      chapters: [{ n: 1, title: 'The Weir', text: longText }],
+    });
+    const longPlansDir = path.join(aLong.dir, 'manuscripts', t.MS, 'plans');
+    fs.mkdirSync(longPlansDir, { recursive: true });
+    fs.writeFileSync(path.join(longPlansDir, '01-the-weir.md'), '---\nstatus: planned\n---\nKeep the lamps lit.\n', 'utf8');
+
+    const pWheel = t.watch(await ctx.newPage());
+    let releaseWheel;
+    let wheelSeen;
+    const wheelRequested = new Promise((r) => { wheelSeen = r; });
+    const holdWheel = new Promise((r) => { releaseWheel = r; });
+    await pWheel.route(`**/api/manuscripts/${t.MS}/plans`, async (route) => {
+      if (route.request().method() === 'GET') {
+        wheelSeen();
+        await holdWheel;
+      }
+      await route.continue();
+    });
+    await pWheel.goto(`${aLong.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/01?panel=plan`, { timeout: 45000 });
+    await wheelRequested;
+    await pWheel.waitForSelector('.ch-plan-slot[data-chapter="1"].is-open.is-loading .ch-plan-wait:not([hidden])');
+    // Wheel-scroll down without clicking anywhere
+    const box = await pWheel.locator('.writing-page .cm-scroller').boundingBox();
+    await pWheel.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await pWheel.mouse.wheel(0, 1200);
+    await pWheel.waitForFunction(() => AX.state.page.view.scrollDOM.scrollTop > 400);
+    const scrolledY = await pWheel.evaluate(() => AX.state.page.view.scrollDOM.scrollTop);
+
+    const plansDone = pWheel.waitForResponse(
+      (res) => res.url().endsWith(`/api/manuscripts/${t.MS}/plans`) && res.request().method() === 'GET'
+    );
+    releaseWheel();
+    await plansDone;
+    await pWheel.waitForTimeout(250);
+    const afterY = await pWheel.evaluate(() => AX.state.page.view.scrollDOM.scrollTop);
+    ok(afterY > 400 && Math.abs(afterY - scrolledY) < 200, `wheel scroll stayed down after slow plan read (was ${scrolledY}, now ${afterY})`);
+    equal(await pWheel.evaluate(() => Boolean(document.activeElement?.matches('.ch-plan-text'))), false, 'answering plan read did not focus plan box after wheel scroll');
+    await pWheel.close();
+
     await ctx.close();
   }),
 ]);
