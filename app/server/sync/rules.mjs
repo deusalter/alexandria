@@ -32,7 +32,7 @@ import {
   maxPressStamp,
   parseStampMs,
   replayIncremental,
-  replayPresses,
+  replayPressesWithMeta,
   ruleKeyOf,
   sameChapterRule,
   withoutHiddenRules,
@@ -247,7 +247,7 @@ function mergeRulesSourcesInternal(rawDocs, journalPresses = [], { includeOpen =
   const pureState =
     projected && includeOpen
       ? projected
-      : replayPresses(allPresses, { includeOpen, alreadyCompacted: true });
+      : replayPressesWithMeta(allPresses, { includeOpen, alreadyCompacted: true });
   const maxUpdated = Math.max(0, ...docs.map((d) => parseStampMs(d.updated)));
   const doc = buildRulesDocFromPresses(allPresses, {
     allowedUnisolatedAgents: intersectAgents(docs),
@@ -255,7 +255,7 @@ function mergeRulesSourcesInternal(rawDocs, journalPresses = [], { includeOpen =
     updatedMs: maxUpdated,
     includeOpen,
     alreadyCompacted: true,
-    precomputedState: includeOpen ? pureState : null,
+    precomputedState: includeOpen ? { items: pureState.items, allow: pureState.allow } : null,
   });
 
   // Preserve crash-safety `staged` overlay only when reading a single staged main file alone
@@ -578,15 +578,16 @@ export async function commitRulesPresses(
 
   // Incremental replay when we already have the exact replayed state of `basePresses` and all new
   // presses carry stamps strictly above `maxPressStamp(basePresses)`.
-  let precomputedState = null;
+  let precomputedMeta = null;
   if (state.baseState && Array.isArray(state.basePresses)) {
     if (prepared.presses.length === 0) {
-      precomputedState = {
+      precomputedMeta = {
         items: [...state.baseState.items],
         allow: [...state.baseState.allow],
+        revoked: new Set(state.baseState.revoked || []),
       };
     } else if (prepared.presses[0].stamp > maxPressStamp(state.basePresses)) {
-      precomputedState = replayIncremental(state.baseState, prepared.presses, { alreadyNormalized: true });
+      precomputedMeta = replayIncremental(state.baseState, prepared.presses, { alreadyNormalized: true, returnMeta: true });
     }
   }
 
@@ -595,7 +596,7 @@ export async function commitRulesPresses(
     sharedNotesClosedOnce: shared,
     updatedMs: prepared.maxStamp,
     alreadyCompacted: true,
-    precomputedState,
+    precomputedState: precomputedMeta ? { items: precomputedMeta.items, allow: precomputedMeta.allow } : null,
   });
   const { file, serialized } = await writeRulesFile(archiveDir, doc, { updateMark, returnSerialized: true });
   prepared.commit();
@@ -612,7 +613,7 @@ export async function commitRulesPresses(
         hasUnreadableCopy: false,
         rules: doc,
         basePresses: doc.presses,
-        baseState: { items: doc.items, allow: doc.allow },
+        baseState: precomputedMeta || replayPressesWithMeta(doc.presses, { alreadyCompacted: true }),
         copies: [],
         copyDocs: [],
         mtimes: [Date.now()],
@@ -680,7 +681,7 @@ export async function commitRulesDiff(
   const basePresses = Array.isArray(state.basePresses)
     ? state.basePresses
     : extractPressesFromSources(readableDocs, readJournalMetaSync(archiveDir).presses, { mtimes: state.mtimes }).presses;
-  const baseState = state.baseState || replayPresses(basePresses, { alreadyCompacted: true });
+  const baseState = state.baseState || replayPressesWithMeta(basePresses, { alreadyCompacted: true });
   const baseMaxStamp = maxPressStamp(basePresses);
 
   const rawPresses = [];

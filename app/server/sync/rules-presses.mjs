@@ -180,6 +180,7 @@ export function normalizePress(raw) {
     ...(shared ? { shared } : {}),
     ...(fromRename ? { fromRename } : {}),
     ...(keepFromRename ? { keepFromRename } : {}),
+    ...(raw.op === 'allow' && raw.auto ? { auto: true } : {}),
   };
 }
 
@@ -222,7 +223,7 @@ function targetKeyOf(press) {
 
 /** Canonical unique string key for exact deduplication of a press. */
 export function pressKey(press) {
-  return `${press.stamp}|${press.op}|${press.computer}|${targetKeyOf(press)}|${press.fromRename || ''}|${press.keepFromRename ? press.keepFromRename.join(',') : ''}`;
+  return `${press.stamp}|${press.op}|${press.computer}|${targetKeyOf(press)}|${press.fromRename || ''}|${press.keepFromRename ? press.keepFromRename.join(',') : ''}${press.auto ? '|auto' : ''}`;
 }
 
 /**
@@ -231,9 +232,10 @@ export function pressKey(press) {
  * 2. non-rename (`0`) before `rename` (`1`) at equal stamp so closings travel with concurrent renames
  * 3. `depth` ascending (ancestor before descendant at equal stamp so parent+child snapshots preserve exceptions)
  * 4. `opRank`: open (0) < allow (1) < revoke (2) < close (3) < rename (4) — closed wins ties!
- * 5. `computer` ascending
- * 6. `targetKey` ascending
- * 7. `pressKey` ascending
+ * 5. automatic `allow` (`0`) before deliberate `allow` (`1`) at equal stamp
+ * 6. `computer` ascending
+ * 7. `targetKey` ascending
+ * 8. `pressKey` ascending
  */
 export function comparePress(a, b) {
   if (a.stamp !== b.stamp) return a.stamp - b.stamp;
@@ -246,6 +248,9 @@ export function comparePress(a, b) {
   const rA = OP_RANK[a.op] ?? 9;
   const rB = OP_RANK[b.op] ?? 9;
   if (rA !== rB) return rA - rB;
+  const autoA = a.auto ? 0 : 1;
+  const autoB = b.auto ? 0 : 1;
+  if (autoA !== autoB) return autoA - autoB;
   return cmpStr(a.computer, b.computer) || cmpStr(targetKeyOf(a), targetKeyOf(b)) || cmpStr(pressKey(a), pressKey(b));
 }
 
@@ -685,10 +690,22 @@ function applyRename(state, press) {
 }
 
 /** Apply one normalized press to `{ items, allow }`, returning the next `{ items, allow }`. */
-export function applyOnePress(state, press, { includeOpen = true } = {}) {
+export function applyOnePress(state, press, { includeOpen = true, revoked = null } = {}) {
   if (!includeOpen && (press.op === 'open' || press.op === 'allow')) return state;
 
   if (press.op === 'rename') {
+    if (revoked && revoked.size > 0) {
+      const { from, to, isFolder } = press;
+      const ownFrom = sameName(`${isFolder ? 'note-folder' : 'note'}:${from}`);
+      const ownTo = sameName(`${isFolder ? 'note-folder' : 'note'}:${to}`);
+      const prefF = isFolder && from ? sameName(`note-folder:${from}/`) : '';
+      const prefN = isFolder && from ? sameName(`note:${from}/`) : '';
+      for (const k of [...revoked]) {
+        if (k === ownFrom) revoked.add(ownTo);
+        else if (prefF && k.startsWith(prefF)) revoked.add(sameName(`note-folder:${to}/${k.slice(prefF.length)}`));
+        else if (prefN && k.startsWith(prefN)) revoked.add(sameName(`note:${to}/${k.slice(prefN.length)}`));
+      }
+    }
     return applyRename(state, press);
   }
 
@@ -723,6 +740,7 @@ export function applyOnePress(state, press, { includeOpen = true } = {}) {
 
   if (press.op === 'open') {
     const key = ruleKeyOf(press.ref);
+    if (revoked) revoked.delete(key);
     const keepSet = new Set(press.keepFromRename || []);
     const items = state.items.filter((x) => {
       if (matchesRule(x, press)) return false;
@@ -737,6 +755,23 @@ export function applyOnePress(state, press, { includeOpen = true } = {}) {
 
   if (press.op === 'allow') {
     const key = ruleKeyOf(press.ref);
+    if (press.auto) {
+      if (revoked?.has(key)) return state;
+      if (isFiled(press.ref)) {
+        const isFolder = press.ref.startsWith('note-folder:');
+        const rawRel = press.ref.slice(press.ref.indexOf(':') + 1);
+        const rel = rawRel === '.' ? '' : rawRel;
+        const withoutAutoScope = {
+          items: state.items.filter((x) => x.ref !== NOTE_SCOPES[0]),
+          allow: state.allow,
+        };
+        if (!evaluateAccess(withoutAutoScope, rel, { isFolder }).allowed) return state;
+      } else if (state.items.some((x) => matchesRule(x, press))) {
+        return state;
+      }
+    } else if (revoked) {
+      revoked.delete(key);
+    }
     const keepSet = new Set(press.keepFromRename || []);
     const items = state.items.filter((x) => {
       if (matchesRule(x, press)) return false;
@@ -756,6 +791,7 @@ export function applyOnePress(state, press, { includeOpen = true } = {}) {
 
   if (press.op === 'revoke') {
     // `revoke` ONLY removes from `allow` and NEVER touches `items`.
+    if (revoked) revoked.add(ruleKeyOf(press.ref));
     const allow = state.allow.filter((x) => !matchesAllowRule(x, press));
     return { items: state.items, allow };
   }
@@ -768,19 +804,37 @@ export function applyOnePress(state, press, { includeOpen = true } = {}) {
  * Exact equivalent of full `replayPresses` whenever all `addedPresses` have stamps strictly above
  * every press that produced `baseState`.
  */
-export function replayIncremental(baseState, addedPresses, { includeOpen = true, alreadyNormalized = false } = {}) {
+export function replayIncremental(baseState, addedPresses, { includeOpen = true, alreadyNormalized = false, returnMeta = false } = {}) {
   const sorted = alreadyNormalized ? addedPresses : compactPresses(addedPresses);
+  const revoked = new Set(baseState?.revoked || []);
   let state = {
     items: Array.isArray(baseState?.items) ? [...baseState.items] : [],
     allow: Array.isArray(baseState?.allow) ? [...baseState.allow] : [],
   };
   for (const press of sorted) {
-    state = applyOnePress(state, press, { includeOpen });
+    state = applyOnePress(state, press, { includeOpen, revoked });
+  }
+  const byRef = (a, b) => cmpStr(a.ref, b.ref);
+  const items = state.items.sort(byRef);
+  const allow = state.allow.sort(byRef);
+  return returnMeta ? { items, allow, revoked } : { items, allow };
+}
+
+/**
+ * Pure replay of a press set into `{ items, allow, revoked }` (internal metadata for incremental replay).
+ */
+export function replayPressesWithMeta(rawPresses, { includeOpen = true, alreadyCompacted = false } = {}) {
+  const sorted = alreadyCompacted ? rawPresses : compactPresses(rawPresses);
+  const revoked = new Set();
+  let state = { items: [], allow: [] };
+  for (const press of sorted) {
+    state = applyOnePress(state, press, { includeOpen, revoked });
   }
   const byRef = (a, b) => cmpStr(a.ref, b.ref);
   return {
     items: state.items.sort(byRef),
     allow: state.allow.sort(byRef),
+    revoked,
   };
 }
 
@@ -791,16 +845,8 @@ export function replayIncremental(baseState, addedPresses, { includeOpen = true,
  * `close` and `rename` presses are applied.
  */
 export function replayPresses(rawPresses, { includeOpen = true, alreadyCompacted = false } = {}) {
-  const sorted = alreadyCompacted ? rawPresses : compactPresses(rawPresses);
-  let state = { items: [], allow: [] };
-  for (const press of sorted) {
-    state = applyOnePress(state, press, { includeOpen });
-  }
-  const byRef = (a, b) => cmpStr(a.ref, b.ref);
-  return {
-    items: state.items.sort(byRef),
-    allow: state.allow.sort(byRef),
-  };
+  const { items, allow } = replayPressesWithMeta(rawPresses, { includeOpen, alreadyCompacted });
+  return { items, allow };
 }
 
 function listOf(list) {
@@ -851,6 +897,71 @@ function entryMatchesAny(entry, list, { isAllow = false } = {}) {
  * - If `doc.presses` is absent (older version or hand-written file), synthesizes presses from
  *   `doc.items`, `doc.allow`, and any legacy `doc.opened` / `doc.closed` maps at the file's time.
  */
+function isTopLevelFiledRef(ref) {
+  if (typeof ref !== 'string') return false;
+  if (ref.startsWith('note-folder:')) {
+    const rel = ref.slice('note-folder:'.length);
+    return Boolean(rel) && rel !== '.' && !rel.includes('/');
+  }
+  if (ref.startsWith('note:')) {
+    const rel = ref.slice('note:'.length);
+    return Boolean(rel) && !rel.includes('/');
+  }
+  return false;
+}
+
+/**
+ * For files from an earlier press-bearing build that wrote automatic `ensureSharedNotesClosedOnce`
+ * allowances without `auto: true`, recognize allowances emitted immediately after a computer's
+ * first `close all:linked-notes` press for top-level folders/notes that computer never closed.
+ */
+function markLegacyAutoAllows(presses) {
+  if (!Array.isArray(presses) || presses.length === 0) return { presses, changed: false };
+  if (presses.some((p) => p.op === 'allow' && p.auto)) return { presses, changed: false };
+
+  const byComputer = new Map();
+  for (let i = 0; i < presses.length; i += 1) {
+    const p = presses[i];
+    if (!byComputer.has(p.computer)) byComputer.set(p.computer, []);
+    byComputer.get(p.computer).push(i);
+  }
+
+  const autoIdx = new Set();
+  for (const indices of byComputer.values()) {
+    const closedBefore = new Set();
+    let scopePos = -1;
+    for (let k = 0; k < indices.length; k += 1) {
+      const p = presses[indices[k]];
+      if (p.op === 'close' && p.ref === NOTE_SCOPES[0]) {
+        scopePos = k;
+        break;
+      }
+      if (p.op === 'close') closedBefore.add(ruleKeyOf(p.ref));
+    }
+    if (scopePos < 0) continue;
+    let expectStamp = presses[indices[scopePos]].stamp + 1;
+    for (let k = scopePos + 1; k < indices.length; k += 1) {
+      const idx = indices[k];
+      const p = presses[idx];
+      if (p.stamp !== expectStamp) break;
+      if (p.op === 'revoke' && p.ref === 'note-folder:.') {
+        expectStamp += 1;
+        continue;
+      }
+      if (p.op === 'allow' && isTopLevelFiledRef(p.ref) && !closedBefore.has(ruleKeyOf(p.ref))) {
+        autoIdx.add(idx);
+        expectStamp += 1;
+        continue;
+      }
+      break;
+    }
+  }
+
+  if (!autoIdx.size) return { presses, changed: false };
+  const marked = presses.map((p, i) => (autoIdx.has(i) ? { ...p, auto: true } : p));
+  return { presses: compactPresses(marked), changed: true };
+}
+
 export function pressesFromDoc(doc, { mtimeMs = 0, computer = 'external', returnProjected = false } = {}) {
   if (!isObject(doc)) return returnProjected ? { presses: [], projected: null } : [];
   const docItems = listOf(doc.items);
@@ -860,7 +971,7 @@ export function pressesFromDoc(doc, { mtimeMs = 0, computer = 'external', return
 
   if (Array.isArray(doc.presses)) {
     const base = compactPresses(doc.presses);
-    const projected = replayPresses(base, { alreadyCompacted: true });
+    const projected = replayPressesWithMeta(base, { alreadyCompacted: true });
 
     // Exclude temporary crash-safety staging (`rulesAtBothNames`) from hand-edit diff detection.
     const stagedItems = Array.isArray(doc.staged?.items) ? new Set(doc.staged.items.map(ruleKeyOf)) : null;
@@ -879,6 +990,10 @@ export function pressesFromDoc(doc, { mtimeMs = 0, computer = 'external', return
     );
 
     if (!addedItems.length && !removedItems.length && !addedAllow.length && !removedAllow.length) {
+      if (doc.sharedNotesClosedOnce) {
+        const { presses: upgraded, changed } = markLegacyAutoAllows(base);
+        if (changed) return returnProjected ? { presses: upgraded, projected: null } : upgraded;
+      }
       return returnProjected ? { presses: base, projected } : base;
     }
 
@@ -951,7 +1066,10 @@ export function pressesFromDoc(doc, { mtimeMs = 0, computer = 'external', return
         })
       );
     }
-    const merged = compactPresses([...base, ...synthetic.filter(Boolean)]);
+    let merged = compactPresses([...base, ...synthetic.filter(Boolean)]);
+    if (doc.sharedNotesClosedOnce) {
+      merged = markLegacyAutoAllows(merged).presses;
+    }
     return returnProjected ? { presses: merged, projected: null } : merged;
   }
 
@@ -977,13 +1095,16 @@ export function pressesFromDoc(doc, { mtimeMs = 0, computer = 'external', return
       })
     );
   }
+  const hasAutoScope = Boolean(doc.sharedNotesClosedOnce) && docItems.some((x) => x.ref === NOTE_SCOPES[0]);
   for (const x of docAllow) {
+    const openedStamp = parseStampMs(x.openedAt);
+    const isLegacyAuto = hasAutoScope && openedStamp === 0 && isTopLevelFiledRef(x.ref);
     out.push(
       normalizePress({
         op: 'allow',
         ref: x.ref,
         computer,
-        stamp: parseStampMs(x.openedAt) || baseStamp,
+        stamp: openedStamp || baseStamp,
         kind: x.kind,
         label: x.label,
         added: x.added,
@@ -992,6 +1113,7 @@ export function pressesFromDoc(doc, { mtimeMs = 0, computer = 'external', return
         id: x.id,
         numbered: x.numbered,
         shared: x.shared,
+        ...(isLegacyAuto ? { auto: true } : {}),
       })
     );
   }

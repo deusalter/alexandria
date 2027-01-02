@@ -440,7 +440,7 @@ export async function ensureSharedNotesClosedOnce(archiveDir) {
     if (!closed) presses.push({ op: 'close', ref: SCOPES[0], kind: 'scope', label: '', added });
     if (doc.allow.some((x) => x.ref === everything)) presses.push({ op: 'revoke', ref: everything });
     for (const x of [...open.values()].sort(byRef)) {
-      presses.push({ op: 'allow', ref: x.ref, kind: x.kind, label: x.label, added: x.added });
+      presses.push({ op: 'allow', ref: x.ref, kind: x.kind, label: x.label, added: x.added, auto: true });
     }
     await commitRulesPresses(archiveDir, presses, { sharedNotesClosedOnce: true });
     rulesChanged.emit('change', archiveDir);
@@ -510,7 +510,7 @@ export async function closeNotesToCome(archiveDir, rels) {
     if (!closed) presses.push({ op: 'close', ref: SCOPES[0], kind: 'scope', label: '', added });
     if (doc.allow.some((x) => x.ref === everything)) presses.push({ op: 'revoke', ref: everything });
     for (const x of [...open.values()].sort(byRef)) {
-      presses.push({ op: 'allow', ref: x.ref, kind: x.kind, label: x.label, added: x.added });
+      presses.push({ op: 'allow', ref: x.ref, kind: x.kind, label: x.label, added: x.added, auto: true });
     }
     await commitRulesPresses(archiveDir, presses);
     rulesChanged.emit('change', archiveDir);

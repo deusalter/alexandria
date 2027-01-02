@@ -2055,6 +2055,159 @@ try {
     closeNoteIndex(pendA);
     closeNoteIndex(pendB);
   });
+
+  await check('first folder settings on two shared computers keep both folders set across all delivery forms, both orders, and older formats', async () => {
+    const deliveries = [
+      ['onedrive', 'exclusions-DESKTOP-AB12CDE.json'],
+      ['dropbox', "exclusions (Peer's conflicted copy 2026-06-01).json"],
+      ['main', 'exclusions.json'],
+    ];
+
+    const setupPair = async (prefix) => {
+      const dirA = path.join(root, `${prefix}-a`);
+      const dirB = path.join(root, `${prefix}-b`);
+      const appA = path.join(root, `${prefix}-appA`);
+      const appB = path.join(root, `${prefix}-appB`);
+      await ensureArchiveLayout(dirA);
+      await ensureArchiveLayout(dirB);
+      for (const [d, peer] of [[dirA, 'compB'], [dirB, 'compA']]) {
+        await atomicWriteJson(path.join(d, '.alexandria', 'peers', `${peer}.json`), { computer: peer });
+        await atomicWriteFile(path.join(d, 'memory', 'notes', 'Diary', 'secret.md'), '# Diary\n\nDiary words.\n', 'utf8');
+        await atomicWriteFile(path.join(d, 'memory', 'notes', 'Work', 'plan.md'), '# Work\n\nWork words.\n', 'utf8');
+        await atomicWriteFile(path.join(d, 'memory', 'notes', 'Notes', 'plain.md'), '# Notes\n\nNotes words.\n', 'utf8');
+      }
+      return { dirA, dirB, appA, appB };
+    };
+
+    // 1. Both computers on current version: all 3 delivery forms, both sync orders (A->B->A and B->A->B).
+    for (const [label, fileName] of deliveries) {
+      for (const order of ['A-to-B-first', 'B-to-A-first']) {
+        const { dirA, dirB, appA, appB } = await setupPair(`first-shared-${label}-${order}`);
+        const rulesA = path.join(dirA, 'privacy', 'exclusions.json');
+        const rulesB = path.join(dirB, 'privacy', 'exclusions.json');
+
+        // B sets Diary first, then A sets Work before either has synced.
+        process.env.ALEXANDRIA_APP_DATA = appB;
+        await setFolderAgentAccess(dirB, 'Diary', false);
+        await new Promise((r) => setTimeout(r, 15));
+        process.env.ALEXANDRIA_APP_DATA = appA;
+        await setFolderAgentAccess(dirA, 'Work', false);
+
+        const docAText = await fs.readFile(rulesA, 'utf8');
+        const docBText = await fs.readFile(rulesB, 'utf8');
+
+        if (order === 'A-to-B-first') {
+          // Give B A's file and sync, then give A the result and sync.
+          process.env.ALEXANDRIA_APP_DATA = appB;
+          await atomicWriteFile(path.join(dirB, 'privacy', fileName), docAText, 'utf8');
+          await reconcileSyncArchive(dirB, { autoMerge: true, cleanCache: false, force: true });
+          const mergedFromB = await fs.readFile(rulesB, 'utf8');
+          process.env.ALEXANDRIA_APP_DATA = appA;
+          await atomicWriteFile(path.join(dirA, 'privacy', fileName), mergedFromB, 'utf8');
+          await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
+        } else {
+          // Give A B's file and sync, then give B the result and sync.
+          process.env.ALEXANDRIA_APP_DATA = appA;
+          await atomicWriteFile(path.join(dirA, 'privacy', fileName), docBText, 'utf8');
+          await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
+          const mergedFromA = await fs.readFile(rulesA, 'utf8');
+          process.env.ALEXANDRIA_APP_DATA = appB;
+          await atomicWriteFile(path.join(dirB, 'privacy', fileName), mergedFromA, 'utf8');
+          await reconcileSyncArchive(dirB, { autoMerge: true, cleanCache: false, force: true });
+        }
+
+        for (const [side, dir, appData] of [['A', dirA, appA], ['B', dirB, appB]]) {
+          process.env.ALEXANDRIA_APP_DATA = appData;
+          assert.equal(await isFolderAllowedForAgents(dir, 'Diary'), false, `${label}/${order}/${side}: Diary stays set`);
+          assert.equal(await isNoteAllowedForAgents(dir, 'Diary/secret.md'), false, `${label}/${order}/${side}: Diary/secret.md stays set`);
+          assert.equal(await isFolderAllowedForAgents(dir, 'Work'), false, `${label}/${order}/${side}: Work stays set`);
+          assert.equal(await isNoteAllowedForAgents(dir, 'Work/plan.md'), false, `${label}/${order}/${side}: Work/plan.md stays set`);
+          assert.equal(await isFolderAllowedForAgents(dir, 'Notes'), true, `${label}/${order}/${side}: untouched Notes stays open`);
+        }
+
+        // A later deliberate opening of Diary still opens Diary on both computers.
+        if (order === 'A-to-B-first') {
+          process.env.ALEXANDRIA_APP_DATA = appA;
+          await setFolderAgentAccess(dirA, 'Diary', true);
+          await fs.copyFile(rulesA, rulesB);
+          process.env.ALEXANDRIA_APP_DATA = appB;
+          await reconcileSyncArchive(dirB, { autoMerge: true, cleanCache: false, force: true });
+          assert.equal(await isFolderAllowedForAgents(dirA, 'Diary'), true, `${label}: deliberate open opens Diary on A`);
+          assert.equal(await isFolderAllowedForAgents(dirB, 'Diary'), true, `${label}: deliberate open opens Diary on B`);
+          assert.equal(await isFolderAllowedForAgents(dirB, 'Work'), false, `${label}: Work still stays set on B`);
+        }
+
+        closeNoteIndex(dirA);
+        closeNoteIndex(dirB);
+      }
+    }
+
+    // 2. Older files without the automatic mark: both (a) earlier press-bearing file with unmarked
+    //    automatic allowances and (b) legacy file without a presses array, all 3 delivery forms & both orders.
+    for (const variant of ['unmarked-presses', 'no-presses']) {
+      for (const [label, fileName] of deliveries) {
+        for (const order of ['older-to-new', 'new-to-older']) {
+          const { dirA, dirB, appA, appB } = await setupPair(`first-older-${variant}-${label}-${order}`);
+          const rulesA = path.join(dirA, 'privacy', 'exclusions.json');
+          const rulesB = path.join(dirB, 'privacy', 'exclusions.json');
+
+          process.env.ALEXANDRIA_APP_DATA = appB;
+          await setFolderAgentAccess(dirB, 'Diary', false);
+          await new Promise((r) => setTimeout(r, 15));
+          process.env.ALEXANDRIA_APP_DATA = appA;
+          await setFolderAgentAccess(dirA, 'Work', false);
+
+          const rawA = JSON.parse(await fs.readFile(rulesA, 'utf8'));
+          let olderADoc;
+          if (variant === 'unmarked-presses') {
+            olderADoc = {
+              ...rawA,
+              presses: rawA.presses.map((p) => {
+                const { auto: _drop, ...rest } = p;
+                return rest;
+              }),
+            };
+          } else {
+            const { presses: _drop, ...rest } = rawA;
+            olderADoc = rest;
+          }
+          const olderAText = `${JSON.stringify(olderADoc, null, 2)}\n`;
+          const docBText = await fs.readFile(rulesB, 'utf8');
+
+          if (order === 'older-to-new') {
+            // Deliver older A's file to B and sync.
+            process.env.ALEXANDRIA_APP_DATA = appB;
+            await atomicWriteFile(path.join(dirB, 'privacy', fileName), olderAText, 'utf8');
+            await reconcileSyncArchive(dirB, { autoMerge: true, cleanCache: false, force: true });
+            assert.equal(await isFolderAllowedForAgents(dirB, 'Diary'), false, `${variant}/${label}/${order}: Diary stays set on B`);
+            assert.equal(await isFolderAllowedForAgents(dirB, 'Work'), false, `${variant}/${label}/${order}: Work stays set on B`);
+            assert.equal(await isFolderAllowedForAgents(dirB, 'Notes'), true, `${variant}/${label}/${order}: Notes stays open on B`);
+          } else {
+            // Put older A's file on a fresh third archive first, then deliver B's file to it.
+            const dirC = path.join(root, `first-older-${variant}-${label}-c`);
+            const appC = path.join(root, `first-older-${variant}-${label}-appC`);
+            await ensureArchiveLayout(dirC);
+            await atomicWriteJson(path.join(dirC, '.alexandria', 'peers', 'compB.json'), { computer: 'compB' });
+            await atomicWriteFile(path.join(dirC, 'memory', 'notes', 'Diary', 'secret.md'), '# Diary\n\nDiary words.\n', 'utf8');
+            await atomicWriteFile(path.join(dirC, 'memory', 'notes', 'Work', 'plan.md'), '# Work\n\nWork words.\n', 'utf8');
+            await atomicWriteFile(path.join(dirC, 'memory', 'notes', 'Notes', 'plain.md'), '# Notes\n\nNotes words.\n', 'utf8');
+            process.env.ALEXANDRIA_APP_DATA = appC;
+            await atomicWriteFile(path.join(dirC, 'privacy', 'exclusions.json'), olderAText, 'utf8');
+            await reconcileSyncArchive(dirC, { autoMerge: true, cleanCache: false, force: true });
+            await atomicWriteFile(path.join(dirC, 'privacy', fileName), docBText, 'utf8');
+            await reconcileSyncArchive(dirC, { autoMerge: true, cleanCache: false, force: true });
+            assert.equal(await isFolderAllowedForAgents(dirC, 'Diary'), false, `${variant}/${label}/${order}: Diary stays set`);
+            assert.equal(await isFolderAllowedForAgents(dirC, 'Work'), false, `${variant}/${label}/${order}: Work stays set`);
+            assert.equal(await isFolderAllowedForAgents(dirC, 'Notes'), true, `${variant}/${label}/${order}: Notes stays open`);
+            closeNoteIndex(dirC);
+          }
+
+          closeNoteIndex(dirA);
+          closeNoteIndex(dirB);
+        }
+      }
+    }
+  });
 } finally {
   if (prevAppData === undefined) delete process.env.ALEXANDRIA_APP_DATA;
   else process.env.ALEXANDRIA_APP_DATA = prevAppData;
