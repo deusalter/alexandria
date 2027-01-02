@@ -135,12 +135,13 @@ async function saidAfter(archiveDir, ms, n) {
   const says = meant.length ? meantNow(ms, at, await closedNow(archiveDir, ms, [], at.allow), meant).map((m) => m.says) : [];
   return says.length || words.length ? { says, left: words } : null;
 }
+const ASIDE = 'Set aside:'; // from here on a line is words of the chapter, and not what the writer said
 /** The same as one thing that goes along, as far as there is room for it: whole statements only. -> { ref, kind, title, says, setAside, text, … } or null */
 export async function afterNow(archiveDir, ms, n, room) {
   const got = await saidAfter(archiveDir, ms, n).catch(() => null); if (!got) return null;
   const fits = (s) => { if (s.length + 1 > room) return false; room -= s.length + 1; return true; };
   const says = got.says.filter(fits), setAside = got.left.map((s) => `- “${s}”`).slice(0, 8).filter(fits);
-  return says.length || setAside.length ? { ref: afterIt(ms).ref, manuscriptId: ms, kind: 'after', title: 'What it is after', says, setAside, text: [...says, ...setAside].join('\n') } : null;
+  return says.length || setAside.length ? { ref: afterIt(ms).ref, manuscriptId: ms, kind: 'after', title: 'What it is after', says, setAside, text: [...says, ...(setAside.length ? [ASIDE, ...setAside] : [])].join('\n') } : null;
 }
 
 /**
@@ -157,7 +158,8 @@ export async function afterStands(archiveDir, ms, told) {
     const head = `- Of chapter ${m.n}`; if (!m.n || !l.startsWith(head) || !l.endsWith(m.rest)) return false;
     return /^(?: \(“(.*?)”\))?(?:, at “(.*)”)?$/.exec(l.slice(head.length, -m.rest.length))?.slice(1).every((w) => w === undefined || open(w)) ?? false;
   };
-  return lines.every((l) => today.some((m) => m.says === l || same(l, m)) || open(/^- “(.*)”$/.exec(l)?.[1]));
+  const from = lines.includes(ASIDE) ? lines.indexOf(ASIDE) : lines.length;
+  return lines.every((l, i) => (i < from ? today.some((m) => m.says === l || same(l, m)) : i === from || open(/^- “(.*)”$/.exec(l)?.[1])));
 }
 
 /**

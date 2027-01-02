@@ -7,7 +7,7 @@ import { setConversationRunner } from '../server/agents.mjs';
 import { setBookLeftOut } from '../server/memory/book-left-out.mjs';
 import { setAllowance, setExclusion } from '../server/memory/index.mjs';
 import { answerCheck } from '../server/team/since.mjs';
-import { MS, check, open, standIn, end } from './helpers/letters.mjs';
+import { MS, check, open, standIn, end, until } from './helpers/letters.mjs';
 
 const AIM = 'The trade does the grieving, and nobody says what it felt like.', HERE = 'The eighth vent is the child nobody mentions.', COIN = 'like a forgotten coin in the purse of eternity', ITS = 'What the writer has said this work is after', ASIDE = 'the writer set the remark aside';
 const answering = (says = 'It is not too long.') => { const prompts = []; setConversationRunner(async (o) => { prompts.push(o.prompt); return says; }); return prompts; };
@@ -51,6 +51,25 @@ await check('what an agent proposes to change is told of it too, and not once it
   // Of a work that is closed but for this chapter, the chapter goes and nothing of what the work is after.
   const b = await open(); await mean(b, AIM); await mean(b, HERE, 1); await setExclusion(b.dir, MS, true); await setAllowance(b.dir, `${MS}/01`, true); p = answering('{"none":true}'); const r = await b.ms('POST', '/suggestions/ask', { agent: 'claude', ask: 'Where does this fall short?', where: [{ n: 1 }] }); equal(p.length, 1, JSON.stringify(r).slice(0, 300)); ok(p[0].includes('I counted seven.') && !/<aim>|<kept>/.test(p[0]) && !p[0].includes('does the grieving'));
   p = answering(); await ask(b); equal(p.length, 1); ok(!p[0].includes('does the grieving')); const calls = standIn(), its = await b.read(); equal(its.state, 'done', its.problem); ok(!calls.some((c) => c.prompt.includes('does the grieving')));
+});
+
+await check('work you ask for on a chapter is done by it, and nothing of it goes on once it is left out', async () => {
+  const a = await open(), work = async (more = {}) => { const r = await a.ms('POST', '/asked', { agent: 'claude', ask: 'Make the founding clearer.', about: { n: 1 }, ...more }); equal(r.status, 202, r.error); return until(async () => { const { asked } = await a.ms('GET', `/asked/${r.asked.id}`); return asked.state !== 'running' && asked; }, 'the work is done'); };
+  standIn(); const l = await a.read(); await a.ms('PATCH', `/letters/${l.id}/remarks/r1`, { state: 'left' }); await mean(a, AIM); await mean(a, HERE, 1); await mean(a, 'The onion is the whole grief.', 2);
+  const reply = 'The trade does the grieving, so I left it.'; let p = answering(reply); const first = await work(); equal([first.state, p.length], ['done', 1]); ok(/<after-\w+>\n- /.test(p[0]) && p[0].includes(AIM) && p[0].includes(HERE), 'it is told'); ok(/<kept-\w+>\n- “like a forgotten coin/.test(p[0]), 'and what you keep'); ok(!p[0].includes('The onion is the whole') && !p[0].includes('grander than the teller'));
+  p = answering(reply); await work({ after: first.id, ask: 'And now?' }); ok(p[0].includes(reply), 'the next one knows the first');
+  const { entries } = await a.ms('GET', '/poetics'), its = entries.find((e) => e.says === HERE); await a.ms('PATCH', `/poetics/${its.id}`, { says: `<!-- ${HERE} --> The child is named.` });
+  p = answering(reply); await work({ after: first.id, ask: 'And now?' }); ok(!p[0].includes(reply) && !p[0].includes(HERE), 'nor once it was told what you do not say any more'); await a.ms('PATCH', `/poetics/${its.id}`, { says: HERE }); p = answering(reply); await work({ after: first.id, ask: 'And now?' }); ok(p[0].includes(reply), 'said again, it goes on');
+  await setBookLeftOut(a.dir, MS, { ref: `${MS}:after`, kind: 'after', label: 'What it is after' });
+  p = answering(reply); await work({ after: first.id, ask: 'And now?' }); equal(p.length, 1); ok(!/<after-|<kept-/.test(p[0]) && !p[0].includes('does the grieving'), 'neither it nor what was answered with it');
+  // Another name for the chapter holds nothing back. A statement in quotation marks is a statement, and gone when you take it out.
+  const b = await open(), on = async (more = {}) => { const r = await b.ms('POST', '/asked', { agent: 'claude', ask: 'Make the founding clearer.', about: { n: 1 }, ...more }); equal(r.status, 202, r.error); return until(async () => { const { asked } = await b.ms('GET', `/asked/${r.asked.id}`); return asked.state !== 'running' && asked; }, 'the work is done'); };
+  standIn(); const letter = await b.read(); await b.ms('PATCH', `/letters/${letter.id}/remarks/r1`, { state: 'left' }); await mean(b, HERE, 1); const said = await mean(b, '“The millstone hides the ledger.”');
+  p = answering(reply); const one = await on(); equal(one.state, 'done', one.problem); ok(p[0].includes('“The millstone hides the ledger.”'));
+  const g = path.join(b.at, 'manuscript.json'), book = JSON.parse(fs.readFileSync(g, 'utf8')); book.chapters[0].title = 'The foundry'; fs.writeFileSync(g, JSON.stringify(book)); p = answering(reply); await on({ after: one.id, ask: 'And now?' }); ok(p[0].includes(reply), 'with another name too');
+  const page = b.file(1); fs.writeFileSync(page, fs.readFileSync(page, 'utf8').replace('Put your face', '<!-- The writer was told of these words, and keeps them --> Put your face')); p = answering(reply); const two = await on(); equal([two.state, p.length], ['done', 1], 'a note to yourself in our own words stops nothing');
+  p = answering('{}'); await on({ agents: ['claude', 'codex'] }); ok(p.length > 0); for (const x of p) ok(!/<after-\w+>\n/.test(x) || x.includes('is what the writer says the work is after'), 'each step is told what it is');
+  await b.ms('DELETE', `/poetics/${said}`); p = answering(reply); await on({ after: one.id, ask: 'And now?' }); ok(!p[0].includes(reply) && !p[0].includes('millstone'), 'taken out, it is gone');
 });
 
 // An answer that says what it was told, and what becomes of it when that changes: asked further, asked anew, worked on.
