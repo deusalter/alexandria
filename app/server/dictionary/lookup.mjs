@@ -5,7 +5,7 @@ import { withArchiveIndex } from '../archive.mjs';
 import { ISO3_TO_ISO1 } from '../import/calibre.mjs';
 import { LANG_MAP } from '../import/common.mjs';
 import { searchArchive } from '../search.mjs';
-import { isMidSentenceName, lookup } from './english.mjs';
+import { isMidSentenceName, knowsWord, lookup } from './english.mjs';
 import { isLatin } from './latin.mjs';
 import { keyOf, lookupYours } from './yours.mjs';
 
@@ -214,6 +214,26 @@ async function bookYear(archiveDir, workId) {
   return y != null && y !== '' && Number.isFinite(Number(y)) ? Number(y) : null;
 }
 
+const LATIN_CLUE = new Set('ego est sunt non cum ad ut sed et si de qui quae quod quorum fui esse facit saltum beati scias primum motum'.split(' '));
+
+/** True when a single word inside an English book sits inside a Latin clause (e.g. "Scias quod ego fui", "Beati quorum tecta sunt peccata"). */
+function inLatinClause(plainWord, before, after) {
+  if (!plainWord || /\s/.test(plainWord)) return false;
+  if (!isLatin(keyOf(plainWord, 'la'))) return false;
+  const nearBefore = (String(before || '').split(/[.!?;:\u2014\u2013\n"“‘]/).pop() || '').match(/[A-Za-z]{2,}/g) || [];
+  const nearAfter = (String(after || '').split(/[.!?;:\u2014\u2013\n"”’]/)[0] || '').match(/[A-Za-z]{2,}/g) || [];
+  const neighbors = [...nearBefore.slice(-3), ...nearAfter.slice(0, 3)].map((w) => w.toLowerCase());
+  if (!neighbors.length) return false;
+  let latinOnly = 0;
+  let latinCue = 0;
+  for (const w of neighbors) {
+    const la = isLatin(keyOf(w, 'la'));
+    if (la && !knowsWord(w)) latinOnly += 1;
+    if (la && LATIN_CLUE.has(w)) latinCue += 1;
+  }
+  return latinOnly >= 2 || (latinOnly >= 1 && latinCue >= 1);
+}
+
 export async function lookUp(archiveDir, asked) {
   let language = await passageLanguage(archiveDir, asked);
   const year = asked.year != null && asked.year !== '' && Number.isFinite(Number(asked.year))
@@ -226,6 +246,11 @@ export async function lookUp(archiveDir, asked) {
   };
   const [joined, hyphened] = spellings(asked.word);
   let builtIn = language.code === 'en';
+  const plain = (joined || '').replace(/^['’‘]+|['’‘]+$/g, '');
+  if (builtIn && inLatinClause(plain, opts.before, opts.after)) {
+    language = languageOf('la');
+    builtIn = false;
+  }
   const meanings = async (word) => {
     const yours = await lookupYours(archiveDir, codesFor(language), word, languageOf);
     return { ...yours, entries: [...(builtIn ? lookup(word, opts) : []), ...yours.entries] };
@@ -237,7 +262,6 @@ export async function lookUp(archiveDir, asked) {
     if (other.entries.length) { word = hyphened; result = other; }
   }
   // An English book has Latin in it: a word that English does not know and Latin does is looked up as Latin.
-  const plain = (joined || '').replace(/^['’‘]+|['’‘]+$/g, '');
   if (builtIn && !result.entries.length && isLatin(keyOf(plain, 'la'))) {
     language = languageOf('la');
     builtIn = false;
