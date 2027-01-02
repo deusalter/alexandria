@@ -333,22 +333,33 @@ export async function note(P, at) {
       }
       if (moves.any()) await shift();
       const fresh = (await ask('/api/notes/file', { path: P.path }).catch(() => null))?.note;
-      let baseNow = body.text();
+      const localText = body.text();
+      let restored = null;
+      let keptBoth = false;
       if (fresh && fresh.rev !== rev) {
-        if (baseNow !== saved) {
-          const localMerged = mergeText(saved, fresh.content, baseNow);
-          baseNow = localMerged ? localMerged.text : fresh.content + (fresh.content.endsWith('\n') ? '\n' : '\n\n') + baseNow;
+        if (localText !== saved) {
+          const localMerged = mergeText(saved, fresh.content, localText);
+          if (localMerged) {
+            restored = restoreRemoval(rec, localMerged.text);
+          } else {
+            const restoredLocal = restoreRemoval(rec, localText);
+            restored = fresh.content + (fresh.content.endsWith('\n') ? '\n' : '\n\n') + restoredLocal;
+            keptBoth = true;
+          }
         } else {
-          baseNow = fresh.content;
+          restored = restoreRemoval(rec, fresh.content);
         }
         saved = fresh.content;
         mtime = fresh.mtimeMs;
         rev = fresh.rev || null;
+      } else {
+        restored = restoreRemoval(rec, localText);
       }
-      body.apply(restoreRemoval(rec, baseNow));
+      body.apply(restored);
       clearTimeout(timer);
       await write();
-      announce('Put back.');
+      if (keptBoth) toast('This note changed somewhere else. Both versions are kept here.', 8000);
+      else announce('Put back.');
     });
   const inTurn = (act, { sync = false } = {}) => {
     under++;
