@@ -862,8 +862,8 @@ try {
       await p.goto('about:blank');
       await p.goto(`${base}/ui/index.html?theme=mordant&light=day&nohint#human-memory/n/Lamps.md`);
       await p.waitForSelector('.ns-body');
-      await p.keyboard.press('Alt+a');
-      await p.waitForSelector('.dlg .dl-line:focus');
+      await nav.clickHead(p, '#ask');
+      await p.locator('.dlg .dl-line').waitFor();
       await expireCache(false);
       await p.locator('.dlg .dl-line').fill('@claude expired note ask');
       await p.locator('.dlg .dl-line').press('Enter');
@@ -958,8 +958,8 @@ try {
       await p.goto('about:blank');
       await p.goto(`${base}/ui/index.html?theme=mordant&light=day&nohint#human-memory/n/Lamps.md`);
       await p.waitForSelector('.ns-body');
-      await p.keyboard.press('Alt+a');
-      await p.waitForSelector('.dlg .dl-line:focus');
+      await nav.clickHead(p, '#ask');
+      await p.locator('.dlg .dl-line').waitFor();
       await expireCache(false);
       await p.locator('.dlg .dl-line').fill('@codex signed-in note ask');
       await p.locator('.dlg .dl-line').press('Enter');
