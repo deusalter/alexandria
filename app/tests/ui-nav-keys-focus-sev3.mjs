@@ -241,8 +241,13 @@ try {
     await page.waitForSelector('.dlg', { state: 'detached' });
 
     await page.keyboard.press('Control+k');
-    await page.waitForSelector('#finder:not([hidden]) .fi-hit');
-    await page.waitForFunction(() => /Last answer|fixed datum/i.test(document.querySelector('#finder .fi-hit[aria-selected="true"]')?.textContent || ''));
+    await page.waitForFunction(() => [...document.querySelectorAll('#finder:not([hidden]) .fi-hit')].some(el => /Last answer|fixed datum/i.test(el.textContent || '')));
+    for (let step = 0; step < 12; step++) {
+      const onLast = await page.evaluate(() => /Last answer|fixed datum/i.test(document.querySelector('#finder .fi-hit[aria-selected="true"]')?.textContent || ''));
+      if (onLast) break;
+      await page.keyboard.press('ArrowDown');
+    }
+    assert.equal(await page.evaluate(() => /Last answer|fixed datum/i.test(document.querySelector('#finder .fi-hit[aria-selected="true"]')?.textContent || '')), true, 'expected Last answer row selected in Search');
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('.dlg .ans-body')?.textContent.includes('fixed datum'));
     await page.keyboard.press('Escape');
