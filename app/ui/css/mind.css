@@ -209,14 +209,14 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* One-level full-width rows: zero indents, up to two lines each, one small menu sign under pointer/focus. */
 .nc-row, .nc-note-row { position: relative; display: flex; align-items: stretch; min-width: 0; width: 100%; }
-.nc-row > .nc-dir { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: var(--s-2); padding: calc(6 * var(--u)) calc(8 * var(--u)) calc(6 * var(--u)) var(--s-3); }
+.nc-row > .nc-dir { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: var(--s-2); padding: calc(6 * var(--u)) calc(30 * var(--u)) calc(6 * var(--u)) var(--s-3); }
 .nc-dir-t { flex: 1 1 auto; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; word-break: normal; }
 .nc-dir b { flex: none; font-weight: 400; font-size: var(--t-1); color: var(--ground-soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .nc-go { flex: none; font-size: var(--t-2); color: var(--ground-soft); opacity: .65; line-height: 1; transition: opacity var(--m-1), transform var(--m-1); }
 .nc-row:hover .nc-go { opacity: 1; transform: translateX(calc(1.5 * var(--u))); }
 @media (prefers-reduced-motion: reduce) { .nc-row:hover .nc-go { transform: none; } }
 
-.nc-note-row > .nc-note { flex: 1 1 auto; min-width: 0; padding: calc(6 * var(--u)) calc(8 * var(--u)) calc(6 * var(--u)) var(--s-3); font-family: var(--f-you); }
+.nc-note-row > .nc-note { flex: 1 1 auto; min-width: 0; padding: calc(6 * var(--u)) calc(30 * var(--u)) calc(6 * var(--u)) var(--s-3); font-family: var(--f-you); }
 .nc-note-t { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; word-break: normal; }
 .nc-list .nc-note.file { font: var(--t-2)/1.45 var(--f-label); color: var(--ground-soft); }
 
@@ -225,11 +225,8 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-note-row:is(:hover, :focus-within) > .nc-row-act,
 .nc-row-act[aria-expanded=true] { opacity: 1; pointer-events: auto; }
 .nc-row-act:hover, .nc-row-act:focus-visible, .nc-row-act[aria-expanded=true] { color: var(--ground-ink); background: var(--wash-2); }
-.nc-row:is(:hover, :focus-within) > .nc-dir { padding-right: calc(30 * var(--u)); }
-.nc-note-row:is(:hover, :focus-within) > .nc-note { padding-right: calc(30 * var(--u)); }
 @media (hover: none) {
   .nc-row-act { opacity: .7; pointer-events: auto; }
-  .nc-row > .nc-dir, .nc-note-row > .nc-note { padding-right: calc(30 * var(--u)); }
 }
 
 .nc-win { display: block; contain: layout style; }

@@ -554,6 +554,33 @@ export function openExplain(opts = {}) {
                 }
               },
             }, 'Agents may read it'));
+          } else if (t.leftOut) {
+            acts.push(h('button', {
+              type: 'button',
+              class: 'ex-retry',
+              onclick: async () => {
+                if (t.puttingBack) return;
+                t.puttingBack = true;
+                try {
+                  const res = await api('POST', `/api/works/${encodeURIComponent(t.leftOut.workId)}/knows/leave-out`, {
+                    ref: t.leftOut.ref,
+                    kind: t.leftOut.kind,
+                    label: t.leftOut.label || '',
+                    leaveOut: false,
+                  });
+                  session.leftOut = new Set((res?.leftOut || []).map((x) => x.ref));
+                  if (!session.closed) sendDepth(t.depth || 'brief', t.retryPrompt || '');
+                } catch (err) {
+                  if (!session.closed) {
+                    t.leftOut = null;
+                    t.error = err?.message || 'Could not put this item back.';
+                    renderBody();
+                  }
+                } finally {
+                  t.puttingBack = false;
+                }
+              },
+            }, 'Put back'));
           } else {
             acts.push(h('button', { type: 'button', class: 'ex-retry', onclick: () => sendDepth(t.depth || 'brief', t.retryPrompt || '') }, 'Try again'));
             const others = usableAgents(knownAgentList() || []).filter((id) => id !== t.by);
@@ -572,7 +599,7 @@ export function openExplain(opts = {}) {
           }
         }
         wrap.append(
-          h('p', { class: 'ex-err' }, t.shut ? shutName(t.shut) + ' is private.' : whyNow(t.error || 'No explanation came.', t.at)),
+          h('p', { class: 'ex-err' }, t.shut ? shutName(t.shut) + ' is private.' : t.leftOut ? `${t.leftOut.label || 'This'} is left out for this book.` : whyNow(t.error || 'No explanation came.', t.at)),
           acts.length ? h('div', { class: 'ex-err-acts' }, ...acts) : null,
         );
       } else if (t.status === 'stopped' && !t.text && !running()) {
@@ -912,6 +939,7 @@ export function openExplain(opts = {}) {
       otherwise: 'delta',
       onFail: (message, said) => {
         aTurn.shut = said?.private || null;
+        aTurn.leftOut = said?.leftOut || null;
         finish(said?.code === 'stopped' ? 'stopped' : 'failed', message || 'No explanation came.');
       },
       unfinished: () => finish(aTurn.text.trim() ? 'stopped' : 'failed', 'Connection ended.'),

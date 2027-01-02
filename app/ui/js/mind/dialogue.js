@@ -382,11 +382,12 @@ export function dialogue(act) {
       `knows: ${k.summary}`,
     );
     if (!isOpen || items.length === 0) return h('div', { class: 'dl-knows' }, toggle);
+    const hasLiveOut = k.workId && leftOut.has(k.workId);
     const list = h(
       'ul',
       { class: 'dl-knows-list' },
       items.map(it => {
-        const isOut = Boolean(it.ref && outSet.has(it.ref));
+        const isOut = hasLiveOut ? Boolean(it.ref && outSet.has(it.ref)) : Boolean(it.leftOut);
         const label = it.label || it.ref;
         const meta = it.place && !label.includes(it.place) ? it.place : '';
         const nameEl = it.href
@@ -420,9 +421,9 @@ export function dialogue(act) {
     const body = renderAnswerInto(h('div', { class: 'ans-body' }), t.text);
     bodies.set(t, body);
     if (t.status === 'streaming' && !t.text) body.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
-    if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.shut ? act.named(t.shut) + ' is private.' : whyNow(t.error || 'No answer came.', t.at)));
+    if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.shut ? act.named(t.shut) + ' is private.' : t.leftOut ? `${t.leftOut.label || 'This'} is left out for this book.` : whyNow(t.error || 'No answer came.', t.at)));
     const sig = signatureParts(t.by, t.model);
-    const otherButtons = !t.shut && retryOthers.length
+    const otherButtons = !t.shut && !t.leftOut && retryOthers.length
       ? retryOthers.map(id => button('Ask ' + plain(id), () => { now.agent = id; act.too(id); }, { class: 'mbt mk-name', 'data-agent': id }))
       : [];
     return h(
@@ -448,9 +449,11 @@ export function dialogue(act) {
             { class: 'dl-again' },
             ...(t.shut
               ? [button('Agents may read it', () => act.open(t))]
-              : t.errorCode === 'model_unavailable' && act.againAsDefault
-                ? [button('Ask again as in ' + agentName(t.by), () => act.againAsDefault(t)), button('Try again', () => act.again(t)), ...otherButtons]
-                : [button('Try again', () => act.again(t)), ...otherButtons]),
+              : t.leftOut && act.putBack
+                ? [button('Put back', () => act.putBack(t))]
+                : t.errorCode === 'model_unavailable' && act.againAsDefault
+                  ? [button('Ask again as in ' + agentName(t.by), () => act.againAsDefault(t)), button('Try again', () => act.again(t)), ...otherButtons]
+                  : [button('Try again', () => act.again(t)), ...otherButtons]),
           )
         : null,
     );

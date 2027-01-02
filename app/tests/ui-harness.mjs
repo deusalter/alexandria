@@ -579,9 +579,24 @@ export const nav = {
   /** Fold the left bar out of sight if it is open or peeking. No-op in top-bar mode. */
   async hide(page) {
     if (!await nav.isRailOpen(page)) return;
-    const fold = page.locator('#rail-fold');
-    if (await fold.isVisible()) await fold.click();
-    else await page.keyboard.press('Control+\\');
+    const isFoldedPeek = await page.evaluate(() => {
+      const d = document.documentElement.dataset;
+      return d.railFolded === 'true' && d.railPeek === 'true';
+    });
+    if (isFoldedPeek) {
+      const vp = page.viewportSize() || { width: 1000, height: 640 };
+      await page.mouse.move(Math.round(vp.width * 0.7), Math.round(vp.height * 0.5));
+      await page.evaluate(() => {
+        if (document.getElementById('head')?.contains(document.activeElement)) document.activeElement.blur();
+      });
+      await page.waitForTimeout(120);
+    }
+    if (await nav.isRailOpen(page)) {
+      await page.evaluate(() => {
+        if (document.activeElement?.tagName === 'IFRAME') document.getElementById('main')?.focus?.();
+      });
+      await page.keyboard.press('Control+\\');
+    }
     await page.waitForFunction(() => {
       const d = document.documentElement.dataset;
       return d.railFolded === 'true' && d.railPeek !== 'true';
