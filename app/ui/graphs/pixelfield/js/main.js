@@ -3514,16 +3514,16 @@ function handKey(e) {
 }
 window.graph = {
   wear: async (composition) => { if (!state.loaded) await loadedPromise; const worn = await wear(composition); sched.wake(); return worn; },
-  direct: (list, opts) => { sched.wake(); return direct(list, opts); },
+  direct: (list, opts) => { sched.wake(); return mine.direct(list, (sub, o) => direct(sub, o), opts); },
   plan: (agent, req, target) => plan(agent, req, target ? resolveTarget(target) : (ARR.lockedTarget || currentTarget())),
   request: (id, agent) => { sched.wake(); return request(id, agent); },
   get list() { return ARR.list.map(({ id, ...d }) => d); }, verbs: VERBS, inks: Object.keys(INKS), brief: modelBrief,
-  back: () => { sched.wake(); return stepBack(); },
-  revert: () => { sched.wake(); return revertAll(); },
+  back: () => { sched.wake(); return mine.stepBack(() => stepBack()); },
+  revert: () => { sched.wake(); return mine.revert(() => revertAll()); },
   keep: (name) => { sched.wake(); return keepView(name); },
   views: () => ARR.views.map((v) => v.name),
   restore: (name) => { sched.wake(); return restoreView(name); },
-  original: (on) => { sched.wake(); return showOriginal(on); },
+  original: (on) => { sched.wake(); return mine.untouched(on, (v) => showOriginal(v)); },
   noteGround: () => ({ loaded: state.loaded, plot: notePlot, hills: CL.map((c) => ({ name: c.name, ownWork: g.clusters[c.k]?.ownWork || 0, x: c.x, y: c.y, r: Math.max(c.r, c.core) })) }),
   ...mine.through(came.door),
 };
@@ -3586,7 +3586,7 @@ window.addEventListener('message', async (e) => {
   try {
     if (!state.loaded) await loadedPromise;
     sched.wake();
-    const out = await direct(msg.list);
+    const out = await mine.direct(msg.list, (sub) => direct(sub));
     const refused = (out.refused || []).map(({ index, verb, reason }) => ({ index, verb, reason }));
     const applied = typeof out.applied === 'number' ? out.applied : msg.list.length - refused.length;
     target && target.postMessage({ type: 'graph.directed', ok: refused.length === 0, applied, refused }, origin);
