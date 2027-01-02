@@ -539,15 +539,33 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
       }
     }
     // When a shelf overflows `shown` rows (e.g. 40+ books at 1280x800 where shown=2) and one more row still
-    // keeps top >= 145u (preserving every Reading cover face-out), prefer the denser 3-row bookcase if it
-    // removes scrolling or shows substantially more books on the first screen.
+    // keeps top >= 145u (preserving every Reading cover face-out) AND keeps every facing cover that shows its
+    // whole title in two rows whole in three rows too, prefer the denser 3-row bookcase.
     if (p.rows.length > shown && shown < 3 && caseH / (shown + 1) >= 220 * u) {
       const more = shown + 1, hm = drawn(caseH / more), gm = Math.max(38 * u, hm * .13), bm = 37 * u;
       if (hm - gm - bm >= 145 * u) {
+        const coverWhole = (bk) => {
+          const item = by.get(bk.id);
+          if (!item || item.pic) return true;
+          if (item.least && bk.w < item.least) return false;
+          const room = bk.w - 62 * u, high = bk.h - 110 * u;
+          if (room <= 24 * u || high <= 24 * u) return false;
+          const px = 16 * u; // strictly above onBoard's 14*u truncation threshold
+          const words = wordsOf(item);
+          if (words.some((wd) => measure(wd, px) > room * .94)) return false;
+          return linesOfWords(words, px, room * .94, measure) * px * 1.15 <= high;
+        };
+        const wholeInP = new Set();
+        for (const r of p.rows) for (const bk of r.books) if (bk.face && !bk.flat && coverWhole(bk)) wholeInP.add(bk.id);
         const pm = lay('case', hm, gm, bm);
+        const keepsWhole = pm.rows.every((r) => r.books.every((bk) => {
+          if (!bk.face || bk.flat) return true;
+          if (coverWhole(bk)) return true;
+          return !wholeInP.has(bk.id) && !(by.get(bk.id)?.least && bk.w < by.get(bk.id).least);
+        }));
         const visP = p.rows.slice(0, shown).reduce((s, r) => s + r.books.length, 0);
         const visM = pm.rows.slice(0, more).reduce((s, r) => s + r.books.length, 0);
-        if (pm.rows.length <= more || visM >= visP * 1.25) {
+        if (keepsWhole && (pm.rows.length <= more || visM >= visP * 1.25)) {
           // If the books fit in fewer than `more` rows (e.g. 2 rows instead of 3), fill caseH across those rows
           // instead of leaving an empty bottom band on a non-scrolling shelf.
           if (pm.rows.length < more) {

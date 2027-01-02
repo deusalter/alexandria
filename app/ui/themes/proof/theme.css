@@ -298,6 +298,10 @@ html[data-theme=proof] .st-book { display: flex; align-items: flex-end; justify-
   border-bottom: 1px solid var(--pf-board);
   box-shadow: 0 1px 0 rgba(0, 0, 0, .28);
 }
+.p-cover-band.is-pic.is-tall {
+  bottom: 4px;
+  max-height: calc(100% - 8px);
+}
 .p-cover-band.is-flap {
   left: 0;
   right: 0;
@@ -316,6 +320,7 @@ html[data-theme=proof] .st-book { display: flex; align-items: flex-end; justify-
   font-weight: 400;
 }
 .p-cov-author {
+  flex: none;
   font-family: var(--f-text);
   font-style: italic;
   font-weight: 400;

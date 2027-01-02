@@ -382,6 +382,110 @@ try {
     }
   });
 
+  await runner.check('500 books at 1280x800 in Mordant, Tacet and Habitus keep Reading covers large with whole titles (no ellipsis)', async () => {
+    const readingTitles = [
+      'Sensations of Palermo',
+      'Snowlines of Palermo',
+      'The Book of Rubricated Charters',
+      'Studies in Salvage & Average',
+    ];
+    const big500 = corpusFor(baseCorpus, 500, 15) + `;(() => {
+      const A = ALEXANDRIA, titles = ${JSON.stringify(readingTitles)};
+      for (let i = 0; i < 4; i++) {
+        if (A.works[i]) {
+          A.works[i].title = titles[i];
+          A.works[i].short = '';
+          A.works[i].status = 'reading';
+          A.works[i].progress = 0.25 + i * 0.15;
+          A.works[i].lastOpened = '2026-06-2' + i + 'T00:00:00Z';
+        }
+      }
+    })();`;
+    await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: big500 }));
+    try {
+      for (const theme of ['mordant', 'tacet', 'habitus']) {
+        curSort = 'room';
+        navSeq++;
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint&v=${navSeq}#library`, { waitUntil: 'load', timeout: 45000 });
+        await page.waitForSelector('.page.library .shelf [role=option]');
+        await page.evaluate(() => document.fonts.ready);
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const got = await page.evaluate(() => {
+          const faces = [...document.querySelectorAll('.page.library .shelf .m-book.face, .page.library .shelf .st-book.face')].slice(0, 4);
+          return faces.map((el) => {
+            const t = el.querySelector('.m-title, .st-title');
+            const r = el.getBoundingClientRect();
+            return { id: el.id, h: Math.round(r.height), text: t?.textContent?.trim() || '' };
+          });
+        });
+        assert.equal(got.length, 4, `${theme} 500b 1280: expected 4 facing Reading covers, got ${JSON.stringify(got)}`);
+        for (const item of got) {
+          assert.ok(item.h >= 190, `${theme} 500b 1280 ${item.id}: Reading cover too small (${item.h}px)`);
+          assert.ok(item.text.length > 0 && !item.text.includes('…'), `${theme} 500b 1280 ${item.id}: Reading cover title cut with ellipsis (${JSON.stringify(item)})`);
+          assert.ok(readingTitles.includes(item.text), `${theme} 500b 1280 ${item.id}: title not whole (${JSON.stringify(item)})`);
+        }
+      }
+    } finally {
+      await page.unroute('**/api/corpus.js*');
+      await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: corpusFor(baseCorpus, curTotal, curShelves) }));
+    }
+  });
+
+  await runner.check('Proof at 1280x800: a 150-character title shortens at a word with ellipsis, keeps the author visible, and preserves the full title in tooltip and accessible name', async () => {
+    const t150 = 'The Life and Opinions of Tristram Shandy, Gentleman, Including Sundry Digressions on Fortifications, Hobby-Horses, and the Siege of Namur in Nine Volumes';
+    const t120 = 'An Account of the Voyages Undertaken by the Order of His Present Majesty for Making Discoveries in the Southern Hemisphere';
+    const longBody = corpusFor(baseCorpus, 40, 8) + `;(() => {
+      const A = ALEXANDRIA;
+      if (A.works[0]) { A.works[0].title = ${JSON.stringify(t150)}; A.works[0].short = ''; A.works[0].author = 'Laurence Sterne'; A.works[0].authorSort = 'Sterne, Laurence'; }
+      if (A.works[1]) { A.works[1].title = ${JSON.stringify(t120)}; A.works[1].short = ''; A.works[1].author = 'Bartholomew Alexander Pendennis'; A.works[1].authorSort = 'Pendennis, Bartholomew Alexander'; }
+    })();`;
+    await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: longBody }));
+    try {
+      curSort = 'room';
+      navSeq++;
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint&v=${navSeq}#library`, { waitUntil: 'load', timeout: 45000 });
+      await page.waitForSelector('#book-w-d-1 .p-cover-band');
+      await page.evaluate(() => document.fonts.ready);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const res = await page.evaluate(() => ['book-w-d-1', 'book-w-d-2'].map((id) => {
+        const opt = document.getElementById(id);
+        const book = opt?.querySelector('.p-book');
+        const face = opt?.querySelector('.p-face');
+        const band = opt?.querySelector('.p-cover-band');
+        const title = opt?.querySelector('.p-cov-title');
+        const author = opt?.querySelector('.p-cov-author');
+        const fr = face?.getBoundingClientRect();
+        const br = band?.getBoundingClientRect();
+        const ar = author?.getBoundingClientRect();
+        return {
+          id,
+          ariaLabel: opt?.getAttribute('aria-label') || '',
+          tooltip: book?.getAttribute('title') || '',
+          shownTitle: title?.textContent || '',
+          shownAuthor: author?.textContent || '',
+          bandOverflow: band ? band.scrollHeight - band.clientHeight : -1,
+          authorVisible: Boolean(ar && br && fr && ar.height >= 10 && ar.bottom <= br.bottom + 1.5 && ar.bottom <= fr.bottom + 1.5),
+        };
+      }));
+      for (const [idx, fullTitle, surname] of [[0, t150, 'Sterne'], [1, t120, 'Pendennis']]) {
+        const item = res[idx];
+        assert.ok(item.bandOverflow <= 2, `${item.id}: cover band silently clipped (overflow=${item.bandOverflow}px): ${JSON.stringify(item)}`);
+        assert.equal(item.authorVisible, true, `${item.id}: author pushed off or clipped: ${JSON.stringify(item)}`);
+        assert.ok(item.shownAuthor.includes(surname) && !item.shownAuthor.includes('…'), `${item.id}: expected visible author surname ${surname}, got ${JSON.stringify(item)}`);
+        assert.ok(item.ariaLabel.includes(fullTitle), `${item.id}: accessible name must carry full title`);
+        if (item.shownTitle !== fullTitle) {
+          assert.ok(item.shownTitle.endsWith('…'), `${item.id}: shortened title must end with ellipsis: ${JSON.stringify(item)}`);
+          assert.equal(item.tooltip, fullTitle, `${item.id}: tooltip must carry full title when shortened`);
+        }
+      }
+    } finally {
+      await page.unroute('**/api/corpus.js*');
+      await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: corpusFor(baseCorpus, curTotal, curShelves) }));
+    }
+  });
+
   await runner.check('3, 5 and 12 books in Mordant keep the exact same cover height when details open at 1280x800 and 1920x1080', async () => {
     for (const [width, height] of [[1280, 800], [1920, 1080]]) {
       for (const total of [3, 5, 12]) {
