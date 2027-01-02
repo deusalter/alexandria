@@ -674,6 +674,8 @@ html[data-light=day] .orig-page { mix-blend-mode: multiply; } html[data-light=ni
 .scan > .read-foot .acts > :not(.ocr-foot), .scan > .read-foot .acts.far, .scan > .read-foot .middle, .scan > .read-foot .read-place, .scan > .ribbon { display: none; }
 .scan > .read-foot.saying .middle { display: grid; }
 html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-height: 1.12; overflow-wrap: anywhere; } .scan .text-head { padding-top: calc(var(--line) * 2); margin-bottom: var(--line); }
+/* Beside a scanned page the text is a narrow strip: a sheet laid under it would be too small for what grows on it, and would lie under the arrows. */
+html[data-theme] .scan .book .reading-body::after { display: none; }
 .scan .pn { display: none; } html[data-theme] .scan p.blk { font-size: var(--t-3); line-height: var(--l-3); font-style: italic; text-align: start; margin-bottom: var(--line); } .scan .led { font: inherit; font-variant-caps: normal; letter-spacing: 0; }
 .scan .scanned button[aria-current] { color: var(--ink); text-decoration: underline 2px var(--accent); text-underline-offset: 7px; }
 

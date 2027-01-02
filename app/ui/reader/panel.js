@@ -370,7 +370,7 @@ export function makePanel(o) {
     }
     const keepQuery = reason !== 'escape' && to && drawn ? drawn : '';
     pendingTo = undefined;
-    open = false; el.hidden = true;
+    open = false; el.hidden = true; document.documentElement.classList.remove('contents-open');
     if (keepQuery) o.highlight(keepQuery, to, { keep: true });
     else o.highlight('');
     o.onClose(from, to, { restoreFocus, reason });
@@ -387,7 +387,7 @@ export function makePanel(o) {
   function show(what, focus) {
     from = focus || document.activeElement;
     openedAs = what || 'contents';
-    const w = o.width(); el.style.width = w + 'px'; el.hidden = false; open = true; moved = false;
+    const w = o.width(); el.style.width = w + 'px'; el.hidden = false; open = true; moved = false; document.documentElement.classList.add('contents-open');   // (rail.css)
     reg.open({ from, trigger: focus || null });
     if (what === 'search') {
       if (!field.value.trim() && lastSearch.query) field.value = lastSearch.query;
@@ -410,5 +410,5 @@ export function makePanel(o) {
   }
   return { el, show, close, draw, get open() { return open; }, get moved() { return moved; }, resize() { if (open) el.style.width = o.width() + 'px'; },
     again() { if (!open) return; el.style.width = o.width() + 'px'; rows[on]?.scrollIntoView({ block: 'center' }); },   // drawn again: a list that was taken off the page stands at its top
-    destroy() { reg.destroy(); clearTimeout(wait); el.remove(); } };
+    destroy() { reg.destroy(); clearTimeout(wait); el.remove(); if (open) document.documentElement.classList.remove('contents-open'); } };
 }
