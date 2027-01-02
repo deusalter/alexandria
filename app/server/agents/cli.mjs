@@ -9,6 +9,7 @@ import { hideClosedNames } from '../memory/closed-names.mjs';
 import { withoutNotes } from '../memory/as-given.mjs';
 import { discoverAgentModels, formatModelLabel, sanitizeModelId } from './models.mjs';
 import { getTodayUsage } from './usage-today.mjs';
+import { findLikeTerminal } from './shell-path.mjs';
 
 export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 
@@ -301,6 +302,7 @@ async function normalizeExecutable(foundPath, fallbackRelativeJs = null) {
 
 export async function resolveAgentBinary(agentId) {
   if (process.env.ALEXANDRIA_AGENTS === 'none') return null; // a test that brings no stand-in never reaches the ones installed on this computer
+  await findLikeTerminal();
   if (agentId === 'claude') {
     if (process.platform === 'win32') {
       const preferred = path.join(os.homedir(), '.local', 'bin', 'claude.exe');

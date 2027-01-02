@@ -24,7 +24,7 @@ export async function openDraft(id, o) {
   try { return await load(id, o, key, free, both); } catch (e) { free(); throw e; }
 }
 async function load(id, o, KEY, free, both) {
-  const url = '/api/manuscripts/' + encodeURIComponent(id), got = await o.api('GET', url + '/draft');
+  const url = '/api/manuscripts/' + encodeURIComponent(id), got = o.initialDraft || await o.api('GET', url + '/draft');
   // The title and the numbers count everywhere at once: `sure` is what the archive has said, `asked` what is on its way to it, `given` what it took.
   let sure = got.manuscript, meta = sure; const asked = [], given = [], told = (outside) => { meta = Object.assign({}, sure, ...asked); o.onMeta?.(meta, outside); }, says = (m, since = given.length, outside = false) => { sure = Object.assign({}, m, ...given.slice(since)); told(outside); };
   let nextN = got.nextN, st = null, dead = false, had = new Map(), order = '';
@@ -208,7 +208,7 @@ async function load(id, o, KEY, free, both) {
   addEventListener('pagehide', leave); document.addEventListener('visibilitychange', back); addEventListener('focus', back);
 
   return {
-    id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get refused() { return denied; }, get lost() { return lost; }, get kept() { return !!kept; }, changed, save, check, follow, settled: () => !st || settled(st),
+    id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get refused() { return denied; }, get lost() { return lost; }, get kept() { return !!kept; }, isTouched: (n) => touched.has(Number(n)), changed, save, check, follow, settled: () => !st || settled(st),
     async start(state) { st = state; if (crossed.length || renamed) await keepOther(crossed, (key) => had.get(key).rev, renamed).catch(() => { for (const key of crossed) had.get(key).rev = kept.base[key]; if (renamed) { order = JSON.stringify(kept.was); orderRev = ''; } }); else if (both) o.onOutside?.(both); if (found) { if (settled(st)) journal(); else later(); } },
     // What to do about chapters that have lost their words: put them back as the archive has them, or leave them empty there too.
     bringBack() { const all = lost.map((k) => { const s = sectionOf(st, 'chapter', Number(k)); return s && rewrite(st, s.i, had.get(k).body); }).filter(Boolean); if (all.length) o.apply(change(st, all.map((x) => x.changes), { userEvent: 'structure.kept', annotations: [structural.of(true), isolateHistory.of('full')] })); return save(); },

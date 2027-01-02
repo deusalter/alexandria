@@ -31,7 +31,8 @@ import {
   parseConflictFilename,
 } from './names.mjs';
 import { madeOf, settleMade } from './made.mjs';
-import { copyIn, copyOfNote } from './pages.mjs';
+import { copyIn, copyOfNote, knownComputerNames } from './pages.mjs';
+import { knownIndexedNotePaths } from '../notes/index-db.mjs';
 import {
   mergeGitConflictedJsonl,
   mergeJsonlContent,
@@ -40,6 +41,8 @@ import {
 } from './merge.mjs';
 import { removedFrom } from './removed.mjs';
 import { RULES_REL, settleRules } from './rules.mjs';
+import { initArchiveSettingsMark } from './archive-meta.mjs';
+import { clearSyncInstance, noteSyncInstance } from './shared.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 
@@ -508,6 +511,10 @@ export async function reconcileSyncArchive(
   }
 
   const visitedDirMtimes = new Map();
+  let peerMachines = null;
+  const getPeerMachines = async () => (peerMachines ||= await knownComputerNames(base));
+  let seenNotes = null;
+  const getSeenNotes = () => (seenNotes ??= knownIndexedNotePaths(base));
   const conflictFileStats = new Map();
 
   const conflicts = [];
@@ -649,10 +656,17 @@ export async function reconcileSyncArchive(
       const info = await inspectFileIntegrity(abs, name, stat);
       return { stat, info };
     }
+    const knownHosts = notes ? await getPeerMachines() : null;
     for (let i = 0; i < fileEntries.length; i++) {
       if (notes && i % batch === 0) {
         const group = fileEntries.slice(i, i + batch);
-        inspected = group.some(e => copyOfNote(e.name, siblingFileNames)) ? null : await Promise.all(group.map(inspectNote));
+        // Fast path skips full sync parse only when no file in the group even looks like a copy.
+        const maybeCopyInGroup = (e) => {
+          if (copyOfNote(e.name, siblingFileNames)) return true;
+          const maybe = parseConflictFilename(e.name, siblingFileNames, { allowAmbiguous: true, knownHosts });
+          return Boolean(maybe && maybe.matchedSibling && maybe.provider === 'onedrive' && maybe.device);
+        };
+        inspected = group.some(maybeCopyInGroup) ? null : await Promise.all(group.map(inspectNote));
       }
       const entry = fileEntries[i], early = inspected?.[i % batch];
       await maybeYieldSlice();
@@ -668,7 +682,7 @@ export async function reconcileSyncArchive(
           !name.startsWith('.') &&
           !isSyncTempFile(name) &&
           !collisionSecondaryNames.has(name) &&
-          parseConflictFilename(name, siblingFileNames, { allowAmbiguous: true });
+          parseConflictFilename(name, siblingFileNames, { allowAmbiguous: true, knownHosts: await getPeerMachines() });
         if (!namePlaceholder && !nameConflict) {
           if (!name.startsWith('.') && !isSyncTempFile(name)) {
             const portableProblems = checkPortableFilename(name);
@@ -703,7 +717,11 @@ export async function reconcileSyncArchive(
 
       if (collisionSecondaryNames.has(name)) continue;
 
-      const parsedConflict = inspected ? null : await copyIn(relPrefix, dirAbs, name, siblingFileNames);
+      const parsedConflict = inspected ? null : await copyIn(relPrefix, dirAbs, name, siblingFileNames, {
+        archiveDir: base,
+        peers: await getPeerMachines(),
+        seenNotes: `${relPrefix}/`.startsWith('memory/notes/') ? getSeenNotes() : null,
+      });
       if (parsedConflict) {
         const primaryName = parsedConflict.matchedSibling || parsedConflict.originalName;
         const primaryRel = relPrefix ? `${relPrefix}/${primaryName}` : primaryName;
@@ -1531,9 +1549,11 @@ export function startSyncMonitor(
     onRetryComplete,
   };
   syncMonitors.set(key, state);
+  noteSyncInstance(base, instanceId, PROCESS_MACHINE_ID);
 
   state.readyPromise = ensureCacheSyncProtection(base)
     .then(() => writePeerHeartbeat(base, { instanceId, startedAt }))
+    .then(() => initArchiveSettingsMark(base))
     .catch(() => {});
 
   // Defer background reconciliation well past cold startup so cold indexing and initial
@@ -1586,6 +1606,7 @@ export async function stopSyncMonitor(archiveDir) {
     state.retryTimer = null;
   }
   syncMonitors.delete(key);
+  clearSyncInstance(base, state.instanceId);
   archiveFileCheckCaches.delete(key);
   await Promise.all([state.readyPromise, state.saying]);
   await removePeerHeartbeat(base, { instanceId: state.instanceId });
