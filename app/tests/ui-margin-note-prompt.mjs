@@ -398,14 +398,17 @@ await notesSuite(({ check, open, kept }) => [
 
       const shortClick = await ps.evaluate((bid) => {
         const sc = document.querySelector('.page-run');
-        const mk = document.querySelector(`[data-block="${bid}"] mark.hl`);
-        const r0 = mk.getBoundingClientRect();
+        const mks = [...document.querySelectorAll(`[data-block="${bid}"] mark.hl`)];
+        const all0 = mks.flatMap((m) => [...m.getClientRects()]).filter((q) => q.width > 4 && q.height > 4);
+        const top0 = Math.min(...all0.map((q) => q.top));
+        const bot0 = Math.max(...all0.map((q) => q.bottom));
+        const h0 = bot0 - top0;
         // Scroll so the highlight begins above the top edge while its lower lines stay visible.
-        sc.scrollTop += r0.top + Math.min(r0.height * 0.55, 110);
-        const r1 = mk.getBoundingClientRect();
-        const rects = [...mk.getClientRects()].filter((q) => q.width > 8 && q.height > 4 && q.top >= 40 && q.bottom <= innerHeight - 80);
-        const hit = rects[0];
-        return hit ? { x: Math.round(hit.left + hit.width / 2), y: Math.round(hit.top + hit.height / 2), scrollBefore: sc.scrollTop, markTop: Math.round(r1.top) } : null;
+        sc.scrollTop += top0 + Math.max(20, Math.min(Math.round(h0 * 0.45), 110));
+        const all1 = mks.flatMap((m) => [...m.getClientRects()]).filter((q) => q.width > 4 && q.height > 4);
+        const top1 = Math.min(...all1.map((q) => q.top));
+        const hit = all1.find((q) => q.width > 8 && q.height > 4 && q.top >= 16 && q.bottom <= innerHeight - 64);
+        return hit ? { x: Math.round(hit.left + hit.width / 2), y: Math.round(hit.top + hit.height / 2), scrollBefore: sc.scrollTop, markTop: Math.round(top1) } : null;
       }, longPara);
       ok(shortClick && shortClick.markTop < 0, `scrolled ${w}x${h} short note: highlight starts above top edge (${JSON.stringify(shortClick)})`);
       await ps.mouse.click(shortClick.x, shortClick.y);
@@ -467,14 +470,17 @@ await notesSuite(({ check, open, kept }) => [
         await pl.waitForFunction(() => !document.activeElement?.classList.contains('nt'));
         const clickInfo = await pl.evaluate(([bid, want]) => {
           const sc = document.querySelector('.page-run');
-          const mk = document.querySelector(`[data-block="${bid}"] mark.hl`);
-          const r0 = mk.getBoundingClientRect();
-          const wantY = want === 'above' ? -Math.max(24, Math.min(Math.round(r0.height * 0.45), 70)) : want;
-          sc.scrollTop = Math.max(0, sc.scrollTop + r0.top - wantY);
-          const r1 = mk.getBoundingClientRect();
-          const rects = [...mk.getClientRects()].filter((q) => q.width > 8 && q.height > 4 && q.top >= 16 && q.bottom <= innerHeight - 64);
-          const hit = rects[0];
-          return hit ? { x: Math.round(hit.left + hit.width / 2), y: Math.round(hit.top + hit.height / 2), scrollBefore: sc.scrollTop, markTop: Math.round(r1.top) } : null;
+          const mks = [...document.querySelectorAll(`[data-block="${bid}"] mark.hl`)];
+          const all0 = mks.flatMap((m) => [...m.getClientRects()]).filter((q) => q.width > 4 && q.height > 4);
+          const top0 = Math.min(...all0.map((q) => q.top));
+          const bot0 = Math.max(...all0.map((q) => q.bottom));
+          const h0 = bot0 - top0;
+          const wantY = want === 'above' ? -Math.max(20, Math.min(Math.round(h0 * 0.45), 70)) : want;
+          sc.scrollTop = Math.max(0, sc.scrollTop + top0 - wantY);
+          const all1 = mks.flatMap((m) => [...m.getClientRects()]).filter((q) => q.width > 4 && q.height > 4);
+          const top1 = Math.min(...all1.map((q) => q.top));
+          const hit = all1.find((q) => q.width > 8 && q.height > 4 && q.top >= 16 && q.bottom <= innerHeight - 64);
+          return hit ? { x: Math.round(hit.left + hit.width / 2), y: Math.round(hit.top + hit.height / 2), scrollBefore: sc.scrollTop, markTop: Math.round(top1) } : null;
         }, [tallPara, targetY]);
         ok(clickInfo, `scrolled ${w}x${h} tall note (${posName}): found clickable rect`);
         if (posName === 'above-edge') ok(clickInfo.markTop < 0, `scrolled ${w}x${h} tall note (above-edge): highlight starts above top edge (${clickInfo.markTop})`);
