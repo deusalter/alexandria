@@ -95,6 +95,92 @@ export async function stays(drawings) {
           await control({ op: 'whole' });
           await anew(title);
         });
+      await runner.check(`${graph}: zooming back out by wheel counts as seeing all of it and draws the note`, async () => {
+        await page.mouse.move(600, 400);
+        await page.mouse.wheel(0, -300);
+        await frame().waitForFunction(() => window.graph.resting());
+        await mark();
+        const title = await comes(page);
+        await page.waitForTimeout(450);
+        must(await same(), 'the drawing began again while zoomed in');
+        for (let i = 0; i < 8; i++) {
+          if (await frame().evaluate(() => !window.graph.away())) break;
+          await page.mouse.wheel(0, 300);
+          await page.waitForTimeout(30);
+        }
+        must(await frame().evaluate(() => !window.graph.away()), 'wheel zoom-out did not return to whole view');
+        await anew(title);
+      });
+      await runner.check(`${graph}: dragged aside, one wheel notch out keeps your place; all in sight draws the note`, async () => {
+        if (graph === 'cloisonne' || graph === 'murmuration') {
+          await page.mouse.move(640, 400);
+          await page.mouse.wheel(0, -450);
+          await frame().waitForFunction(() => window.graph.resting());
+        }
+        for (let k = 0; k < 2; k++) {
+          await page.mouse.move(900, 600);
+          await page.mouse.down();
+          await page.mouse.move(420, 260, { steps: 6 });
+          await page.mouse.up();
+          await frame().waitForFunction(() => window.graph.resting());
+        }
+        await mark();
+        const title = await comes(page);
+        await page.waitForTimeout(450);
+        must(await same(), 'the drawing began again while dragged aside');
+        // One wheel notch outwards must not count as seeing all of it while still aside.
+        await page.mouse.move(640, 400);
+        await page.mouse.wheel(0, 120);
+        await frame().waitForFunction(() => window.graph.resting());
+        await page.waitForTimeout(450);
+        must(await same(), 'one wheel notch out redrew the drawing while still aside');
+        must(await frame().evaluate(() => window.graph.away()), 'one wheel notch out cleared away while still aside');
+        if (graph === 'celestial' || graph === 'planet') {
+          // Turning a sphere aside hides part of it at any distance: wheeling out further still keeps your place.
+          await page.mouse.wheel(0, 400);
+          await frame().waitForFunction(() => window.graph.resting());
+          await page.waitForTimeout(350);
+          must(await same(), 'wheeling out while turned aside redrew the sphere');
+          await control({ op: 'whole' });
+          await anew(title);
+        } else {
+          // Planar drawings: wheeling out until all of it fits on screen draws the note anew.
+          for (let i = 0; i < 16; i++) {
+            if (await frame().evaluate(() => !window.graph.away())) break;
+            await page.mouse.wheel(0, 300);
+            await page.waitForTimeout(40);
+          }
+          must(await frame().evaluate(() => !window.graph.away()), 'wheeling out until all is in sight did not clear away');
+          await anew(title);
+        }
+      });
+      await runner.check(`${graph}: moving while a replacement is already loading cancels it and keeps your view`, async () => {
+        let release = () => {};
+        const gate = new Promise(r => (release = r));
+        const hold = async route => { await gate; await route.continue().catch(() => {}); };
+        await page.route('**/api/corpus.js*', hold);
+        try {
+          await mark();
+          const title = await comes(page);
+          await page.waitForSelector('.graph-frame[data-shadow]', { state: 'attached' });
+          await page.mouse.move(600, 400);
+          await page.mouse.wheel(0, -300);
+          await frame().waitForFunction(() => window.graph.resting());
+          // Must cancel the in-flight replacement immediately while its request is still held.
+          await page.waitForSelector('.graph-frame[data-shadow]', { state: 'detached', timeout: 5000 });
+          const was = await frame().evaluate(() => JSON.stringify(window.graph.view()));
+          release();
+          await page.unroute('**/api/corpus.js*', hold);
+          await page.waitForTimeout(450);
+          must(await same(), 'cancelled replacement still swapped in');
+          must((await frame().evaluate(() => JSON.stringify(window.graph.view()))) === was, 'your view changed after cancel');
+          await control({ op: 'whole' });
+          await anew(title);
+        } finally {
+          release();
+          await page.unroute('**/api/corpus.js*', hold).catch(() => {});
+        }
+      });
       await runner.check(`${graph}: a book you follow and let go again with Escape: you see all of it, and the note is there`, async () => {
         const id = await frame().evaluate(() => window.ALEXANDRIA.makeGraph({ nodes: 5000, seed: 1 }).nodes.find(n => n.type === 'work').id);
         await control({ op: 'go', id });

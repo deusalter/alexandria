@@ -844,6 +844,54 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     must((await keep()) === 'kept', 'window closes cleanly after discarding empty draft');
     await waitForCondition(() => !has('Garden/Untitled.md'), 'closing window discards empty autosaved draft');
   });
+
+  await check('while the root folders are still coming, Reading your notes sits below Daybook without moving it, and a direct day marks Daybook at once', async () => {
+    fs.mkdirSync(path.join(srv.archiveDir, 'memory', 'yours'), { recursive: true });
+    fs.writeFileSync(
+      path.join(srv.archiveDir, 'memory', 'yours', '2026-02-03-day.md'),
+      '---\nid: h-2026-02-03\ndate: 2026-02-03\ntitle: Quiet water\nkind: journal\n---\n\nStill.\n',
+    );
+    const holdTree = async () => {
+      let release = () => {};
+      const gate = new Promise(r => (release = r));
+      const handler = async r => { await gate; await r.continue().catch(() => {}); };
+      await page.route('**/api/notes/tree*', handler);
+      return { release: async () => { release(); await page.unroute('**/api/notes/tree*', handler).catch(() => {}); } };
+    };
+    // 1. Root with slow /api/notes/tree: Daybook stands first, Reading your notes appears after 600 ms below it, and folders replace the notice with zero jump.
+    let held = await holdTree();
+    try {
+      await page.goto('about:blank');
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/daybook`);
+      const dayLink = page.locator('.nc-day[href$="/daybook"]');
+      await dayLink.waitFor({ state: 'visible' });
+      const beforeBox = await dayLink.boundingBox();
+      const notice = page.locator('.nc-pane[data-folder=""] > p.nc-none', { hasText: 'Reading your notes' });
+      await notice.waitFor({ state: 'visible', timeout: 3000 });
+      const noticeBox = await notice.boundingBox();
+      must(noticeBox.y >= beforeBox.y + beforeBox.height - 1, 'Reading your notes must sit below Daybook');
+      const midBox = await dayLink.boundingBox();
+      must(Math.abs(midBox.y - beforeBox.y) < 1 && Math.abs(midBox.x - beforeBox.x) < 1, 'Daybook moved when Reading your notes appeared');
+      await held.release();
+      await notice.waitFor({ state: 'detached', timeout: 5000 });
+      await page.locator('.nc-dir', { hasText: 'Garden' }).waitFor({ state: 'visible', timeout: 5000 });
+      const afterBox = await dayLink.boundingBox();
+      must(Math.abs(afterBox.y - beforeBox.y) < 1 && Math.abs(afterBox.x - beforeBox.x) < 1, 'Daybook jumped when folders arrived');
+    } finally {
+      await held.release();
+    }
+    // 2. Direct open at a day while /api/notes/tree is still held: Daybook is highlighted immediately.
+    held = await holdTree();
+    try {
+      await page.goto('about:blank');
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/h-2026-02-03`);
+      const dayLink = page.locator('.nc-day[href$="/daybook"]');
+      await dayLink.waitFor({ state: 'visible' });
+      must(await dayLink.evaluate(el => el.classList.contains('on') && el.getAttribute('aria-current') === 'page'), 'Daybook was not marked on direct open of a day');
+    } finally {
+      await held.release();
+    }
+  });
 });
 await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 await browser.close();
