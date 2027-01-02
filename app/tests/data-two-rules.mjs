@@ -15,6 +15,7 @@ import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { evaluateAgentAccess } from '../server/notes/privacy.mjs';
 import { reconcileSyncArchive } from '../server/sync/engine.mjs';
 import { joinRules } from '../server/sync/rules.mjs';
+import { setRulesCopyQuietMs } from '../server/sync/rules-journal.mjs';
 
 let failed = 0;
 const check = async (name, fn) => {
@@ -76,6 +77,7 @@ async function made(name, rules, run) {
 const HERE = written(['note-folder:Here']);
 const THERE = written(['note-folder:There', 'w-pilots']);
 
+setRulesCopyQuietMs(0);
 try {
   await check('the app is closed: an agent outside is told nothing of what either computer closed, whatever the sync program calls its file', async () => {
     const names = ['exclusions.sync-conflict-20260502-101010-ABCDEFG.json', "exclusions (Ann's conflicted copy 2026-05-02).json", 'exclusions-DESKTOP-AB12CDE.json', 'exclusions 2.json'];
@@ -340,6 +342,7 @@ try {
     assert.ok(kept > 5000, `only ${kept} were open`);
   });
 } finally {
+  setRulesCopyQuietMs(null);
   await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 console.log(`failed: ${failed}`);

@@ -19,8 +19,7 @@ import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import { excerptsOf, foldQuote, isLongEnoughToQuote, locateQuote } from '../agents/quotes.mjs';
 import { entryTitle, parseFrontMatter } from '../front-matter.mjs';
 import { copyOfNote, idsOfEntries, naturalSort, originalsOfNote } from '../sync/pages.mjs';
-import { readCopyRuleDocs, readRules, withRules, writeRulesFile } from '../sync/rules.mjs';
-import { applyLocalRulesPress, stampAddedClosings } from '../sync/rules-journal.mjs';
+import { commitRulesDiff, readRules, withRules, writeRulesFile } from '../sync/rules.mjs';
 import { SETTINGS_ARRIVING_MESSAGE, settingsPending, writeArchiveSettingsMark } from '../sync/archive-meta.mjs';
 import { heldExternalPaths, releaseArrivedFiles, releaseArrivedFolders } from '../sync/folder-arrival.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
@@ -548,8 +547,7 @@ export async function learnEntryRules(archiveDir) {
     const learnt = learnFiles(named, ids) || (doubted || renamed.size ? named : null);
     if (learnt) {
       for (const rules of [learnt.items, learnt.allow]) rules.sort((a, b) => a.ref.localeCompare(b.ref));
-      const next = stampAddedClosings(archiveDir, current, { ...current, ...learnt });
-      await writeRulesFile(archiveDir, next);
+      await commitRulesDiff(archiveDir, { ...current, ...learnt });
     }
     await rememberPrints(archiveDir, dirAbs, learnt || current, ids.names, prints, renamed);
   });
@@ -632,8 +630,6 @@ export async function getExclusions(archiveDir) {
     allow: normalizeExclusionList(raw?.allow),
     allowedUnisolatedAgents: normalizeAllowedAgents(raw?.allowedUnisolatedAgents),
     ...(raw?.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
-    ...(raw?.opened && typeof raw.opened === 'object' && !Array.isArray(raw.opened) ? { opened: { ...raw.opened } } : {}),
-    ...(raw?.closed && typeof raw.closed === 'object' && !Array.isArray(raw.closed) ? { closed: { ...raw.closed } } : {}),
   };
 }
 
@@ -787,33 +783,60 @@ async function changeExclusions(archiveDir, all, excluded) {
     let rules = { items: current.items, allow: current.allow };
     const ids = all.length > 1 ? await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours')) : null; // read once for all of them
     for (const { ref, ...said } of all) rules = await withOne(archiveDir, rules, ref, excluded, said, ids);
-    const refs = all.map((x) => x.ref);
-    const extraDocs = await readCopyRuleDocs(archiveDir);
-    let chapterMetaByKey = null;
-    if (!excluded) {
-      for (const r of refs) {
-        if (!isChapterRef(r)) continue;
-        const meta = await numberedNow(archiveDir, r, current.items).catch(() => ({}));
-        if (meta && meta.numbered) {
-          if (!chapterMetaByKey) chapterMetaByKey = {};
-          chapterMetaByKey[r] = meta;
+    const explicitPresses = [];
+    for (const { ref } of all) {
+      if (excluded) {
+        const item = rules.items.find((x) => (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:') ? sameName(x.ref) === sameName(ref) : x.ref === ref));
+        if (item) {
+          explicitPresses.push({
+            op: 'close',
+            ref: item.ref,
+            kind: item.kind,
+            label: item.label,
+            added: item.added,
+            ...(item.files ? { files: item.files } : {}),
+            ...(item.was ? { was: item.was } : {}),
+            ...(item.id ? { id: item.id } : {}),
+            ...(item.numbered ? { numbered: item.numbered } : {}),
+            ...(item.shared ? { shared: item.shared } : {}),
+          });
         }
+      } else {
+        const key = sameName(ref);
+        const keepFromRename = [];
+        for (const x of current.items) {
+          if (typeof x.fromRename === 'string' && sameName(x.fromRename) === key && (await isFiledRefPresent(archiveDir, x.ref))) {
+            keepFromRename.push(sameName(x.ref));
+          }
+        }
+        const prevItem = current.items.find((x) => (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:') ? sameName(x.ref) === key : x.ref === ref));
+        let numbered = prevItem?.numbered || null;
+        if (!numbered && isChapterRef(ref)) {
+          const meta = await numberedNow(archiveDir, ref, current.items).catch(() => ({}));
+          if (meta?.numbered) numbered = meta.numbered;
+        }
+        explicitPresses.push({
+          op: 'open',
+          ref,
+          ...(prevItem?.files ? { files: prevItem.files } : {}),
+          ...(prevItem?.was ? { was: prevItem.was } : {}),
+          ...(prevItem?.id ? { id: prevItem.id } : {}),
+          ...(numbered ? { numbered } : {}),
+          ...(prevItem?.shared ? { shared: prevItem.shared } : {}),
+          ...(keepFromRename.length ? { keepFromRename } : {}),
+        });
       }
     }
-    const next = applyLocalRulesPress(
+    const next = await commitRulesDiff(
       archiveDir,
-      current,
       {
         version: 1,
         ...withoutHidden(rules),
         allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
         ...(current.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
-        ...(current.opened ? { opened: current.opened } : {}),
-        ...(current.closed ? { closed: current.closed } : {}),
       },
-      excluded ? { closedRefs: refs, extraDocs } : { openedRefs: refs, extraDocs, chapterMetaByKey }
+      { extraPresses: explicitPresses }
     );
-    await writeRulesFile(archiveDir, next);
     rulesChanged.emit('change', archiveDir);
     return next;
   });
@@ -864,21 +887,37 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
       });
     }
     allow.sort((a, b) => a.ref.localeCompare(b.ref));
-    const extraDocs = await readCopyRuleDocs(archiveDir);
-    const next = applyLocalRulesPress(
+    const allowEntry = allowed
+      ? allow.find((x) => (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:') ? sameName(x.ref) === sameName(ref) : x.ref === ref))
+      : current.allow.find((x) => (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:') ? sameName(x.ref) === sameName(ref) : x.ref === ref));
+    const explicitPress = allowed
+      ? {
+          op: 'allow',
+          ref,
+          kind: allowEntry?.kind || (typeof kind === 'string' && kind.trim() ? kind.trim() : inferKindFromRef(ref)),
+          label: allowEntry?.label ?? (typeof label === 'string' ? label.trim() : ''),
+          added: allowEntry?.added || todayIso(),
+          ...(allowEntry?.files ? { files: allowEntry.files } : {}),
+          ...(allowEntry?.numbered ? { numbered: allowEntry.numbered } : {}),
+          ...(allowEntry?.shared ? { shared: allowEntry.shared } : {}),
+        }
+      : {
+          op: 'revoke',
+          ref,
+          ...(allowEntry?.files ? { files: allowEntry.files } : {}),
+          ...(allowEntry?.numbered ? { numbered: allowEntry.numbered } : {}),
+          ...(allowEntry?.shared ? { shared: allowEntry.shared } : {}),
+        };
+    const next = await commitRulesDiff(
       archiveDir,
-      current,
       {
         version: 1,
         ...withoutHidden({ items, allow }),
         allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
         ...(current.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
-        ...(current.opened ? { opened: current.opened } : {}),
-        ...(current.closed ? { closed: current.closed } : {}),
       },
-      allowed ? { openedRefs: [ref], extraDocs } : { closedRefs: [ref], extraDocs }
+      { extraPresses: [explicitPress] }
     );
-    await writeRulesFile(archiveDir, next);
     rulesChanged.emit('change', archiveDir);
     return next;
   });
@@ -903,19 +942,19 @@ export async function setUnisolatedAgentAllowance(archiveDir, rawAgent, allowed 
     throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
   }
   return withRules(archiveDir, async () => {
-    const current = await getExclusions(archiveDir);
-    const set = new Set(current.allowedUnisolatedAgents || []);
+    const current = await readRules(archiveDir, { asWritten: true }).catch(() => null);
+    const base = await getExclusions(archiveDir);
+    const set = new Set(base.allowedUnisolatedAgents || []);
     if (allowed) set.add(agent);
     else set.delete(agent);
     const next = {
+      ...(current && typeof current === 'object' ? current : {}),
       version: 1,
       updated: new Date().toISOString(),
-      items: current.items,
-      allow: current.allow,
+      items: base.items,
+      allow: base.allow,
       allowedUnisolatedAgents: [...set].sort(),
-      ...(current.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
-      ...(current.opened ? { opened: current.opened } : {}),
-      ...(current.closed ? { closed: current.closed } : {}),
+      ...(base.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
     };
     await writeRulesFile(archiveDir, next);
     rulesChanged.emit('change', archiveDir);
