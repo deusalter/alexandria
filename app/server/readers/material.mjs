@@ -117,7 +117,7 @@ function meantNow(ms, at, hits, entries) {
  * For a question that is asked in passing, about the whole work or about a chapter (n): what you said it is after, and the words
  * an editor remarked on and you set the remark aside. Not what the editor said of them: that is for its own pages.
  */
-export async function afterNow(archiveDir, ms, n = null) {
+async function saidAfter(archiveDir, ms, n) {
   const [entries, letters] = await Promise.all([getPoetics(archiveDir, ms), n ? listLetters(archiveDir, ms) : []]);
   // What you said of this chapter first, and the newest before the older, for there may not be room for all.
   const meant = entries.filter((e) => e.kind === MEANT && (!e.n || e.n === n)).reverse().sort((a, b) => Boolean(b.n) - Boolean(a.n)), left = letters.flatMap((l) => (l.state === 'done' && l.reading?.remarks || []).filter((r) => r.state === 'left' && r.n === n).map((r) => ({ l, r })));
@@ -129,6 +129,13 @@ export async function afterNow(archiveDir, ms, n = null) {
   const words = [...new Set(left.filter(({ l }) => sameNumbers(at.draft.manuscript, l)).map(({ r }) => { const i = locate(raw, r.place), its = i < 0 ? '' : open.slice(i, i + r.place.words.length); return its && !its.includes('\0') ? cut(line(its), 160) : ''; }).filter(Boolean))];
   const says = meant.length ? meantNow(ms, at, await closedNow(archiveDir, ms, [], at.allow), meant).map((m) => m.says) : [];
   return says.length || words.length ? { says, left: words } : null;
+}
+/** The same as one thing that goes along, as far as there is room for it: whole statements only. -> { ref, kind, title, says, setAside, text, … } or null */
+export async function afterNow(archiveDir, ms, n, room) {
+  const got = await saidAfter(archiveDir, ms, n).catch(() => null); if (!got) return null;
+  const fits = (s) => { if (s.length + 1 > room) return false; room -= s.length + 1; return true; };
+  const says = got.says.filter(fits), setAside = got.left.map((s) => `- “${s}”`).slice(0, 8).filter(fits);
+  return says.length || setAside.length ? { ref: afterIt(ms).ref, manuscriptId: ms, kind: 'after', title: 'What it is after', says, setAside, text: [...says, ...setAside].join('\n') } : null;
 }
 
 /**

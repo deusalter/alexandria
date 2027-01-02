@@ -42,4 +42,11 @@ await check('there is room for some of it, and what is told is told whole', asyn
   p = answering(); await ask(a, quick); equal([...p[0].matchAll(/Statement (\d)/g)].map((m) => m[1]), ['9']);
 });
 
+await check('what an agent proposes to change is told of it too, and not once it is left out', async () => {
+  const a = await open(), suggest = () => a.ms('POST', '/suggestions/ask', { agent: 'claude', ask: 'Where does this fall short?', where: [{ n: 1 }] }); standIn(); const l = await a.read(); await a.ms('PATCH', `/letters/${l.id}/remarks/r1`, { state: 'left' }); await mean(a, AIM); await mean(a, 'The onion is the whole grief.', 2);
+  let p = answering('{"none":true}'); await suggest(); equal(p.length, 1); ok(p[0].includes(`<aim>\n- ${AIM}`) && p[0].includes(`<kept>\n- “${COIN}`), p[0].slice(0, 2500)); ok(!p[0].includes('The onion is the whole') && !p[0].includes('grander than the teller'));
+  const sent = fs.readFileSync(path.join(a.dir, 'privacy', 'outbound.jsonl'), 'utf8').trim().split('\n').map((x) => JSON.parse(x)).findLast((x) => x.purpose === 'suggestions'); ok(sent.items.some((i) => i.ref === `${MS}:after`), 'it is on record');
+  await setBookLeftOut(a.dir, MS, { ref: `${MS}:after`, kind: 'after', label: 'What it is after' }); p = answering('{"none":true}'); await suggest(); equal(p.length, 1); ok(!/<aim>|<kept>/.test(p[0]) && !p[0].includes('does the grieving'));
+});
+
 await end();

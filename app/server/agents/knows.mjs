@@ -1708,17 +1708,6 @@ async function loadStudioNamedNotes(archiveDir, { texts, prompt = '', novelFolde
   return { notes, chars };
 }
 
-/** What the person said the work is after, as far as there is room, whole statements only. */
-async function loadAfter(archiveDir, { msId, chapNum, room }) {
-  const got = await afterNow(archiveDir, msId, chapNum).catch(() => null);
-  if (!got) return null;
-  let left = room;
-  const fits = (s) => { if (s.length + 1 > left) return false; left -= s.length + 1; return true; };
-  const says = got.says.filter(fits), setAside = got.left.map((s) => `- “${s}”`).slice(0, 8).filter(fits);
-  if (!says.length && !setAside.length) return null;
-  return { ref: `${msId}:after`, manuscriptId: msId, kind: 'after', title: 'What it is after', says, setAside, text: [...says, ...setAside].join('\n') };
-}
-
 async function loadStudioRejectedChanges(archiveDir, { msId, chapNum, chapterId, leftOutSet, budget }) {
   if (!chapNum || !chapterId || budget <= 120) return { items: [], chars: 0 };
   const list = await safeRejectedForChapter(archiveDir, msId, chapNum, {
@@ -2728,7 +2717,7 @@ export async function gatherContext(
     }
 
     // What the person said the work is after, and the remarks they set aside. Without their own aim a judgement has only the usual one.
-    const after = anchorLeftOut ? null : await loadAfter(resolvedArchiveDir, { msId, chapNum, room: Math.min(isQuick ? 600 : 2400, Math.max(0, maxTotalChars - aChars)) });
+    const after = anchorLeftOut ? null : await afterNow(resolvedArchiveDir, msId, chapNum, Math.min(isQuick ? 600 : 2400, Math.max(0, maxTotalChars - aChars)));
     const afterChars = after?.text.length || 0;
 
     const msQuote = (!anchorLeftOut && typeof anchor?.quote === 'string') ? anchor.quote.trim() : '';
