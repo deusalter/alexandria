@@ -135,6 +135,11 @@ export function buildApplicationMenuTemplate({
       },
       { type: 'separator' },
       {
+        label: 'New Window',
+        accelerator: 'CmdOrCtrl+Shift+N',
+        click: call('newWindow'),
+      },
+      {
         label: 'New Manuscript',
         accelerator: 'CmdOrCtrl+N',
         click: call('newManuscript'),
