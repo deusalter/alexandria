@@ -25,7 +25,7 @@ import {
 import { filesOf } from '../notes/moved-outside.mjs';
 import { isSyncTempFile } from '../sync/names.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
-import { isWaitingIdenticalCopy } from '../sync/identical-hold.mjs';
+import { createWaitingCopyChecker, isWaitingIdenticalCopy } from '../sync/identical-hold.mjs';
 import { CJK_RE, askedFor, rowsAsSeen } from '../search.mjs';
 import { matchExclusion } from './privacy.mjs';
 import { closedNames, hiddenLink, mayName, namesClosed, withoutNames } from './closed-names.mjs';
@@ -421,10 +421,11 @@ export async function listAllowedLinkedNotes(
   const hides = db.prepare(`SELECT 1 FROM notes_fts WHERE rowid = (SELECT fts_rowid FROM fts_map WHERE path = ?)
     AND (instr(body, '<!--') OR instr(body, '%%') OR instr(body, 'excalidraw-plugin'))`);
 
+  const isWaitingCopy = createWaitingCopyChecker(archiveDir);
   for (const n of res.notes || []) {
     if (textOnly && !TEXT_NOTE_KINDS.has(n.kind)) continue;
     if (!there.has(n.path)) continue;
-    if (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${n.path}`, { checkSiblings: originalsOfNote(n.path).length > 0 })) continue;
+    if (await isWaitingCopy(`memory/notes/${n.path}`, { checkSiblings: originalsOfNote(n.path).length > 0 })) continue;
     const exHit = checkNoteExcluded(exclusions, privacyDoc, archiveMap, n.path, { isFolder: false });
     if (exHit || n.allowAgents === false) {
       excluded.push({

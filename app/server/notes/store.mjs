@@ -86,8 +86,8 @@ import {
 import { isFileHeldArrived, isFolderHeldArrived, listNotePaths, noteOwnAppFile, noteOwnAppFolder, noteOwnAppPaths } from '../sync/folder-arrival.mjs';
 import {
   acknowledgeLocalFileChange,
+  createWaitingCopyChecker,
   findIdenticalWaitingCopiesForFile,
-  isWaitingIdenticalCopy,
   noteLocalFileMove,
 } from '../sync/identical-hold.mjs';
 import { fieldsIn } from './fields.mjs';
@@ -1104,8 +1104,9 @@ export async function listNotes(
 
   const visibleRows = [];
   let hiddenWaiting = 0;
+  const isWaitingCopy = createWaitingCopyChecker(archiveDir);
   for (const r of rows) {
-    if (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${r.path}`, { checkSiblings: originalsOfNote(r.path).length > 0 })) {
+    if (await isWaitingCopy(`memory/notes/${r.path}`, { checkSiblings: originalsOfNote(r.path).length > 0 })) {
       hiddenWaiting += 1;
       continue;
     }
@@ -3144,8 +3145,9 @@ export async function searchNotes(archiveDir, query, opts = {}) {
   const folder = opts.folder ? validateRelPath(opts.folder, { allowEmpty: true }) : null;
   const rawResults = querySearchNotes(db, query, { ...opts, folder });
   const results = [];
+  const isWaitingCopy = createWaitingCopyChecker(archiveDir);
   for (const r of rawResults) {
-    if (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${r.path}`, { checkSiblings: true })) continue;
+    if (await isWaitingCopy(`memory/notes/${r.path}`, { checkSiblings: true })) continue;
     results.push(r);
   }
   return { query: String(query || ''), results };
