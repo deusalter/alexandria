@@ -76,6 +76,10 @@ await t.together(mine([
     await p.keyboard.press('End'); await p.waitForFunction((end) => +document.querySelector('.read-place .read-n').textContent.replace(/[,~]/g, '').split(' of ')[0] === end, first + chPages - 1, { timeout: 5000 }).catch(() => {}); await rest();   // a busy computer takes a moment before it goes there
     const [endPage, endTot] = await foot();
     equal(endPage, first + chPages - 1, 'at the end of chapter'); ok(endTot >= endPage, 'total >= end page');
+    // Idle measurement of the open scrolled chapter must not shrink its page count or jump the page under your eyes.
+    await p.waitForFunction(() => AX.state.page.bookPages?.complete, null, { timeout: 15000 });
+    await rest();
+    equal((await foot())[0], first + chPages - 1, 'at the end of chapter after idle measurement');
     await p.setViewportSize({ width: 800, height: 140 }); await rest(); const [n, of] = await foot(); ok(n > 0 && n <= of, `in a very low window: ${n} of ${of}`); await p.close();
   }),
   () => check('scrolling runs on into the next chapter, and the address follows', async () => {
